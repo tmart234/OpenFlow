@@ -1,0 +1,579 @@
+{
+  "site_id": "USGS:08276500",
+  "name": "Rio Grande below Taos Junction Bridge near Taos, NM",
+  "reach": "Lower Taos Box (John Dunn Bridge to Taos Junction Bridge)",
+  "nws_lid": "TJBN5",
+  "usgs_id": "08276500",
+  "timezone": "America/Denver",
+  "mode": "routing",
+  "generated_utc": "2026-11-29T21:19:27Z",
+  "latest_observation": {
+    "time_utc": "2026-11-29T20:00:00+00:00",
+    "time_local": "2026-11-29T13:00:00-07:00",
+    "cfs": 1576.6666666666667
+  },
+  "peak": {
+    "time_utc": "2026-11-30T00:00:00+00:00",
+    "time_local": "2026-11-29T17:00:00-07:00",
+    "cfs": 1581,
+    "ahead": false,
+    "end_cfs": 1343,
+    "band_low_cfs": 1561,
+    "band_high_cfs": 1612
+  },
+  "daily": [
+    {
+      "date": "2026-11-29",
+      "min_cfs": 1577,
+      "mean_cfs": 1579,
+      "max_cfs": 1581,
+      "band_low_cfs": 1557,
+      "band_high_cfs": 1606
+    },
+    {
+      "date": "2026-11-30",
+      "min_cfs": 1536,
+      "mean_cfs": 1558,
+      "max_cfs": 1576,
+      "band_low_cfs": 1489,
+      "band_high_cfs": 1612
+    },
+    {
+      "date": "2026-12-01",
+      "min_cfs": 1502,
+      "mean_cfs": 1518,
+      "max_cfs": 1535,
+      "band_low_cfs": 1455,
+      "band_high_cfs": 1592
+    },
+    {
+      "date": "2026-12-02",
+      "min_cfs": 1461,
+      "mean_cfs": 1481,
+      "max_cfs": 1500,
+      "band_low_cfs": 1413,
+      "band_high_cfs": 1559
+    },
+    {
+      "date": "2026-12-03",
+      "min_cfs": 1419,
+      "mean_cfs": 1439,
+      "max_cfs": 1459,
+      "band_low_cfs": 1372,
+      "band_high_cfs": 1519
+    },
+    {
+      "date": "2026-12-04",
+      "min_cfs": 1381,
+      "mean_cfs": 1399,
+      "max_cfs": 1418,
+      "band_low_cfs": 1334,
+      "band_high_cfs": 1478
+    },
+    {
+      "date": "2026-12-05",
+      "min_cfs": 1345,
+      "mean_cfs": 1362,
+      "max_cfs": 1379,
+      "band_low_cfs": 1298,
+      "band_high_cfs": 1440
+    }
+  ],
+  "routing": {
+    "mode": "calibrated",
+    "calibration_days": 28,
+    "fits": [
+      {
+        "lags_hours": [
+          2,
+          0
+        ],
+        "k_hours": [
+          6.0,
+          12.0
+        ],
+        "coefs": [
+          1.2138685847470525,
+          0.0
+        ],
+        "intercept": -214.73947372111,
+        "rmse": 47.10324637738599,
+        "source": "calibrated",
+        "timing_mae_hours": null,
+        "celerity": [
+          [
+            0.3,
+            1000.0
+          ],
+          null
+        ]
+      },
+      {
+        "lags_hours": [
+          6,
+          0
+        ],
+        "k_hours": [
+          3.0,
+          12.0
+        ],
+        "coefs": [
+          1.201732358497128,
+          0.0
+        ],
+        "intercept": -191.27231664892506,
+        "rmse": 48.18299250574514,
+        "source": "calibrated",
+        "timing_mae_hours": null,
+        "celerity": [
+          [
+            0.3,
+            1000.0
+          ],
+          null
+        ]
+      },
+      {
+        "lags_hours": [
+          8,
+          0
+        ],
+        "k_hours": [
+          1.0,
+          12.0
+        ],
+        "coefs": [
+          1.1980102312941188,
+          0.0
+        ],
+        "intercept": -183.78505747886823,
+        "rmse": 52.81919836291578,
+        "source": "calibrated",
+        "timing_mae_hours": null,
+        "celerity": [
+          [
+            0.3,
+            1000.0
+          ],
+          null
+        ]
+      },
+      {
+        "lags_hours": [
+          10,
+          0
+        ],
+        "k_hours": [
+          1.0,
+          12.0
+        ],
+        "coefs": [
+          1.1989347005745665,
+          0.0
+        ],
+        "intercept": -186.54480051705826,
+        "rmse": 53.54841465985091,
+        "source": "calibrated",
+        "timing_mae_hours": null,
+        "celerity": [
+          [
+            0.3,
+            1000.0
+          ],
+          null
+        ]
+      },
+      {
+        "lags_hours": [
+          4,
+          0
+        ],
+        "k_hours": [
+          6.0,
+          12.0
+        ],
+        "coefs": [
+          1.2141900354286967,
+          0.0
+        ],
+        "intercept": -216.45477505670965,
+        "rmse": 56.02970209615373,
+        "source": "calibrated",
+        "timing_mae_hours": null,
+        "celerity": [
+          [
+            0.3,
+            1000.0
+          ],
+          null
+        ]
+      }
+    ],
+    "routed_from": "routing anchor"
+  },
+  "anchor": {
+    "name": "Rio Grande near Lobatos, CO (state line)",
+    "nws_lid": "LOBC2",
+    "latest_time_utc": "2026-11-29T20:00:00+00:00",
+    "latest_cfs": 1300.0,
+    "forecast_issued_utc": null,
+    "latest_stage_ft": 3.07,
+    "forecast_peak_cfs": null,
+    "forecast_peak_time_utc": null,
+    "pass_through_ratio": 0.962
+  },
+  "routing_anchor": {
+    "name": "Rio Grande near Cerro, NM",
+    "nws_lid": "CERN5",
+    "latest_time_utc": "2026-11-29T20:00:00+00:00",
+    "latest_cfs": 1395.0,
+    "forecast_issued_utc": null,
+    "latest_stage_ft": 7.24,
+    "forecast_peak_cfs": null,
+    "forecast_peak_time_utc": null,
+    "used": true,
+    "from_anchor": {
+      "lag_hours": 12,
+      "k_hours": 3.0,
+      "refitted": false
+    }
+  },
+  "tributaries": [
+    {
+      "name": "Rio Pueblo de Taos below Los Cordovas, NM",
+      "nws_lid": "TBCN5",
+      "latest_time_utc": "2026-11-29T20:00:00+00:00",
+      "latest_cfs": 81.9,
+      "forecast_issued_utc": null,
+      "latest_stage_ft": 7.05,
+      "forecast_peak_cfs": null,
+      "forecast_peak_time_utc": null
+    },
+    {
+      "name": "Red River below Fish Hatchery near Questa, NM",
+      "nws_lid": "USGS 08266820",
+      "latest_time_utc": "2026-11-29T20:00:00+00:00",
+      "latest_cfs": 46.325,
+      "forecast_issued_utc": null,
+      "latest_stage_ft": null,
+      "forecast_peak_cfs": null,
+      "forecast_peak_time_utc": null
+    }
+  ],
+  "nws_forecast_end_utc": null,
+  "upstream": [
+    {
+      "name": "Rio Grande at Alamosa, CO",
+      "nws_lid": "ALAC2",
+      "latest_time_utc": "2026-11-29T20:00:00+00:00",
+      "latest_cfs": 749.3333333333334,
+      "forecast_issued_utc": null,
+      "latest_stage_ft": 5.3933333333333335,
+      "forecast_peak_cfs": null,
+      "forecast_peak_time_utc": null,
+      "forecast_end_utc": null
+    },
+    {
+      "name": "Conejos River near Mogote, CO",
+      "nws_lid": "MOGC2",
+      "latest_time_utc": "2026-11-29T20:00:00+00:00",
+      "latest_cfs": 572.0,
+      "forecast_issued_utc": null,
+      "latest_stage_ft": 3.395,
+      "forecast_peak_cfs": null,
+      "forecast_peak_time_utc": null,
+      "forecast_end_utc": null
+    }
+  ],
+  "context_gauges": [
+    {
+      "name": "Rio Grande near Del Norte, CO",
+      "nws_lid": "DNRC2",
+      "latest_time_utc": "2026-11-29T20:00:00+00:00",
+      "latest_cfs": 657.0,
+      "forecast_issued_utc": null,
+      "latest_stage_ft": 1.77,
+      "forecast_peak_cfs": null,
+      "forecast_peak_time_utc": null
+    },
+    {
+      "name": "Rio Grande near Lobatos, CO (state line)",
+      "nws_lid": "LOBC2",
+      "latest_time_utc": "2026-11-29T20:00:00+00:00",
+      "latest_cfs": 1300.0,
+      "forecast_issued_utc": null,
+      "latest_stage_ft": 3.07,
+      "forecast_peak_cfs": null,
+      "forecast_peak_time_utc": null
+    },
+    {
+      "name": "Rio Grande near Cerro, NM",
+      "nws_lid": "CERN5",
+      "latest_time_utc": "2026-11-29T20:00:00+00:00",
+      "latest_cfs": 1395.0,
+      "forecast_issued_utc": null,
+      "latest_stage_ft": 7.24,
+      "forecast_peak_cfs": null,
+      "forecast_peak_time_utc": null
+    },
+    {
+      "name": "Costilla Creek at Costilla, NM",
+      "nws_lid": "COSN5",
+      "latest_time_utc": "2026-11-29T20:00:00+00:00",
+      "latest_cfs": 12.975,
+      "forecast_issued_utc": null,
+      "latest_stage_ft": 1.7225,
+      "forecast_peak_cfs": null,
+      "forecast_peak_time_utc": null
+    },
+    {
+      "name": "Rio Pueblo de Taos below Los Cordovas, NM",
+      "nws_lid": "TBCN5",
+      "latest_time_utc": "2026-11-29T20:00:00+00:00",
+      "latest_cfs": 81.9,
+      "forecast_issued_utc": null,
+      "latest_stage_ft": 7.05,
+      "forecast_peak_cfs": null,
+      "forecast_peak_time_utc": null
+    }
+  ],
+  "nws_official_forecast_issued_utc": null,
+  "flood_thresholds_cfs": {
+    "action": 7750.0,
+    "minor": 9800.0,
+    "moderate": 15000.0,
+    "major": 25000.0
+  },
+  "basin_rain": {
+    "zone_totals_mm": {
+      "past": {
+        "rain_local": 0.0,
+        "rain_mid": 0.0,
+        "rain_far": 0.0,
+        "snow_local": 1.5,
+        "snow_mid": 3.0,
+        "snow_far": 9.5
+      },
+      "next": {
+        "rain_local": 2.9,
+        "rain_mid": 1.8,
+        "rain_far": 0.3,
+        "snow_local": 5.9,
+        "snow_mid": 8.1,
+        "snow_far": 13.7
+      },
+      "past_through": "2026-11-28"
+    },
+    "ungauged_area_km2": 11748.6,
+    "ungauged_rain_mm": {
+      "calibration_window": 11.9,
+      "past_7_days": 0.1,
+      "forecast": 2.2
+    },
+    "sources": [
+      "gridmet",
+      "stage4",
+      "hourly-disagg",
+      "nws"
+    ],
+    "missing_hours": 12,
+    "rain_term": "calibrated",
+    "abstraction_mm": 9.0,
+    "soil_moisture": 0.1155,
+    "runoff_ratio": 0.0
+  },
+  "ml": {
+    "version": "model-223",
+    "anchor": "2026-11-29",
+    "today": "2026-11-29",
+    "station_idx": 4,
+    "basin_idx": 4,
+    "trained_station": true,
+    "bridged_weather_days": [
+      "2026-11-28",
+      "2026-11-29"
+    ],
+    "weather_forecast_days": 14,
+    "upstream_known_days": 7,
+    "flow_units": "cfs",
+    "area_km2": 16756.514,
+    "verified": {
+      "windows": 1331,
+      "issued": [
+        "2023-03-23",
+        "2026-11-12"
+      ],
+      "leads": [
+        1,
+        3,
+        7
+      ],
+      "model_error_pct": [
+        2.38,
+        3.49,
+        4.28
+      ],
+      "persistence_error_pct": [
+        3.35,
+        7.26,
+        11.64
+      ],
+      "rise_peak_ratio": 0.851
+    },
+    "daily": [
+      {
+        "date": "2026-11-30",
+        "min_cfs": 1594,
+        "max_cfs": 1609,
+        "min_q05_cfs": 1457,
+        "min_q25_cfs": 1550,
+        "min_q75_cfs": 1642,
+        "min_q95_cfs": 1747,
+        "max_q05_cfs": 1470,
+        "max_q25_cfs": 1566,
+        "max_q75_cfs": 1645,
+        "max_q95_cfs": 1740
+      },
+      {
+        "date": "2026-12-01",
+        "min_cfs": 1590,
+        "max_cfs": 1605,
+        "min_q05_cfs": 1451,
+        "min_q25_cfs": 1547,
+        "min_q75_cfs": 1636,
+        "min_q95_cfs": 1740,
+        "max_q05_cfs": 1460,
+        "max_q25_cfs": 1561,
+        "max_q75_cfs": 1643,
+        "max_q95_cfs": 1741
+      },
+      {
+        "date": "2026-12-02",
+        "min_cfs": 1594,
+        "max_cfs": 1596,
+        "min_q05_cfs": 1448,
+        "min_q25_cfs": 1548,
+        "min_q75_cfs": 1633,
+        "min_q95_cfs": 1741,
+        "max_q05_cfs": 1438,
+        "max_q25_cfs": 1547,
+        "max_q75_cfs": 1646,
+        "max_q95_cfs": 1755
+      },
+      {
+        "date": "2026-12-03",
+        "min_cfs": 1608,
+        "max_cfs": 1632,
+        "min_q05_cfs": 1437,
+        "min_q25_cfs": 1556,
+        "min_q75_cfs": 1662,
+        "min_q95_cfs": 1778,
+        "max_q05_cfs": 1479,
+        "max_q25_cfs": 1583,
+        "max_q75_cfs": 1675,
+        "max_q95_cfs": 1796
+      },
+      {
+        "date": "2026-12-04",
+        "min_cfs": 1590,
+        "max_cfs": 1610,
+        "min_q05_cfs": 1419,
+        "min_q25_cfs": 1537,
+        "min_q75_cfs": 1646,
+        "min_q95_cfs": 1767,
+        "max_q05_cfs": 1447,
+        "max_q25_cfs": 1559,
+        "max_q75_cfs": 1654,
+        "max_q95_cfs": 1767
+      },
+      {
+        "date": "2026-12-05",
+        "min_cfs": 1551,
+        "max_cfs": 1551,
+        "min_q05_cfs": 1372,
+        "min_q25_cfs": 1496,
+        "min_q75_cfs": 1608,
+        "min_q95_cfs": 1724,
+        "max_q05_cfs": 1388,
+        "max_q25_cfs": 1501,
+        "max_q75_cfs": 1595,
+        "max_q95_cfs": 1704
+      }
+    ]
+  },
+  "fused": {
+    "tau_hours": 42.0,
+    "peak": {
+      "time_utc": "2026-12-03T22:00:00+00:00",
+      "time_local": "2026-12-03T15:00:00-07:00",
+      "cfs": 1600,
+      "ahead": false,
+      "end_cfs": 1545,
+      "band_low_cfs": 1438,
+      "band_high_cfs": 1770
+    },
+    "daily": [
+      {
+        "date": "2026-11-29",
+        "min_cfs": 1577,
+        "mean_cfs": 1580,
+        "max_cfs": 1581,
+        "band_low_cfs": 1538,
+        "band_high_cfs": 1628
+      },
+      {
+        "date": "2026-11-30",
+        "min_cfs": 1572,
+        "mean_cfs": 1576,
+        "max_cfs": 1580,
+        "band_low_cfs": 1459,
+        "band_high_cfs": 1687
+      },
+      {
+        "date": "2026-12-01",
+        "min_cfs": 1571,
+        "mean_cfs": 1571,
+        "max_cfs": 1572,
+        "band_low_cfs": 1437,
+        "band_high_cfs": 1707
+      },
+      {
+        "date": "2026-12-02",
+        "min_cfs": 1572,
+        "mean_cfs": 1575,
+        "max_cfs": 1584,
+        "band_low_cfs": 1429,
+        "band_high_cfs": 1743
+      },
+      {
+        "date": "2026-12-03",
+        "min_cfs": 1586,
+        "mean_cfs": 1597,
+        "max_cfs": 1600,
+        "band_low_cfs": 1432,
+        "band_high_cfs": 1770
+      },
+      {
+        "date": "2026-12-04",
+        "min_cfs": 1572,
+        "mean_cfs": 1587,
+        "max_cfs": 1597,
+        "band_low_cfs": 1402,
+        "band_high_cfs": 1768
+      },
+      {
+        "date": "2026-12-05",
+        "min_cfs": 1544,
+        "mean_cfs": 1552,
+        "max_cfs": 1570,
+        "band_low_cfs": 1373,
+        "band_high_cfs": 1739
+      }
+    ]
+  },
+  "files": {
+    "csv": "forecast_out/taos-box_forecast.csv",
+    "json": "forecast_out/taos-box_forecast.json",
+    "png": "forecast_out/taos-box_forecast.png"
+  }
+}

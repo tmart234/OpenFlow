@@ -1,0 +1,524 @@
+{
+  "site_id": "DWR:ARKCANCO",
+  "name": "Arkansas River at Ca\u00f1on City, CO (state gauge ARKCANCO, year-round)",
+  "reach": "Royal Gorge of the Arkansas (Parkdale to Ca\u00f1on City)",
+  "nws_lid": "CNCC2",
+  "usgs_id": "07096000",
+  "timezone": "America/Denver",
+  "mode": "routing",
+  "generated_utc": "2026-11-29T21:20:47Z",
+  "latest_observation": {
+    "time_utc": "2026-11-29T20:00:00+00:00",
+    "time_local": "2026-11-29T13:00:00-07:00",
+    "cfs": 409.0
+  },
+  "peak": {
+    "time_utc": "2026-11-29T21:00:00+00:00",
+    "time_local": "2026-11-29T14:00:00-07:00",
+    "cfs": 409,
+    "ahead": false,
+    "end_cfs": 321,
+    "band_low_cfs": 401,
+    "band_high_cfs": 522
+  },
+  "daily": [
+    {
+      "date": "2026-11-29",
+      "min_cfs": 399,
+      "mean_cfs": 405,
+      "max_cfs": 409,
+      "band_low_cfs": 333,
+      "band_high_cfs": 462
+    },
+    {
+      "date": "2026-11-30",
+      "min_cfs": 364,
+      "mean_cfs": 379,
+      "max_cfs": 397,
+      "band_low_cfs": 227,
+      "band_high_cfs": 522
+    },
+    {
+      "date": "2026-12-01",
+      "min_cfs": 347,
+      "mean_cfs": 355,
+      "max_cfs": 364,
+      "band_low_cfs": 209,
+      "band_high_cfs": 502
+    },
+    {
+      "date": "2026-12-02",
+      "min_cfs": 336,
+      "mean_cfs": 341,
+      "max_cfs": 347,
+      "band_low_cfs": 198,
+      "band_high_cfs": 484
+    },
+    {
+      "date": "2026-12-03",
+      "min_cfs": 329,
+      "mean_cfs": 332,
+      "max_cfs": 336,
+      "band_low_cfs": 191,
+      "band_high_cfs": 473
+    },
+    {
+      "date": "2026-12-04",
+      "min_cfs": 324,
+      "mean_cfs": 327,
+      "max_cfs": 329,
+      "band_low_cfs": 186,
+      "band_high_cfs": 466
+    },
+    {
+      "date": "2026-12-05",
+      "min_cfs": 321,
+      "mean_cfs": 322,
+      "max_cfs": 324,
+      "band_low_cfs": 182,
+      "band_high_cfs": 462
+    }
+  ],
+  "routing": {
+    "mode": "registry-default",
+    "calibration_days": 28,
+    "fits": [
+      {
+        "lags_hours": [
+          12,
+          6
+        ],
+        "k_hours": [
+          12.0,
+          24.0
+        ],
+        "coefs": [
+          1.0,
+          0.03
+        ],
+        "intercept": 42.970533444123916,
+        "rmse": 124.98152358898163,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          12,
+          6
+        ],
+        "k_hours": [
+          12.0,
+          24.0
+        ],
+        "coefs": [
+          0.8,
+          0.03
+        ],
+        "intercept": 107.84562943387891,
+        "rmse": 128.8062799768076,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          12,
+          6
+        ],
+        "k_hours": [
+          12.0,
+          24.0
+        ],
+        "coefs": [
+          1.2,
+          0.03
+        ],
+        "intercept": -21.90456254563106,
+        "rmse": 121.26243260362652,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          0,
+          6
+        ],
+        "k_hours": [
+          12.0,
+          24.0
+        ],
+        "coefs": [
+          1.0,
+          0.03
+        ],
+        "intercept": 40.70507274175778,
+        "rmse": 127.26714753805604,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          0,
+          6
+        ],
+        "k_hours": [
+          12.0,
+          24.0
+        ],
+        "coefs": [
+          0.8,
+          0.03
+        ],
+        "intercept": 106.03326087198599,
+        "rmse": 130.60690629087995,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          0,
+          6
+        ],
+        "k_hours": [
+          12.0,
+          24.0
+        ],
+        "coefs": [
+          1.2,
+          0.03
+        ],
+        "intercept": -24.623115388470428,
+        "rmse": 124.04687701056,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          24,
+          6
+        ],
+        "k_hours": [
+          12.0,
+          24.0
+        ],
+        "coefs": [
+          1.0,
+          0.03
+        ],
+        "intercept": 45.494712659421374,
+        "rmse": 121.99708060032367,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          24,
+          6
+        ],
+        "k_hours": [
+          12.0,
+          24.0
+        ],
+        "coefs": [
+          0.8,
+          0.03
+        ],
+        "intercept": 109.86497280611684,
+        "rmse": 126.43317658502957,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          24,
+          6
+        ],
+        "k_hours": [
+          12.0,
+          24.0
+        ],
+        "coefs": [
+          1.2,
+          0.03
+        ],
+        "intercept": -18.875547487274115,
+        "rmse": 117.66102769558685,
+        "source": "default",
+        "timing_mae_hours": null
+      }
+    ],
+    "routed_from": "upstream"
+  },
+  "anchor": null,
+  "routing_anchor": null,
+  "tributaries": [],
+  "nws_forecast_end_utc": null,
+  "upstream": [
+    {
+      "name": "Arkansas River near Wellsville, CO",
+      "nws_lid": "WSVC2",
+      "latest_time_utc": "2026-11-29T20:00:00+00:00",
+      "latest_cfs": 324.0,
+      "forecast_issued_utc": null,
+      "latest_stage_ft": 3.22,
+      "forecast_peak_cfs": null,
+      "forecast_peak_time_utc": null,
+      "forecast_end_utc": null
+    }
+  ],
+  "context_gauges": [
+    {
+      "name": "Arkansas River at Parkdale, CO (Royal Gorge put-in; seasonal)",
+      "nws_lid": "PDLC2",
+      "latest_time_utc": null,
+      "latest_cfs": null,
+      "forecast_issued_utc": null,
+      "latest_stage_ft": 2.7025,
+      "forecast_peak_cfs": null,
+      "forecast_peak_time_utc": null
+    },
+    {
+      "name": "Arkansas River at Salida, CO",
+      "nws_lid": "SALC2",
+      "latest_time_utc": "2026-11-29T20:00:00+00:00",
+      "latest_cfs": 240.0,
+      "forecast_issued_utc": null,
+      "latest_stage_ft": 2.81,
+      "forecast_peak_cfs": null,
+      "forecast_peak_time_utc": null
+    }
+  ],
+  "nws_official_forecast_issued_utc": null,
+  "flood_thresholds_cfs": {},
+  "basin_rain": {
+    "zone_totals_mm": {
+      "past": {
+        "rain_local": 0.5,
+        "rain_mid": 0.0,
+        "rain_far": 0.0,
+        "snow_local": 1.7,
+        "snow_mid": 5.9,
+        "snow_far": 0.0
+      },
+      "next": {
+        "rain_local": 3.1,
+        "rain_mid": 0.7,
+        "rain_far": 0.0,
+        "snow_local": 3.0,
+        "snow_mid": 4.7,
+        "snow_far": 0.0
+      },
+      "past_through": "2026-11-28"
+    },
+    "ungauged_area_km2": 4144.5,
+    "ungauged_rain_mm": {
+      "calibration_window": 26.8,
+      "past_7_days": 0.4,
+      "forecast": 2.6
+    },
+    "sources": [
+      "gridmet",
+      "stage4",
+      "hourly-disagg",
+      "nws"
+    ],
+    "missing_hours": 12,
+    "rain_term": "default",
+    "abstraction_mm": 4.19,
+    "soil_moisture": 0.2674,
+    "runoff_ratio": 0.03
+  },
+  "ml": {
+    "version": "model-223",
+    "anchor": "2026-11-29",
+    "today": "2026-11-29",
+    "station_idx": 1,
+    "basin_idx": 2,
+    "trained_station": true,
+    "bridged_weather_days": [
+      "2026-11-28",
+      "2026-11-29"
+    ],
+    "weather_forecast_days": 14,
+    "upstream_known_days": 1,
+    "flow_units": "cfs",
+    "area_km2": 6536.163,
+    "verified": {
+      "windows": 1331,
+      "issued": [
+        "2023-03-23",
+        "2026-11-12"
+      ],
+      "leads": [
+        1,
+        3,
+        7
+      ],
+      "model_error_pct": [
+        2.1,
+        5.57,
+        8.67
+      ],
+      "persistence_error_pct": [
+        3.52,
+        7.34,
+        11.59
+      ],
+      "rise_peak_ratio": 0.81
+    },
+    "daily": [
+      {
+        "date": "2026-11-30",
+        "min_cfs": 406,
+        "max_cfs": 409,
+        "min_q05_cfs": 381,
+        "min_q25_cfs": 399,
+        "min_q75_cfs": 414,
+        "min_q95_cfs": 434,
+        "max_q05_cfs": 383,
+        "max_q25_cfs": 402,
+        "max_q75_cfs": 416,
+        "max_q95_cfs": 434
+      },
+      {
+        "date": "2026-12-01",
+        "min_cfs": 402,
+        "max_cfs": 404,
+        "min_q05_cfs": 363,
+        "min_q25_cfs": 391,
+        "min_q75_cfs": 415,
+        "min_q95_cfs": 450,
+        "max_q05_cfs": 365,
+        "max_q25_cfs": 394,
+        "max_q75_cfs": 416,
+        "max_q95_cfs": 444
+      },
+      {
+        "date": "2026-12-02",
+        "min_cfs": 394,
+        "max_cfs": 399,
+        "min_q05_cfs": 346,
+        "min_q25_cfs": 381,
+        "min_q75_cfs": 410,
+        "min_q95_cfs": 449,
+        "max_q05_cfs": 348,
+        "max_q25_cfs": 384,
+        "max_q75_cfs": 416,
+        "max_q95_cfs": 464
+      },
+      {
+        "date": "2026-12-03",
+        "min_cfs": 399,
+        "max_cfs": 408,
+        "min_q05_cfs": 334,
+        "min_q25_cfs": 380,
+        "min_q75_cfs": 420,
+        "min_q95_cfs": 471,
+        "max_q05_cfs": 338,
+        "max_q25_cfs": 387,
+        "max_q75_cfs": 430,
+        "max_q95_cfs": 486
+      },
+      {
+        "date": "2026-12-04",
+        "min_cfs": 397,
+        "max_cfs": 403,
+        "min_q05_cfs": 319,
+        "min_q25_cfs": 373,
+        "min_q75_cfs": 422,
+        "min_q95_cfs": 483,
+        "max_q05_cfs": 324,
+        "max_q25_cfs": 378,
+        "max_q75_cfs": 429,
+        "max_q95_cfs": 497
+      },
+      {
+        "date": "2026-12-05",
+        "min_cfs": 389,
+        "max_cfs": 394,
+        "min_q05_cfs": 310,
+        "min_q25_cfs": 365,
+        "min_q75_cfs": 416,
+        "min_q95_cfs": 480,
+        "max_q05_cfs": 309,
+        "max_q25_cfs": 367,
+        "max_q75_cfs": 423,
+        "max_q95_cfs": 494
+      }
+    ]
+  },
+  "fused": {
+    "tau_hours": 24.0,
+    "peak": {
+      "time_utc": "2026-11-29T21:00:00+00:00",
+      "time_local": "2026-11-29T14:00:00-07:00",
+      "cfs": 409,
+      "ahead": false,
+      "end_cfs": 391,
+      "band_low_cfs": 401,
+      "band_high_cfs": 490
+    },
+    "daily": [
+      {
+        "date": "2026-11-29",
+        "min_cfs": 402,
+        "mean_cfs": 406,
+        "max_cfs": 409,
+        "band_low_cfs": 347,
+        "band_high_cfs": 454
+      },
+      {
+        "date": "2026-11-30",
+        "min_cfs": 395,
+        "mean_cfs": 397,
+        "max_cfs": 401,
+        "band_low_cfs": 298,
+        "band_high_cfs": 488
+      },
+      {
+        "date": "2026-12-01",
+        "min_cfs": 395,
+        "mean_cfs": 396,
+        "max_cfs": 396,
+        "band_low_cfs": 310,
+        "band_high_cfs": 473
+      },
+      {
+        "date": "2026-12-02",
+        "min_cfs": 394,
+        "mean_cfs": 395,
+        "max_cfs": 397,
+        "band_low_cfs": 326,
+        "band_high_cfs": 470
+      },
+      {
+        "date": "2026-12-03",
+        "min_cfs": 398,
+        "mean_cfs": 401,
+        "max_cfs": 402,
+        "band_low_cfs": 325,
+        "band_high_cfs": 486
+      },
+      {
+        "date": "2026-12-04",
+        "min_cfs": 396,
+        "mean_cfs": 399,
+        "max_cfs": 401,
+        "band_low_cfs": 314,
+        "band_high_cfs": 490
+      },
+      {
+        "date": "2026-12-05",
+        "min_cfs": 391,
+        "mean_cfs": 393,
+        "max_cfs": 396,
+        "band_low_cfs": 309,
+        "band_high_cfs": 490
+      }
+    ]
+  },
+  "files": {
+    "csv": "forecast_out/royal-gorge_forecast.csv",
+    "json": "forecast_out/royal-gorge_forecast.json",
+    "png": "forecast_out/royal-gorge_forecast.png"
+  }
+}
