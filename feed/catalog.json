@@ -1,7 +1,7 @@
 {
   "feed_schema_version": 1,
-  "generated_utc": "2026-11-29T22:01:02Z",
-  "model_version": "model-223",
+  "generated_utc": "2026-12-01T04:28:42Z",
+  "model_version": "model-224",
   "schema_sha256": "7f023c5e9c6fbb6266023e19821300bcdb337ab264de635f9c3e371c122a132d",
   "flow_units": "cfs",
   "stations": [
@@ -9,86 +9,74 @@
       "site_id": "USGS:08276500",
       "slug": "taos-box",
       "name": "Lower Taos Box",
-      "anchor_date": "2026-11-29",
-      "forecast_start": "2026-11-30",
-      "forecast_end": "2026-12-13",
+      "anchor_date": "2026-11-30",
+      "forecast_start": "2026-12-01",
+      "forecast_end": "2026-12-14",
       "trained_station": true,
       "flow_units": "cfs",
       "path": "inputs/taos-box.json",
-      "bytes": 22038,
-      "sha256": "12555dd550a997a762d596a7e4d9d8c7b8ec2e3a628b261a3c0111ec145d3e80",
-      "inputs_sha256": "fa4d66102287c590701a736f0b26ed27f0e978647f4039b738953602114f4c08"
+      "bytes": 19834,
+      "sha256": "7eb06d4e08c868d0be7fac11aac79e0b31e8479c455960df49827d70b79a06c9",
+      "inputs_sha256": "71dd03edd80495c530870b72e44e335f49f77c510e444cfaf0a34f968e00b4cc"
     },
     {
       "site_id": "DWR:ARKCANCO",
       "slug": "royal-gorge",
       "name": "Royal Gorge",
-      "anchor_date": "2026-11-29",
-      "forecast_start": "2026-11-30",
-      "forecast_end": "2026-12-13",
+      "anchor_date": "2026-11-30",
+      "forecast_start": "2026-12-01",
+      "forecast_end": "2026-12-14",
       "trained_station": true,
       "flow_units": "cfs",
       "path": "inputs/royal-gorge.json",
-      "bytes": 22088,
-      "sha256": "ec74c7c0e386854f87d0a92043811ccb7737866722364ec6bd9aebc18455f4fe",
-      "inputs_sha256": "532bb3614d2a121b26dce3b5b76384e11e0a3aa36df240b01446d29ed911c74d"
+      "bytes": 19860,
+      "sha256": "893180e774480e43489a050328836b529d579f5156494697b7fcb6d4e14d7e39",
+      "inputs_sha256": "eedf13de5a08c5e7750dcb1bbdc651e42c877d97093a3888209bf451bd69e552"
     },
     {
       "site_id": "DWR:CONMOGCO",
       "slug": "conejos",
       "name": "Conejos River",
-      "anchor_date": "2026-11-29",
-      "forecast_start": "2026-11-30",
-      "forecast_end": "2026-12-13",
+      "anchor_date": "2026-11-30",
+      "forecast_start": "2026-12-01",
+      "forecast_end": "2026-12-14",
       "trained_station": true,
       "flow_units": "cfs",
       "path": "inputs/conejos.json",
-      "bytes": 21678,
-      "sha256": "1d532b53bba74c7934e8a4f343e5b920b5c95c108e73b112ebbc409939d39249",
-      "inputs_sha256": "91693e8c74f8db430f3293dd1b8b4f2fd688f1c3d354507679450ba0457b0cb5"
+      "bytes": 19390,
+      "sha256": "6442ae165de7ea025e1769cc723aed203de965eb2b3fa1763913676a5dea9dd5",
+      "inputs_sha256": "42bb8fc17bdfefae0b31ac80832abca8db6d0e65b2c9ebd4b50a32307d86e69a"
     },
     {
       "site_id": "USGS:09180000",
       "slug": "dolores",
       "name": "Dolores River (Gateway\u2013Dewey)",
-      "anchor_date": "2026-11-29",
-      "forecast_start": "2026-11-30",
-      "forecast_end": "2026-12-13",
+      "anchor_date": "2026-11-30",
+      "forecast_start": "2026-12-01",
+      "forecast_end": "2026-12-14",
       "trained_station": true,
       "flow_units": "cfs",
       "path": "inputs/dolores.json",
-      "bytes": 21988,
-      "sha256": "60beae0360565987211f87600b6c0c7536fe7f5409c1cda2f54bd77d6332317c",
-      "inputs_sha256": "beaed69c7081658d01e34db232359f9ff763eb3827d98eef20a5ea431086149c"
+      "bytes": 19827,
+      "sha256": "5abf3a088fc00add7333a0f48163d75961e9e924e09e39ae31f5e4391de8ace9",
+      "inputs_sha256": "4b04a3122480bb30657d7c84b12acc6c6ff5dc0eb824d999245de0e469a68aa6"
     },
     {
       "site_id": "USGS:09163500",
       "slug": "westwater",
       "name": "Colorado River (State Line)",
-      "anchor_date": "2026-11-29",
-      "forecast_start": "2026-11-30",
-      "forecast_end": "2026-12-13",
+      "anchor_date": "2026-11-30",
+      "forecast_start": "2026-12-01",
+      "forecast_end": "2026-12-14",
       "trained_station": true,
       "flow_units": "cfs",
       "path": "inputs/westwater.json",
-      "bytes": 21929,
-      "sha256": "9818af88ee033b1a8ea572b03b7fce26f0cc7ab607da038ebd3c01a8ece0bc69",
-      "inputs_sha256": "60b13b4766d2062918c8840ceadb67426a7ef3b6262646c5f45717f0baaaf075"
-    },
-    {
-      "site_id": "USGS:06719505",
-      "slug": "clear-creek",
-      "name": "Clear Creek",
-      "anchor_date": "2026-11-29",
-      "forecast_start": "2026-11-30",
-      "forecast_end": "2026-12-13",
-      "trained_station": true,
-      "flow_units": "cfs",
-      "path": "inputs/clear-creek.json",
-      "bytes": 22135,
-      "sha256": "02de801c936638a638c77c4a0391734be5cf8bc10dc1cf8de4ab29ff2083c6ab",
-      "inputs_sha256": "2f4ebddab24fc7ed20433549a19ac45dfabc45036c6dc7378884377079f43d74"
+      "bytes": 19723,
+      "sha256": "66234820ddd5051b826c5ea22d26a9bab22b9b00289cf2fbd0c4586358ca5f64",
+      "inputs_sha256": "e53b6c9621fd629eb83c762361442688ef483d36d51cdfc773be679fc8318886"
     }
   ],
-  "errors": {}
+  "errors": {
+    "USGS:06719505": "gridMET tmmn subset failed for 2026-09-01..2026-11-30"
+  }
 }
