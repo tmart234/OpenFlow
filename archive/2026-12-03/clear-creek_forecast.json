@@ -1,0 +1,328 @@
+{
+  "site_id": "USGS:06719505",
+  "name": "Clear Creek at Golden, CO",
+  "reach": "Clear Creek Canyon (Lawson / Idaho Springs to Golden)",
+  "nws_lid": "GLDC2",
+  "usgs_id": "06719505",
+  "timezone": "America/Denver",
+  "mode": "routing",
+  "generated_utc": "2026-12-03T16:15:40Z",
+  "latest_observation": {
+    "time_utc": "2026-12-03T15:00:00+00:00",
+    "time_local": "2026-12-03T08:00:00-07:00",
+    "cfs": 43.75
+  },
+  "peak": {
+    "time_utc": "2026-12-03T16:00:00+00:00",
+    "time_local": "2026-12-03T09:00:00-07:00",
+    "cfs": 40,
+    "ahead": false,
+    "end_cfs": 35,
+    "band_low_cfs": 39,
+    "band_high_cfs": 44
+  },
+  "daily": [
+    {
+      "date": "2026-12-03",
+      "min_cfs": 16,
+      "mean_cfs": 25,
+      "max_cfs": 44,
+      "band_low_cfs": 13,
+      "band_high_cfs": 44
+    },
+    {
+      "date": "2026-12-04",
+      "min_cfs": 15,
+      "mean_cfs": 18,
+      "max_cfs": 22,
+      "band_low_cfs": 12,
+      "band_high_cfs": 27
+    },
+    {
+      "date": "2026-12-05",
+      "min_cfs": 23,
+      "mean_cfs": 27,
+      "max_cfs": 30,
+      "band_low_cfs": 18,
+      "band_high_cfs": 35
+    },
+    {
+      "date": "2026-12-06",
+      "min_cfs": 30,
+      "mean_cfs": 32,
+      "max_cfs": 34,
+      "band_low_cfs": 26,
+      "band_high_cfs": 38
+    },
+    {
+      "date": "2026-12-07",
+      "min_cfs": 34,
+      "mean_cfs": 34,
+      "max_cfs": 35,
+      "band_low_cfs": 29,
+      "band_high_cfs": 39
+    },
+    {
+      "date": "2026-12-08",
+      "min_cfs": 35,
+      "mean_cfs": 35,
+      "max_cfs": 35,
+      "band_low_cfs": 30,
+      "band_high_cfs": 39
+    },
+    {
+      "date": "2026-12-09",
+      "min_cfs": 35,
+      "mean_cfs": 35,
+      "max_cfs": 35,
+      "band_low_cfs": 31,
+      "band_high_cfs": 39
+    }
+  ],
+  "routing": {
+    "mode": "registry-default",
+    "calibration_days": 28,
+    "fits": [
+      {
+        "lags_hours": [
+          4,
+          3
+        ],
+        "k_hours": [
+          3.0,
+          12.0
+        ],
+        "coefs": [
+          1.0,
+          0.03
+        ],
+        "intercept": 11.751083623677626,
+        "rmse": 4.158033486591148,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          4,
+          3
+        ],
+        "k_hours": [
+          3.0,
+          12.0
+        ],
+        "coefs": [
+          0.8,
+          0.03
+        ],
+        "intercept": 16.437846290194862,
+        "rmse": 4.130263936305412,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          4,
+          3
+        ],
+        "k_hours": [
+          3.0,
+          12.0
+        ],
+        "coefs": [
+          1.2,
+          0.03
+        ],
+        "intercept": 7.064320957160385,
+        "rmse": 4.228614323165779,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          0,
+          3
+        ],
+        "k_hours": [
+          3.0,
+          12.0
+        ],
+        "coefs": [
+          1.0,
+          0.03
+        ],
+        "intercept": 11.706446358927542,
+        "rmse": 4.117097690280919,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          0,
+          3
+        ],
+        "k_hours": [
+          3.0,
+          12.0
+        ],
+        "coefs": [
+          0.8,
+          0.03
+        ],
+        "intercept": 16.402136478394798,
+        "rmse": 4.101320925601849,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          0,
+          3
+        ],
+        "k_hours": [
+          3.0,
+          12.0
+        ],
+        "coefs": [
+          1.2,
+          0.03
+        ],
+        "intercept": 7.010756239460287,
+        "rmse": 4.174392358765348,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          16,
+          3
+        ],
+        "k_hours": [
+          3.0,
+          12.0
+        ],
+        "coefs": [
+          1.0,
+          0.03
+        ],
+        "intercept": 11.822962490541313,
+        "rmse": 4.2868944389294334,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          16,
+          3
+        ],
+        "k_hours": [
+          3.0,
+          12.0
+        ],
+        "coefs": [
+          0.8,
+          0.03
+        ],
+        "intercept": 16.495349383685813,
+        "rmse": 4.223979704417471,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          16,
+          3
+        ],
+        "k_hours": [
+          3.0,
+          12.0
+        ],
+        "coefs": [
+          1.2,
+          0.03
+        ],
+        "intercept": 7.150575597396811,
+        "rmse": 4.3952842964011065,
+        "source": "default",
+        "timing_mae_hours": null
+      }
+    ],
+    "routed_from": "upstream"
+  },
+  "anchor": null,
+  "routing_anchor": null,
+  "tributaries": [],
+  "nws_forecast_end_utc": null,
+  "upstream": [
+    {
+      "name": "Clear Creek near Lawson, CO",
+      "nws_lid": "IDOC2",
+      "latest_time_utc": "2026-12-03T15:00:00+00:00",
+      "latest_cfs": 24.9,
+      "forecast_issued_utc": null,
+      "latest_stage_ft": 2.53,
+      "forecast_peak_cfs": null,
+      "forecast_peak_time_utc": null,
+      "forecast_end_utc": null
+    }
+  ],
+  "context_gauges": [
+    {
+      "name": "Clear Creek above West Fork near Empire, CO",
+      "nws_lid": "CWCC2",
+      "latest_time_utc": null,
+      "latest_cfs": null,
+      "forecast_issued_utc": null,
+      "latest_stage_ft": 3.54,
+      "forecast_peak_cfs": null,
+      "forecast_peak_time_utc": null
+    }
+  ],
+  "nws_official_forecast_issued_utc": null,
+  "flood_thresholds_cfs": {},
+  "basin_rain": {
+    "zone_totals_mm": {
+      "past": {
+        "rain_local": 30.1,
+        "rain_mid": 0.0,
+        "rain_far": 0.0,
+        "snow_local": 0.0,
+        "snow_mid": 0.0,
+        "snow_far": 0.0
+      },
+      "next": {
+        "rain_local": 0.0,
+        "rain_mid": 0.0,
+        "rain_far": 0.0,
+        "snow_local": 7.5,
+        "snow_mid": 0.0,
+        "snow_far": 0.0
+      },
+      "past_through": "2026-12-02"
+    },
+    "ungauged_area_km2": 593.4,
+    "ungauged_rain_mm": {
+      "calibration_window": 22.1,
+      "past_7_days": 22.1,
+      "forecast": 0.3
+    },
+    "sources": [
+      "stage4",
+      "hourly-disagg",
+      "nws"
+    ],
+    "missing_hours": 501,
+    "rain_term": "default",
+    "abstraction_mm": 4.7,
+    "soil_moisture": 0.252,
+    "runoff_ratio": 0.03
+  },
+  "ml": {
+    "error": "gridMET tmmn subset failed for 2026-09-04..2026-12-03"
+  },
+  "fused": null,
+  "files": {
+    "csv": "forecast_out/clear-creek_forecast.csv",
+    "json": "forecast_out/clear-creek_forecast.json",
+    "png": "forecast_out/clear-creek_forecast.png"
+  }
+}

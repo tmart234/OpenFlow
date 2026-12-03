@@ -1,0 +1,547 @@
+{
+  "site_id": "USGS:09163500",
+  "name": "Colorado River near Colorado-Utah State Line",
+  "reach": "Colorado River, Grand Junction to the Utah line (Ruby-Horsethief / Westwater)",
+  "nws_lid": "CCUC2",
+  "usgs_id": "09163500",
+  "timezone": "America/Denver",
+  "mode": "routing",
+  "generated_utc": "2026-12-03T16:11:08Z",
+  "latest_observation": {
+    "time_utc": "2026-12-03T15:00:00+00:00",
+    "time_local": "2026-12-03T08:00:00-07:00",
+    "cfs": 2235.0
+  },
+  "peak": {
+    "time_utc": "2026-12-04T15:00:00+00:00",
+    "time_local": "2026-12-04T08:00:00-07:00",
+    "cfs": 2325,
+    "ahead": true,
+    "end_cfs": 2050,
+    "band_low_cfs": 2138,
+    "band_high_cfs": 2387
+  },
+  "daily": [
+    {
+      "date": "2026-12-03",
+      "min_cfs": 2235,
+      "mean_cfs": 2244,
+      "max_cfs": 2253,
+      "band_low_cfs": 2180,
+      "band_high_cfs": 2386
+    },
+    {
+      "date": "2026-12-04",
+      "min_cfs": 2211,
+      "mean_cfs": 2267,
+      "max_cfs": 2325,
+      "band_low_cfs": 2103,
+      "band_high_cfs": 2387
+    },
+    {
+      "date": "2026-12-05",
+      "min_cfs": 2172,
+      "mean_cfs": 2183,
+      "max_cfs": 2207,
+      "band_low_cfs": 2050,
+      "band_high_cfs": 2334
+    },
+    {
+      "date": "2026-12-06",
+      "min_cfs": 2139,
+      "mean_cfs": 2162,
+      "max_cfs": 2185,
+      "band_low_cfs": 2034,
+      "band_high_cfs": 2277
+    },
+    {
+      "date": "2026-12-07",
+      "min_cfs": 2104,
+      "mean_cfs": 2119,
+      "max_cfs": 2137,
+      "band_low_cfs": 1991,
+      "band_high_cfs": 2241
+    },
+    {
+      "date": "2026-12-08",
+      "min_cfs": 2076,
+      "mean_cfs": 2089,
+      "max_cfs": 2103,
+      "band_low_cfs": 1958,
+      "band_high_cfs": 2211
+    },
+    {
+      "date": "2026-12-09",
+      "min_cfs": 2050,
+      "mean_cfs": 2063,
+      "max_cfs": 2075,
+      "band_low_cfs": 1929,
+      "band_high_cfs": 2190
+    }
+  ],
+  "routing": {
+    "mode": "registry-default",
+    "calibration_days": 28,
+    "fits": [
+      {
+        "lags_hours": [
+          24,
+          24,
+          12
+        ],
+        "k_hours": [
+          12.0,
+          12.0,
+          48.0
+        ],
+        "coefs": [
+          1.0,
+          1.0,
+          0.03
+        ],
+        "intercept": 152.75141267000294,
+        "rmse": 61.50153246767946,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          24,
+          24,
+          12
+        ],
+        "k_hours": [
+          12.0,
+          12.0,
+          48.0
+        ],
+        "coefs": [
+          0.8,
+          0.8,
+          0.03
+        ],
+        "intercept": 587.0160023208105,
+        "rmse": 96.4244300952988,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          24,
+          24,
+          12
+        ],
+        "k_hours": [
+          12.0,
+          12.0,
+          48.0
+        ],
+        "coefs": [
+          1.2,
+          1.2,
+          0.03
+        ],
+        "intercept": -281.5131769808046,
+        "rmse": 133.6190799164067,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          12,
+          12,
+          12
+        ],
+        "k_hours": [
+          12.0,
+          12.0,
+          48.0
+        ],
+        "coefs": [
+          1.0,
+          1.0,
+          0.03
+        ],
+        "intercept": 167.35947454606344,
+        "rmse": 47.609375465433345,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          12,
+          12,
+          12
+        ],
+        "k_hours": [
+          12.0,
+          12.0,
+          48.0
+        ],
+        "coefs": [
+          0.8,
+          0.8,
+          0.03
+        ],
+        "intercept": 598.7024518216589,
+        "rmse": 110.08741229014333,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          12,
+          12,
+          12
+        ],
+        "k_hours": [
+          12.0,
+          12.0,
+          48.0
+        ],
+        "coefs": [
+          1.2,
+          1.2,
+          0.03
+        ],
+        "intercept": -263.9835027295319,
+        "rmse": 99.91907228656207,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          36,
+          36,
+          12
+        ],
+        "k_hours": [
+          12.0,
+          12.0,
+          48.0
+        ],
+        "coefs": [
+          1.0,
+          1.0,
+          0.03
+        ],
+        "intercept": 136.8446768202633,
+        "rmse": 82.84021016893539,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          36,
+          36,
+          12
+        ],
+        "k_hours": [
+          12.0,
+          12.0,
+          48.0
+        ],
+        "coefs": [
+          0.8,
+          0.8,
+          0.03
+        ],
+        "intercept": 574.2906136410188,
+        "rmse": 81.56331229668281,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          36,
+          36,
+          12
+        ],
+        "k_hours": [
+          12.0,
+          12.0,
+          48.0
+        ],
+        "coefs": [
+          1.2,
+          1.2,
+          0.03
+        ],
+        "intercept": -300.6012600004921,
+        "rmse": 170.9206024656108,
+        "source": "default",
+        "timing_mae_hours": null
+      }
+    ],
+    "routed_from": "upstream"
+  },
+  "anchor": null,
+  "routing_anchor": null,
+  "tributaries": [],
+  "nws_forecast_end_utc": null,
+  "upstream": [
+    {
+      "name": "Colorado River near Cameo, CO",
+      "nws_lid": "CAMC2",
+      "latest_time_utc": "2026-12-03T15:00:00+00:00",
+      "latest_cfs": 1226.6666666666667,
+      "forecast_issued_utc": "2026-12-02T15:46:00+00:00",
+      "latest_stage_ft": 3.3066666666666666,
+      "forecast_peak_cfs": 1060.0,
+      "forecast_peak_time_utc": "2026-12-02T13:00:00+00:00",
+      "forecast_end_utc": "2026-12-09T12:00:00+00:00"
+    },
+    {
+      "name": "Gunnison River near Grand Junction, CO",
+      "nws_lid": "GJNC2",
+      "latest_time_utc": "2026-12-03T15:00:00+00:00",
+      "latest_cfs": 1010.0,
+      "forecast_issued_utc": "2026-12-02T15:39:00+00:00",
+      "latest_stage_ft": 2.8800000000000003,
+      "forecast_peak_cfs": 976.0,
+      "forecast_peak_time_utc": "2026-12-04T22:00:00+00:00",
+      "forecast_end_utc": "2026-12-09T12:00:00+00:00"
+    }
+  ],
+  "context_gauges": [],
+  "nws_official_forecast_issued_utc": "2026-12-02T17:01:00+00:00",
+  "flood_thresholds_cfs": {},
+  "basin_rain": {
+    "zone_totals_mm": {
+      "past": {
+        "rain_local": 7.6,
+        "rain_mid": 11.6,
+        "rain_far": 13.2,
+        "snow_local": 0.0,
+        "snow_mid": 0.0,
+        "snow_far": 0.0
+      },
+      "next": {
+        "rain_local": 1.9,
+        "rain_mid": 0.9,
+        "rain_far": 0.0,
+        "snow_local": 2.1,
+        "snow_mid": 3.7,
+        "snow_far": 3.4
+      },
+      "past_through": "2026-12-02"
+    },
+    "ungauged_area_km2": 5036.4,
+    "ungauged_rain_mm": {
+      "calibration_window": 10.0,
+      "past_7_days": 10.0,
+      "forecast": 2.5
+    },
+    "sources": [
+      "stage4",
+      "hourly-disagg",
+      "nws"
+    ],
+    "missing_hours": 501,
+    "rain_term": "default",
+    "abstraction_mm": 5.19,
+    "soil_moisture": 0.2369,
+    "runoff_ratio": 0.03
+  },
+  "ml": {
+    "version": "model-224",
+    "anchor": "2026-12-03",
+    "today": "2026-12-03",
+    "station_idx": 7,
+    "basin_idx": 6,
+    "trained_station": true,
+    "bridged_weather_days": [
+      "2026-11-25",
+      "2026-11-26",
+      "2026-11-27",
+      "2026-11-28",
+      "2026-11-29",
+      "2026-11-30",
+      "2026-12-01",
+      "2026-12-02",
+      "2026-12-03"
+    ],
+    "weather_forecast_days": 14,
+    "upstream_known_days": 6,
+    "flow_units": "cfs",
+    "area_km2": 46122.544,
+    "verified": {
+      "windows": 1331,
+      "issued": [
+        "2023-03-25",
+        "2026-11-14"
+      ],
+      "leads": [
+        1,
+        3,
+        7
+      ],
+      "model_error_pct": [
+        1.86,
+        2.58,
+        4.37
+      ],
+      "persistence_error_pct": [
+        3.36,
+        7.5,
+        12.65
+      ],
+      "rise_peak_ratio": 0.88
+    },
+    "daily": [
+      {
+        "date": "2026-12-04",
+        "min_cfs": 2240,
+        "max_cfs": 2307,
+        "min_q05_cfs": 2094,
+        "min_q25_cfs": 2191,
+        "min_q75_cfs": 2289,
+        "min_q95_cfs": 2388,
+        "max_q05_cfs": 2160,
+        "max_q25_cfs": 2257,
+        "max_q75_cfs": 2364,
+        "max_q95_cfs": 2502
+      },
+      {
+        "date": "2026-12-05",
+        "min_cfs": 2207,
+        "max_cfs": 2234,
+        "min_q05_cfs": 2032,
+        "min_q25_cfs": 2150,
+        "min_q75_cfs": 2265,
+        "min_q95_cfs": 2388,
+        "max_q05_cfs": 2057,
+        "max_q25_cfs": 2178,
+        "max_q75_cfs": 2294,
+        "max_q95_cfs": 2435
+      },
+      {
+        "date": "2026-12-06",
+        "min_cfs": 2158,
+        "max_cfs": 2174,
+        "min_q05_cfs": 1972,
+        "min_q25_cfs": 2098,
+        "min_q75_cfs": 2218,
+        "min_q95_cfs": 2347,
+        "max_q05_cfs": 1996,
+        "max_q25_cfs": 2117,
+        "max_q75_cfs": 2239,
+        "max_q95_cfs": 2386
+      },
+      {
+        "date": "2026-12-07",
+        "min_cfs": 2081,
+        "max_cfs": 2108,
+        "min_q05_cfs": 1907,
+        "min_q25_cfs": 2025,
+        "min_q75_cfs": 2137,
+        "min_q95_cfs": 2252,
+        "max_q05_cfs": 1934,
+        "max_q25_cfs": 2052,
+        "max_q75_cfs": 2172,
+        "max_q95_cfs": 2313
+      },
+      {
+        "date": "2026-12-08",
+        "min_cfs": 2040,
+        "max_cfs": 2074,
+        "min_q05_cfs": 1844,
+        "min_q25_cfs": 1977,
+        "min_q75_cfs": 2100,
+        "min_q95_cfs": 2220,
+        "max_q05_cfs": 1887,
+        "max_q25_cfs": 2014,
+        "max_q75_cfs": 2139,
+        "max_q95_cfs": 2280
+      },
+      {
+        "date": "2026-12-09",
+        "min_cfs": 2005,
+        "max_cfs": 2045,
+        "min_q05_cfs": 1808,
+        "min_q25_cfs": 1941,
+        "min_q75_cfs": 2066,
+        "min_q95_cfs": 2184,
+        "max_q05_cfs": 1845,
+        "max_q25_cfs": 1980,
+        "max_q75_cfs": 2110,
+        "max_q95_cfs": 2245
+      }
+    ]
+  },
+  "fused": {
+    "tau_hours": 54.0,
+    "peak": {
+      "time_utc": "2026-12-04T15:00:00+00:00",
+      "time_local": "2026-12-04T08:00:00-07:00",
+      "cfs": 2307,
+      "ahead": true,
+      "end_cfs": 2026,
+      "band_low_cfs": 2136,
+      "band_high_cfs": 2421
+    },
+    "daily": [
+      {
+        "date": "2026-12-03",
+        "min_cfs": 2235,
+        "mean_cfs": 2246,
+        "max_cfs": 2256,
+        "band_low_cfs": 2178,
+        "band_high_cfs": 2383
+      },
+      {
+        "date": "2026-12-04",
+        "min_cfs": 2234,
+        "mean_cfs": 2269,
+        "max_cfs": 2307,
+        "band_low_cfs": 2090,
+        "band_high_cfs": 2421
+      },
+      {
+        "date": "2026-12-05",
+        "min_cfs": 2193,
+        "mean_cfs": 2207,
+        "max_cfs": 2231,
+        "band_low_cfs": 2025,
+        "band_high_cfs": 2389
+      },
+      {
+        "date": "2026-12-06",
+        "min_cfs": 2133,
+        "mean_cfs": 2165,
+        "max_cfs": 2191,
+        "band_low_cfs": 1967,
+        "band_high_cfs": 2363
+      },
+      {
+        "date": "2026-12-07",
+        "min_cfs": 2079,
+        "mean_cfs": 2101,
+        "max_cfs": 2130,
+        "band_low_cfs": 1904,
+        "band_high_cfs": 2310
+      },
+      {
+        "date": "2026-12-08",
+        "min_cfs": 2045,
+        "mean_cfs": 2061,
+        "max_cfs": 2077,
+        "band_low_cfs": 1853,
+        "band_high_cfs": 2260
+      },
+      {
+        "date": "2026-12-09",
+        "min_cfs": 2026,
+        "mean_cfs": 2031,
+        "max_cfs": 2043,
+        "band_low_cfs": 1831,
+        "band_high_cfs": 2231
+      }
+    ]
+  },
+  "files": {
+    "csv": "forecast_out/westwater_forecast.csv",
+    "json": "forecast_out/westwater_forecast.json",
+    "png": "forecast_out/westwater_forecast.png"
+  }
+}
