@@ -6,77 +6,77 @@
   "usgs_id": "09163500",
   "timezone": "America/Denver",
   "mode": "routing",
-  "generated_utc": "2026-12-04T22:24:20Z",
+  "generated_utc": "2026-12-05T21:28:49Z",
   "latest_observation": {
-    "time_utc": "2026-12-04T21:00:00+00:00",
-    "time_local": "2026-12-04T14:00:00-07:00",
-    "cfs": 2520.0
+    "time_utc": "2026-12-05T20:00:00+00:00",
+    "time_local": "2026-12-05T13:00:00-07:00",
+    "cfs": 2140.0
   },
   "peak": {
-    "time_utc": "2026-12-05T10:00:00+00:00",
-    "time_local": "2026-12-05T03:00:00-07:00",
-    "cfs": 2593,
+    "time_utc": "2026-12-07T11:00:00+00:00",
+    "time_local": "2026-12-07T04:00:00-07:00",
+    "cfs": 2323,
     "ahead": true,
-    "end_cfs": 2134,
-    "band_low_cfs": 2361,
-    "band_high_cfs": 2727
+    "end_cfs": 2097,
+    "band_low_cfs": 2178,
+    "band_high_cfs": 2451
   },
   "daily": [
     {
-      "date": "2026-12-04",
-      "min_cfs": 2520,
-      "mean_cfs": 2564,
-      "max_cfs": 2590,
-      "band_low_cfs": 2457,
-      "band_high_cfs": 2648
-    },
-    {
       "date": "2026-12-05",
-      "min_cfs": 2325,
-      "mean_cfs": 2500,
-      "max_cfs": 2593,
-      "band_low_cfs": 2114,
-      "band_high_cfs": 2727
+      "min_cfs": 2065,
+      "mean_cfs": 2100,
+      "max_cfs": 2140,
+      "band_low_cfs": 1999,
+      "band_high_cfs": 2293
     },
     {
       "date": "2026-12-06",
-      "min_cfs": 2249,
-      "mean_cfs": 2267,
-      "max_cfs": 2315,
-      "band_low_cfs": 2100,
-      "band_high_cfs": 2648
+      "min_cfs": 2063,
+      "mean_cfs": 2166,
+      "max_cfs": 2295,
+      "band_low_cfs": 1976,
+      "band_high_cfs": 2451
     },
     {
       "date": "2026-12-07",
       "min_cfs": 2212,
-      "mean_cfs": 2231,
-      "max_cfs": 2248,
-      "band_low_cfs": 2057,
-      "band_high_cfs": 2369
+      "mean_cfs": 2277,
+      "max_cfs": 2323,
+      "band_low_cfs": 2070,
+      "band_high_cfs": 2440
     },
     {
       "date": "2026-12-08",
-      "min_cfs": 2181,
-      "mean_cfs": 2194,
-      "max_cfs": 2211,
-      "band_low_cfs": 2030,
-      "band_high_cfs": 2343
+      "min_cfs": 2157,
+      "mean_cfs": 2177,
+      "max_cfs": 2207,
+      "band_low_cfs": 2028,
+      "band_high_cfs": 2398
     },
     {
       "date": "2026-12-09",
-      "min_cfs": 2158,
-      "mean_cfs": 2169,
-      "max_cfs": 2180,
-      "band_low_cfs": 2001,
-      "band_high_cfs": 2309
+      "min_cfs": 2136,
+      "mean_cfs": 2145,
+      "max_cfs": 2157,
+      "band_low_cfs": 2007,
+      "band_high_cfs": 2305
     },
     {
       "date": "2026-12-10",
-      "min_cfs": 2135,
-      "mean_cfs": 2144,
-      "max_cfs": 2157,
-      "band_low_cfs": 1972,
-      "band_high_cfs": 2289
+      "min_cfs": 2117,
+      "mean_cfs": 2128,
+      "max_cfs": 2135,
+      "band_low_cfs": 1984,
+      "band_high_cfs": 2282
+    },
+    {
+      "date": "2026-12-11",
+      "min_cfs": 2097,
+      "mean_cfs": 2109,
+      "max_cfs": 2117,
+      "band_low_cfs": 1960,
+      "band_high_cfs": 2269
     }
   ],
   "routing": {
@@ -99,8 +99,8 @@
           1.0,
           0.03
         ],
-        "intercept": 199.3660661606118,
-        "rmse": 88.87439078842984,
+        "intercept": 180.6727903235142,
+        "rmse": 85.79961364282703,
         "source": "default",
         "timing_mae_hours": null
       },
@@ -120,8 +120,8 @@
           0.8,
           0.03
         ],
-        "intercept": 628.7789214619901,
-        "rmse": 84.25084980064334,
+        "intercept": 614.4728153527172,
+        "rmse": 91.60710393162786,
         "source": "default",
         "timing_mae_hours": null
       },
@@ -141,8 +141,8 @@
           1.2,
           0.03
         ],
-        "intercept": -230.0467891407665,
-        "rmse": 152.95011811954222,
+        "intercept": -253.12723470568886,
+        "rmse": 130.81538414241578,
         "source": "default",
         "timing_mae_hours": null
       },
@@ -162,8 +162,8 @@
           1.0,
           0.03
         ],
-        "intercept": 189.04395867694578,
-        "rmse": 54.82875422187917,
+        "intercept": 185.2026103670169,
+        "rmse": 54.60612242231682,
         "source": "default",
         "timing_mae_hours": null
       },
@@ -183,8 +183,8 @@
           0.8,
           0.03
         ],
-        "intercept": 620.5212354750572,
-        "rmse": 86.64781146089713,
+        "intercept": 618.0966713875193,
+        "rmse": 83.42997459543135,
         "source": "default",
         "timing_mae_hours": null
       },
@@ -204,8 +204,8 @@
           1.2,
           0.03
         ],
-        "intercept": -242.43331812116574,
-        "rmse": 105.05887020215789,
+        "intercept": -247.69145065348556,
+        "rmse": 93.53196108458772,
         "source": "default",
         "timing_mae_hours": null
       },
@@ -225,8 +225,8 @@
           1.0,
           0.03
         ],
-        "intercept": 195.81014948887784,
-        "rmse": 113.41830452107688,
+        "intercept": 193.44202942171503,
+        "rmse": 112.01649496311742,
         "source": "default",
         "timing_mae_hours": null
       },
@@ -246,8 +246,8 @@
           0.8,
           0.03
         ],
-        "intercept": 625.9341881246029,
-        "rmse": 84.73859188347318,
+        "intercept": 624.6882066312778,
+        "rmse": 93.33457507516223,
         "source": "default",
         "timing_mae_hours": null
       },
@@ -267,8 +267,8 @@
           1.2,
           0.03
         ],
-        "intercept": -234.31388914684732,
-        "rmse": 187.57994148948296,
+        "intercept": -237.80414778784782,
+        "rmse": 170.528983078828,
         "source": "default",
         "timing_mae_hours": null
       }
@@ -283,54 +283,54 @@
     {
       "name": "Colorado River near Cameo, CO",
       "nws_lid": "CAMC2",
-      "latest_time_utc": "2026-12-04T21:00:00+00:00",
-      "latest_cfs": 947.0,
-      "forecast_issued_utc": "2026-12-04T16:28:00+00:00",
-      "latest_stage_ft": 3.05,
-      "forecast_peak_cfs": 1240.0,
-      "forecast_peak_time_utc": "2026-12-04T13:00:00+00:00",
-      "forecast_end_utc": "2026-12-11T12:00:00+00:00"
+      "latest_time_utc": "2026-12-05T20:00:00+00:00",
+      "latest_cfs": 1287.5,
+      "forecast_issued_utc": "2026-12-05T19:02:00+00:00",
+      "latest_stage_ft": 3.36,
+      "forecast_peak_cfs": 1300.0,
+      "forecast_peak_time_utc": "2026-12-05T20:00:00+00:00",
+      "forecast_end_utc": "2026-12-12T12:00:00+00:00"
     },
     {
       "name": "Gunnison River near Grand Junction, CO",
       "nws_lid": "GJNC2",
-      "latest_time_utc": "2026-12-04T21:00:00+00:00",
-      "latest_cfs": 1063.3333333333333,
-      "forecast_issued_utc": "2026-12-04T16:54:00+00:00",
-      "latest_stage_ft": 2.9233333333333333,
-      "forecast_peak_cfs": 1100.0,
-      "forecast_peak_time_utc": "2026-12-04T13:00:00+00:00",
-      "forecast_end_utc": "2026-12-11T12:00:00+00:00"
+      "latest_time_utc": "2026-12-05T20:00:00+00:00",
+      "latest_cfs": 987.3333333333334,
+      "forecast_issued_utc": "2026-12-05T18:59:00+00:00",
+      "latest_stage_ft": 2.86,
+      "forecast_peak_cfs": 1010.0,
+      "forecast_peak_time_utc": "2026-12-05T13:00:00+00:00",
+      "forecast_end_utc": "2026-12-12T12:00:00+00:00"
     }
   ],
   "context_gauges": [],
-  "nws_official_forecast_issued_utc": "2026-12-04T17:18:00+00:00",
+  "nws_official_forecast_issued_utc": "2026-12-05T19:04:00+00:00",
   "flood_thresholds_cfs": {},
   "basin_rain": {
     "zone_totals_mm": {
       "past": {
-        "rain_local": 6.9,
-        "rain_mid": 9.3,
-        "rain_far": 1.5,
-        "snow_local": 0.3,
-        "snow_mid": 3.5,
-        "snow_far": 14.5
+        "rain_local": 9.8,
+        "rain_mid": 11.5,
+        "rain_far": 1.6,
+        "snow_local": 0.2,
+        "snow_mid": 3.9,
+        "snow_far": 10.5
       },
       "next": {
-        "rain_local": 0.1,
+        "rain_local": 0.0,
         "rain_mid": 0.0,
         "rain_far": 0.0,
-        "snow_local": 0.1,
-        "snow_mid": 1.6,
-        "snow_far": 4.7
+        "snow_local": 0.0,
+        "snow_mid": 0.0,
+        "snow_far": 0.5
       },
-      "past_through": "2026-12-03"
+      "past_through": "2026-12-04"
     },
     "ungauged_area_km2": 5036.4,
     "ungauged_rain_mm": {
-      "calibration_window": 15.7,
-      "past_7_days": 7.8,
-      "forecast": 1.4
+      "calibration_window": 18.4,
+      "past_7_days": 10.4,
+      "forecast": 0.0
     },
     "sources": [
       "gridmet",
@@ -340,20 +340,20 @@
     ],
     "missing_hours": 15,
     "rain_term": "default",
-    "abstraction_mm": 5.24,
-    "soil_moisture": 0.2354,
+    "abstraction_mm": 5.27,
+    "soil_moisture": 0.2345,
     "runoff_ratio": 0.03
   },
   "ml": {
     "version": "model-224",
-    "anchor": "2026-12-04",
-    "today": "2026-12-04",
+    "anchor": "2026-12-05",
+    "today": "2026-12-05",
     "station_idx": 7,
     "basin_idx": 6,
     "trained_station": true,
     "bridged_weather_days": [
-      "2026-12-03",
-      "2026-12-04"
+      "2026-12-04",
+      "2026-12-05"
     ],
     "weather_forecast_days": 14,
     "upstream_known_days": 6,
@@ -384,152 +384,152 @@
     },
     "daily": [
       {
-        "date": "2026-12-05",
-        "min_cfs": 2304,
-        "max_cfs": 2360,
-        "min_q05_cfs": 2162,
-        "min_q25_cfs": 2259,
-        "min_q75_cfs": 2344,
-        "min_q95_cfs": 2427,
-        "max_q05_cfs": 2221,
-        "max_q25_cfs": 2317,
-        "max_q75_cfs": 2407,
-        "max_q95_cfs": 2512
-      },
-      {
         "date": "2026-12-06",
-        "min_cfs": 2239,
-        "max_cfs": 2299,
-        "min_q05_cfs": 2077,
-        "min_q25_cfs": 2188,
-        "min_q75_cfs": 2287,
-        "min_q95_cfs": 2391,
-        "max_q05_cfs": 2137,
-        "max_q25_cfs": 2250,
-        "max_q75_cfs": 2351,
-        "max_q95_cfs": 2464
+        "min_cfs": 2170,
+        "max_cfs": 2490,
+        "min_q05_cfs": 2032,
+        "min_q25_cfs": 2126,
+        "min_q75_cfs": 2211,
+        "min_q95_cfs": 2298,
+        "max_q05_cfs": 2338,
+        "max_q25_cfs": 2444,
+        "max_q75_cfs": 2541,
+        "max_q95_cfs": 2653
       },
       {
         "date": "2026-12-07",
-        "min_cfs": 2188,
-        "max_cfs": 2262,
-        "min_q05_cfs": 2011,
-        "min_q25_cfs": 2132,
-        "min_q75_cfs": 2242,
-        "min_q95_cfs": 2356,
-        "max_q05_cfs": 2091,
-        "max_q25_cfs": 2209,
-        "max_q75_cfs": 2323,
-        "max_q95_cfs": 2453
+        "min_cfs": 2049,
+        "max_cfs": 2346,
+        "min_q05_cfs": 1896,
+        "min_q25_cfs": 2001,
+        "min_q75_cfs": 2095,
+        "min_q95_cfs": 2192,
+        "max_q05_cfs": 2174,
+        "max_q25_cfs": 2294,
+        "max_q75_cfs": 2400,
+        "max_q95_cfs": 2512
       },
       {
         "date": "2026-12-08",
-        "min_cfs": 2138,
-        "max_cfs": 2221,
-        "min_q05_cfs": 1969,
-        "min_q25_cfs": 2085,
-        "min_q75_cfs": 2190,
-        "min_q95_cfs": 2298,
-        "max_q05_cfs": 2050,
-        "max_q25_cfs": 2167,
-        "max_q75_cfs": 2284,
-        "max_q95_cfs": 2415
+        "min_cfs": 1953,
+        "max_cfs": 2249,
+        "min_q05_cfs": 1787,
+        "min_q25_cfs": 1901,
+        "min_q75_cfs": 2005,
+        "min_q95_cfs": 2109,
+        "max_q05_cfs": 2068,
+        "max_q25_cfs": 2192,
+        "max_q75_cfs": 2312,
+        "max_q95_cfs": 2443
       },
       {
         "date": "2026-12-09",
-        "min_cfs": 2099,
-        "max_cfs": 2188,
-        "min_q05_cfs": 1904,
-        "min_q25_cfs": 2037,
-        "min_q75_cfs": 2156,
-        "min_q95_cfs": 2269,
-        "max_q05_cfs": 2001,
-        "max_q25_cfs": 2128,
-        "max_q75_cfs": 2253,
-        "max_q95_cfs": 2387
+        "min_cfs": 1912,
+        "max_cfs": 2212,
+        "min_q05_cfs": 1749,
+        "min_q25_cfs": 1860,
+        "min_q75_cfs": 1963,
+        "min_q95_cfs": 2063,
+        "max_q05_cfs": 2028,
+        "max_q25_cfs": 2154,
+        "max_q75_cfs": 2278,
+        "max_q95_cfs": 2413
       },
       {
         "date": "2026-12-10",
-        "min_cfs": 2083,
-        "max_cfs": 2177,
-        "min_q05_cfs": 1885,
-        "min_q25_cfs": 2021,
-        "min_q75_cfs": 2143,
-        "min_q95_cfs": 2258,
-        "max_q05_cfs": 1973,
-        "max_q25_cfs": 2111,
-        "max_q75_cfs": 2243,
-        "max_q95_cfs": 2375
+        "min_cfs": 1901,
+        "max_cfs": 2205,
+        "min_q05_cfs": 1715,
+        "min_q25_cfs": 1842,
+        "min_q75_cfs": 1956,
+        "min_q95_cfs": 2063,
+        "max_q05_cfs": 2006,
+        "max_q25_cfs": 2142,
+        "max_q75_cfs": 2275,
+        "max_q95_cfs": 2414
+      },
+      {
+        "date": "2026-12-11",
+        "min_cfs": 1892,
+        "max_cfs": 2195,
+        "min_q05_cfs": 1705,
+        "min_q25_cfs": 1832,
+        "min_q75_cfs": 1949,
+        "min_q95_cfs": 2057,
+        "max_q05_cfs": 1980,
+        "max_q25_cfs": 2126,
+        "max_q75_cfs": 2264,
+        "max_q95_cfs": 2402
       }
     ]
   },
   "fused": {
     "tau_hours": 54.0,
     "peak": {
-      "time_utc": "2026-12-05T04:00:00+00:00",
-      "time_local": "2026-12-04T21:00:00-07:00",
-      "cfs": 2569,
-      "ahead": false,
-      "end_cfs": 2130,
-      "band_low_cfs": 2463,
-      "band_high_cfs": 2677
+      "time_utc": "2026-12-07T07:00:00+00:00",
+      "time_local": "2026-12-07T00:00:00-07:00",
+      "cfs": 2291,
+      "ahead": true,
+      "end_cfs": 2047,
+      "band_low_cfs": 2116,
+      "band_high_cfs": 2472
     },
     "daily": [
       {
-        "date": "2026-12-04",
-        "min_cfs": 2520,
-        "mean_cfs": 2554,
-        "max_cfs": 2569,
-        "band_low_cfs": 2426,
-        "band_high_cfs": 2651
-      },
-      {
         "date": "2026-12-05",
-        "min_cfs": 2312,
-        "mean_cfs": 2453,
-        "max_cfs": 2560,
-        "band_low_cfs": 2125,
-        "band_high_cfs": 2677
+        "min_cfs": 2097,
+        "mean_cfs": 2112,
+        "max_cfs": 2140,
+        "band_low_cfs": 1999,
+        "band_high_cfs": 2322
       },
       {
         "date": "2026-12-06",
-        "min_cfs": 2248,
-        "mean_cfs": 2269,
-        "max_cfs": 2306,
-        "band_low_cfs": 2086,
-        "band_high_cfs": 2567
+        "min_cfs": 2100,
+        "mean_cfs": 2207,
+        "max_cfs": 2290,
+        "band_low_cfs": 1989,
+        "band_high_cfs": 2472
       },
       {
         "date": "2026-12-07",
-        "min_cfs": 2206,
-        "mean_cfs": 2227,
-        "max_cfs": 2247,
-        "band_low_cfs": 2037,
-        "band_high_cfs": 2402
+        "min_cfs": 2169,
+        "mean_cfs": 2236,
+        "max_cfs": 2291,
+        "band_low_cfs": 2005,
+        "band_high_cfs": 2416
       },
       {
         "date": "2026-12-08",
-        "min_cfs": 2163,
-        "mean_cfs": 2183,
-        "max_cfs": 2204,
-        "band_low_cfs": 1988,
-        "band_high_cfs": 2374
+        "min_cfs": 2095,
+        "mean_cfs": 2124,
+        "max_cfs": 2164,
+        "band_low_cfs": 1928,
+        "band_high_cfs": 2341
       },
       {
         "date": "2026-12-09",
-        "min_cfs": 2137,
-        "mean_cfs": 2148,
-        "max_cfs": 2162,
-        "band_low_cfs": 1944,
-        "band_high_cfs": 2337
+        "min_cfs": 2068,
+        "mean_cfs": 2078,
+        "max_cfs": 2093,
+        "band_low_cfs": 1889,
+        "band_high_cfs": 2266
       },
       {
         "date": "2026-12-10",
-        "min_cfs": 2130,
-        "mean_cfs": 2132,
-        "max_cfs": 2137,
-        "band_low_cfs": 1931,
-        "band_high_cfs": 2319
+        "min_cfs": 2055,
+        "mean_cfs": 2061,
+        "max_cfs": 2067,
+        "band_low_cfs": 1861,
+        "band_high_cfs": 2247
+      },
+      {
+        "date": "2026-12-11",
+        "min_cfs": 2047,
+        "mean_cfs": 2049,
+        "max_cfs": 2054,
+        "band_low_cfs": 1848,
+        "band_high_cfs": 2240
       }
     ]
   },
