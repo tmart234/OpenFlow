@@ -4,7 +4,7 @@ Automated MLOps and hydrologic river-flow forecasting pipeline for Mountain West
 
 New here? See the **[OpenFlow Wiki](https://github.com/tmart234/OpenFlow/wiki)** for full architecture, ML training, routing, mobile deployment, and data-source documentation.
 
-![OpenFlow ML Workflow](https://raw.githubusercontent.com/tmart234/OpenFlow/dev/assets/OpenFlowML_diagram.svg "ML workflow")
+![OpenFlow Architecture](assets/OpenFlowML_diagram.svg "OpenFlow Architecture")
 
 ## What OpenFlow Does
 
