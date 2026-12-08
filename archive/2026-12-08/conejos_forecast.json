@@ -1,0 +1,332 @@
+{
+  "site_id": "DWR:CONMOGCO",
+  "name": "Conejos River near Mogote, CO",
+  "reach": "Conejos River above Mogote",
+  "nws_lid": "MOGC2",
+  "usgs_id": "08246500",
+  "timezone": "America/Denver",
+  "mode": "recession",
+  "generated_utc": "2026-12-08T03:11:09Z",
+  "latest_observation": {
+    "time_utc": "2026-12-08T02:00:00+00:00",
+    "time_local": "2026-12-07T19:00:00-07:00",
+    "cfs": 205.69179784589892
+  },
+  "peak": {
+    "time_utc": "2026-12-08T03:00:00+00:00",
+    "time_local": "2026-12-07T20:00:00-07:00",
+    "cfs": 205,
+    "ahead": false,
+    "end_cfs": 135,
+    "band_low_cfs": null,
+    "band_high_cfs": null
+  },
+  "daily": [
+    {
+      "date": "2026-12-07",
+      "min_cfs": 202,
+      "mean_cfs": 204,
+      "max_cfs": 206,
+      "band_low_cfs": null,
+      "band_high_cfs": null
+    },
+    {
+      "date": "2026-12-08",
+      "min_cfs": 185,
+      "mean_cfs": 193,
+      "max_cfs": 202,
+      "band_low_cfs": null,
+      "band_high_cfs": null
+    },
+    {
+      "date": "2026-12-09",
+      "min_cfs": 171,
+      "mean_cfs": 177,
+      "max_cfs": 184,
+      "band_low_cfs": null,
+      "band_high_cfs": null
+    },
+    {
+      "date": "2026-12-10",
+      "min_cfs": 159,
+      "mean_cfs": 164,
+      "max_cfs": 170,
+      "band_low_cfs": null,
+      "band_high_cfs": null
+    },
+    {
+      "date": "2026-12-11",
+      "min_cfs": 149,
+      "mean_cfs": 154,
+      "max_cfs": 158,
+      "band_low_cfs": null,
+      "band_high_cfs": null
+    },
+    {
+      "date": "2026-12-12",
+      "min_cfs": 141,
+      "mean_cfs": 145,
+      "max_cfs": 149,
+      "band_low_cfs": null,
+      "band_high_cfs": null
+    },
+    {
+      "date": "2026-12-13",
+      "min_cfs": 135,
+      "mean_cfs": 138,
+      "max_cfs": 141,
+      "band_low_cfs": null,
+      "band_high_cfs": null
+    }
+  ],
+  "routing": null,
+  "anchor": null,
+  "routing_anchor": null,
+  "tributaries": [],
+  "nws_forecast_end_utc": null,
+  "upstream": [],
+  "context_gauges": [
+    {
+      "name": "Rio Grande near Del Norte, CO (neighbouring basin)",
+      "nws_lid": "DNRC2",
+      "latest_time_utc": "2026-12-08T01:00:00+00:00",
+      "latest_cfs": 679.5,
+      "forecast_issued_utc": null,
+      "latest_stage_ft": 1.795,
+      "forecast_peak_cfs": null,
+      "forecast_peak_time_utc": null
+    }
+  ],
+  "nws_official_forecast_issued_utc": null,
+  "flood_thresholds_cfs": {},
+  "basin_rain": {
+    "zone_totals_mm": {
+      "past": {
+        "rain_local": 0.1,
+        "rain_mid": 0.0,
+        "rain_far": 0.0,
+        "snow_local": 14.7,
+        "snow_mid": 0.0,
+        "snow_far": 0.0
+      },
+      "next": {
+        "rain_local": 0.0,
+        "rain_mid": 0.0,
+        "rain_far": 0.0,
+        "snow_local": 0.0,
+        "snow_mid": 0.0,
+        "snow_far": 0.0
+      },
+      "past_through": "2026-12-06"
+    },
+    "ungauged_area_km2": 730.8,
+    "ungauged_rain_mm": {
+      "calibration_window": 2.2,
+      "past_7_days": 0.1,
+      "forecast": 0.0
+    },
+    "sources": [
+      "gridmet",
+      "hourly-disagg",
+      "nws"
+    ],
+    "missing_hours": 19,
+    "rain_term": "off",
+    "abstraction_mm": 4.87,
+    "soil_moisture": 0.2467,
+    "runoff_ratio": null
+  },
+  "ml": {
+    "version": "model-225",
+    "anchor": "2026-12-07",
+    "today": "2026-12-07",
+    "station_idx": 2,
+    "basin_idx": 3,
+    "trained_station": true,
+    "bridged_weather_days": [
+      "2026-12-07"
+    ],
+    "weather_forecast_days": 14,
+    "upstream_known_days": 0,
+    "flow_units": "cfs",
+    "area_km2": 737.295,
+    "verified": {
+      "windows": 1331,
+      "issued": [
+        "2023-04-01",
+        "2026-11-21"
+      ],
+      "leads": [
+        1,
+        3,
+        7
+      ],
+      "model_error_pct": [
+        4.33,
+        8.7,
+        13.06
+      ],
+      "persistence_error_pct": [
+        6.06,
+        13.51,
+        23.89
+      ],
+      "rise_peak_ratio": 0.787
+    },
+    "daily": [
+      {
+        "date": "2026-12-08",
+        "min_cfs": 179,
+        "max_cfs": 180,
+        "min_q05_cfs": 162,
+        "min_q25_cfs": 174,
+        "min_q75_cfs": 184,
+        "min_q95_cfs": 198,
+        "max_q05_cfs": 163,
+        "max_q25_cfs": 175,
+        "max_q75_cfs": 185,
+        "max_q95_cfs": 197
+      },
+      {
+        "date": "2026-12-09",
+        "min_cfs": 177,
+        "max_cfs": 178,
+        "min_q05_cfs": 150,
+        "min_q25_cfs": 169,
+        "min_q75_cfs": 185,
+        "min_q95_cfs": 203,
+        "max_q05_cfs": 156,
+        "max_q25_cfs": 172,
+        "max_q75_cfs": 185,
+        "max_q95_cfs": 202
+      },
+      {
+        "date": "2026-12-10",
+        "min_cfs": 177,
+        "max_cfs": 178,
+        "min_q05_cfs": 147,
+        "min_q25_cfs": 168,
+        "min_q75_cfs": 187,
+        "min_q95_cfs": 211,
+        "max_q05_cfs": 150,
+        "max_q25_cfs": 169,
+        "max_q75_cfs": 186,
+        "max_q95_cfs": 209
+      },
+      {
+        "date": "2026-12-11",
+        "min_cfs": 176,
+        "max_cfs": 177,
+        "min_q05_cfs": 144,
+        "min_q25_cfs": 166,
+        "min_q75_cfs": 187,
+        "min_q95_cfs": 213,
+        "max_q05_cfs": 148,
+        "max_q25_cfs": 168,
+        "max_q75_cfs": 186,
+        "max_q95_cfs": 211
+      },
+      {
+        "date": "2026-12-12",
+        "min_cfs": 170,
+        "max_cfs": 171,
+        "min_q05_cfs": 136,
+        "min_q25_cfs": 160,
+        "min_q75_cfs": 182,
+        "min_q95_cfs": 209,
+        "max_q05_cfs": 140,
+        "max_q25_cfs": 161,
+        "max_q75_cfs": 181,
+        "max_q95_cfs": 207
+      },
+      {
+        "date": "2026-12-13",
+        "min_cfs": 165,
+        "max_cfs": 165,
+        "min_q05_cfs": 128,
+        "min_q25_cfs": 153,
+        "min_q75_cfs": 178,
+        "min_q95_cfs": 205,
+        "max_q05_cfs": 132,
+        "max_q25_cfs": 155,
+        "max_q75_cfs": 177,
+        "max_q95_cfs": 204
+      }
+    ]
+  },
+  "fused": {
+    "tau_hours": 12.0,
+    "peak": {
+      "time_utc": "2026-12-08T03:00:00+00:00",
+      "time_local": "2026-12-07T20:00:00-07:00",
+      "cfs": 205,
+      "ahead": false,
+      "end_cfs": 165,
+      "band_low_cfs": 204,
+      "band_high_cfs": 212
+    },
+    "daily": [
+      {
+        "date": "2026-12-07",
+        "min_cfs": 201,
+        "mean_cfs": 203,
+        "max_cfs": 206,
+        "band_low_cfs": 197,
+        "band_high_cfs": 206
+      },
+      {
+        "date": "2026-12-08",
+        "min_cfs": 179,
+        "mean_cfs": 186,
+        "max_cfs": 199,
+        "band_low_cfs": 158,
+        "band_high_cfs": 205
+      },
+      {
+        "date": "2026-12-09",
+        "min_cfs": 177,
+        "mean_cfs": 178,
+        "max_cfs": 179,
+        "band_low_cfs": 151,
+        "band_high_cfs": 206
+      },
+      {
+        "date": "2026-12-10",
+        "min_cfs": 177,
+        "mean_cfs": 177,
+        "max_cfs": 177,
+        "band_low_cfs": 148,
+        "band_high_cfs": 211
+      },
+      {
+        "date": "2026-12-11",
+        "min_cfs": 174,
+        "mean_cfs": 176,
+        "max_cfs": 177,
+        "band_low_cfs": 143,
+        "band_high_cfs": 212
+      },
+      {
+        "date": "2026-12-12",
+        "min_cfs": 168,
+        "mean_cfs": 171,
+        "max_cfs": 174,
+        "band_low_cfs": 134,
+        "band_high_cfs": 210
+      },
+      {
+        "date": "2026-12-13",
+        "min_cfs": 165,
+        "mean_cfs": 166,
+        "max_cfs": 168,
+        "band_low_cfs": 130,
+        "band_high_cfs": 206
+      }
+    ]
+  },
+  "files": {
+    "csv": "forecast_out/conejos_forecast.csv",
+    "json": "forecast_out/conejos_forecast.json",
+    "png": "forecast_out/conejos_forecast.png"
+  }
+}
