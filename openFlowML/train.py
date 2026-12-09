@@ -41,6 +41,7 @@ EPOCHS = 50               # early stopping decides the actual count
 # the windows a forecast exists for -- back in charge.
 EVENT_WEIGHT = 2.0
 BATCH_SIZE = 64
+LEARNING_RATE = float(os.getenv('OPENFLOW_LEARNING_RATE', '') or 1e-3)
 PATIENCE = 6              # epochs without val improvement before stopping
 LR_PATIENCE = 3           # epochs before ReduceLROnPlateau halves LR
 # Per-lead loss weight (1 / persistence MAE on that lead) ** LEAD_WEIGHT_POWER,
@@ -98,6 +99,115 @@ LSTM_UNITS = int(os.getenv('OPENFLOW_LSTM_UNITS', '') or 64)
 STATION_DROPOUT = float(os.getenv('OPENFLOW_STATION_DROPOUT', '') or 0.1)
 USE_STATIC_ATTRIBUTES = os.getenv('OPENFLOW_STATIC_ATTRIBUTES', '0').strip() in ('1', 'true', 'True')
 SPECIFIC_DISCHARGE = os.getenv('OPENFLOW_SPECIFIC_DISCHARGE', '0').strip() in ('1', 'true', 'True')
+# Phase 6-8 scaling & modeling levers:
+#   - OPENFLOW_PRUNE_DEAD_FEATURES=1 drops constant-zero/disabled feature groups
+#     before building windows & compiling LSTMs (keeps active feature dims lean).
+#   - OPENFLOW_SEASONAL_ENCODER=1 enables the Phase 8 Dual-Clock 36x10-day
+#     seasonal water-year encoder feeding encoder_lstm's initial state.
+#   - OPENFLOW_FORGET_GATE_BIAS sets explicit LSTM forget-gate bias (e.g. 3.0).
+#   - OPENFLOW_LOSS selects point loss: 'huber' (default), 'asymmetric_huber', 'nse'.
+PRUNE_DEAD_FEATURES = os.getenv('OPENFLOW_PRUNE_DEAD_FEATURES', '0').strip() in ('1', 'true', 'True')
+USE_SEASONAL_ENCODER = os.getenv('OPENFLOW_SEASONAL_ENCODER', '0').strip() in ('1', 'true', 'True')
+SEASONAL_UNITS = int(os.getenv('OPENFLOW_SEASONAL_UNITS', '') or 32)
+FORGET_GATE_BIAS = float(os.getenv('OPENFLOW_FORGET_GATE_BIAS', '') or 0.0)
+LOSS_TYPE = os.getenv('OPENFLOW_LOSS', 'huber').strip().lower() or 'huber'
+UNDERPREDICT_WEIGHT = float(os.getenv('OPENFLOW_UNDERPREDICT_WEIGHT', '') or 1.5)
+GPU_DEFAULT_BATCH_SIZE = 256
+
+
+def _has_active_gpu() -> bool:
+    if os.getenv('OPENFLOW_USE_GPU', '1').strip() in ('0', 'false', 'False'):
+        return False
+    try:
+        return bool(tf.config.list_logical_devices('GPU'))
+    except Exception:
+        return False
+
+
+def effective_batch_size(has_gpu: bool = None) -> int:
+    """
+    Resolve training batch size from `OPENFLOW_BATCH_SIZE`:
+      - explicit positive integer -> use it directly
+      - unset / 'auto' -> 256 when a GPU is active (keeps RTX 6000 cuDNN
+        LSTMs saturated), or `BATCH_SIZE` (64) on CPU runners.
+    """
+    raw = os.getenv('OPENFLOW_BATCH_SIZE', '').strip().lower()
+    if raw and raw != 'auto':
+        val = int(raw)
+        if val > 0:
+            return val
+    gpu = _has_active_gpu() if has_gpu is None else bool(has_gpu)
+    return GPU_DEFAULT_BATCH_SIZE if gpu else BATCH_SIZE
+
+
+def configure_compute() -> dict:
+    """
+    Configure TensorFlow for either GitHub Actions CPU or local/self-hosted
+    NVIDIA GPU (e.g. RTX 6000):
+      - Respects `OPENFLOW_USE_GPU=0` to force CPU.
+      - Enables dynamic GPU VRAM growth (`set_memory_growth`) so TF doesn't
+        reserve 100% of VRAM up front.
+      - Enables TF32 matmuls on Ampere/Ada/Blackwell GPUs (`OPENFLOW_TF32=1`
+        default) for ~2x speedup with float32 dynamic range and identical .h5 /
+        CoreML / TFLite compatibility.
+      - Supports optional XLA JIT (`OPENFLOW_XLA=1`).
+    """
+    use_gpu = os.getenv('OPENFLOW_USE_GPU', '1').strip() not in ('0', 'false', 'False')
+    gpus = tf.config.list_physical_devices('GPU')
+    active_gpus = []
+    if not use_gpu and gpus:
+        try:
+            tf.config.set_visible_devices([], 'GPU')
+        except RuntimeError:
+            # Physical devices already initialized; fall through cleanly.
+            pass
+    elif use_gpu and gpus:
+        for gpu in gpus:
+            try:
+                tf.config.experimental.set_memory_growth(gpu, True)
+            except RuntimeError:
+                pass
+            active_gpus.append(gpu.name)
+
+    has_gpu = bool(active_gpus) and _has_active_gpu()
+    tf32 = False
+    if has_gpu and os.getenv('OPENFLOW_TF32', '1').strip() not in ('0', 'false', 'False'):
+        try:
+            tf.config.experimental.enable_tensor_float_32_execution(True)
+            tf32 = True
+        except Exception:
+            tf32 = False
+
+    xla = os.getenv('OPENFLOW_XLA', '0').strip() in ('1', 'true', 'True')
+    if xla:
+        try:
+            tf.config.optimizer.set_jit(True)
+        except Exception:
+            xla = False
+
+    bs = effective_batch_size(has_gpu=has_gpu)
+    info = {
+        'device': 'gpu' if has_gpu else 'cpu',
+        'gpus': active_gpus if has_gpu else [],
+        'batch_size': bs,
+        'learning_rate': LEARNING_RATE,
+        'tf32': tf32,
+        'xla': xla,
+    }
+    logger.info(
+        "Compute configured: device=%s gpus=%s batch_size=%d lr=%g tf32=%s xla=%s",
+        info['device'], info['gpus'] or ['CPU'], bs, LEARNING_RATE, tf32, xla,
+    )
+    return info
+
+
+def _make_fit_dataset(x, y, w, batch_size: int, shuffle: bool = False, seed: int = None):
+    """Build an asynchronously prefetched tf.data.Dataset for GPU training."""
+    ds = tf.data.Dataset.from_tensor_slices((x, y, w))
+    if shuffle:
+        n = len(next(iter(x.values()))) if isinstance(x, dict) else len(x)
+        ds = ds.shuffle(buffer_size=min(max(n, 1), 65536), seed=seed, reshuffle_each_iteration=True)
+    return ds.batch(batch_size).prefetch(tf.data.AUTOTUNE)
 
 
 def _save_keras_model(model_obj, base_path):
@@ -154,22 +264,34 @@ def sample_weights(inputs, targets, lead_power: float = None) -> np.ndarray:
     return (w[:, None] * lead_weights(inputs, targets, power)[None, :]).astype('float32')
 
 
-def _build_member(num_stations, num_basins, static_features: int = 0):
+def _build_member(num_stations, num_basins, static_features: int = 0,
+                  encoder_features=None, decoder_features=None,
+                  seasonal_steps: int = 0, seasonal_features: int = 0):
+    enc_feats = list(encoder_features) if encoder_features is not None else list(windowing.ENCODER_FEATURES)
+    dec_feats = list(decoder_features) if decoder_features is not None else list(windowing.DECODER_FEATURES)
+    up_idx = (dec_feats.index('upstream_change')
+              if (RIVER_SKIP and 'upstream_change' in dec_feats) else None)
     return model_mod.build_encoder_decoder(
         num_stations=num_stations,
         num_basins=num_basins,
-        encoder_features=len(windowing.ENCODER_FEATURES),
-        decoder_features=len(windowing.DECODER_FEATURES),
+        encoder_features=len(enc_feats),
+        decoder_features=len(dec_feats),
         target_features=len(windowing.TARGET_FEATURES),
         encoder_days=ENCODER_DAYS,
         decoder_days=DECODER_DAYS,
         lstm_units=LSTM_UNITS,
         station_dropout=STATION_DROPOUT,
+        learning_rate=LEARNING_RATE,
         huber_delta=HUBER_DELTA,
         quantiles=QUANTILES or None,
-        upstream_change_index=(windowing.DECODER_FEATURES.index('upstream_change')
-                               if RIVER_SKIP else None),
+        upstream_change_index=up_idx,
         static_features=static_features,
+        seasonal_steps=seasonal_steps,
+        seasonal_features=seasonal_features,
+        seasonal_units=SEASONAL_UNITS,
+        forget_gate_bias=FORGET_GATE_BIAS,
+        loss_type=LOSS_TYPE,
+        underpredict_weight=UNDERPREDICT_WEIGHT,
     )
 
 
@@ -179,7 +301,8 @@ def _monitor(net):
 
 
 def fit_members(num_stations, num_basins, train_data, val_data, size=None, seed=SEED,
-                static_features: int = 0):
+                static_features: int = 0, encoder_features=None, decoder_features=None,
+                seasonal_steps: int = 0, seasonal_features: int = 0):
     """
     Fit `size` members with early stopping on val. Returns (members, schedules):
     schedules[i] is the per-epoch learning rate member i used up to its best
@@ -188,10 +311,18 @@ def fit_members(num_stations, num_basins, train_data, val_data, size=None, seed=
     size = ENSEMBLE_SIZE if size is None else size
     if not static_features and isinstance(train_data[0], dict) and 'static_input' in train_data[0]:
         static_features = int(train_data[0]['static_input'].shape[-1])
+    if (not seasonal_steps or not seasonal_features) and isinstance(train_data[0], dict) and 'seasonal_input' in train_data[0]:
+        seasonal_steps = int(train_data[0]['seasonal_input'].shape[1])
+        seasonal_features = int(train_data[0]['seasonal_input'].shape[2])
+    on_gpu = _has_active_gpu()
+    bs = effective_batch_size(has_gpu=on_gpu)
     members, schedules = [], []
     for i in range(size):
         tf.keras.utils.set_random_seed(seed + i)
-        net = _build_member(num_stations, num_basins, static_features=static_features)
+        net = _build_member(
+            num_stations, num_basins, static_features=static_features,
+            encoder_features=encoder_features, decoder_features=decoder_features,
+            seasonal_steps=seasonal_steps, seasonal_features=seasonal_features)
         if i == 0:
             net.summary(print_fn=logger.info)
         monitor = _monitor(net)
@@ -205,11 +336,17 @@ def fit_members(num_stations, num_basins, train_data, val_data, size=None, seed=
         ]
         y, w = model_mod.fit_targets(net, train_data[1], train_data[2])
         vy, vw = model_mod.fit_targets(net, *val_data[1:])
-        hist = net.fit(train_data[0], y, sample_weight=w,
-                       validation_data=(val_data[0], vy, vw), epochs=EPOCHS, batch_size=BATCH_SIZE,
-                       callbacks=callbacks, verbose=2)
+        if on_gpu:
+            train_ds = _make_fit_dataset(train_data[0], y, w, bs, shuffle=True, seed=seed + i)
+            val_ds = _make_fit_dataset(val_data[0], vy, vw, bs, shuffle=False)
+            hist = net.fit(train_ds, validation_data=val_ds, epochs=EPOCHS,
+                           callbacks=callbacks, verbose=2)
+        else:
+            hist = net.fit(train_data[0], y, sample_weight=w,
+                           validation_data=(val_data[0], vy, vw), epochs=EPOCHS, batch_size=bs,
+                           callbacks=callbacks, verbose=2)
         best = int(np.argmin(hist.history[monitor])) + 1
-        lrs = [float(v) for v in hist.history.get('lr', [])][:best] or [1e-3] * best
+        lrs = [float(v) for v in hist.history.get('lr', [])][:best] or [LEARNING_RATE] * best
         logger.info("Member %d/%d: best epoch %d of %d", i + 1, size, best, len(hist.history[monitor]))
         members.append(net)
         schedules.append(lrs)
@@ -217,18 +354,31 @@ def fit_members(num_stations, num_basins, train_data, val_data, size=None, seed=
 
 
 def refit_members(num_stations, num_basins, all_data, schedules, seed=SEED,
-                  static_features: int = 0):
+                  static_features: int = 0, encoder_features=None, decoder_features=None,
+                  seasonal_steps: int = 0, seasonal_features: int = 0):
     """Retrain each member from scratch on all windows, replaying its LR schedule."""
     if not static_features and isinstance(all_data[0], dict) and 'static_input' in all_data[0]:
         static_features = int(all_data[0]['static_input'].shape[-1])
+    if (not seasonal_steps or not seasonal_features) and isinstance(all_data[0], dict) and 'seasonal_input' in all_data[0]:
+        seasonal_steps = int(all_data[0]['seasonal_input'].shape[1])
+        seasonal_features = int(all_data[0]['seasonal_input'].shape[2])
+    on_gpu = _has_active_gpu()
+    bs = effective_batch_size(has_gpu=on_gpu)
     members = []
     for i, lrs in enumerate(schedules):
         tf.keras.utils.set_random_seed(seed + 1000 + i)
-        net = _build_member(num_stations, num_basins, static_features=static_features)
+        net = _build_member(
+            num_stations, num_basins, static_features=static_features,
+            encoder_features=encoder_features, decoder_features=decoder_features,
+            seasonal_steps=seasonal_steps, seasonal_features=seasonal_features)
         sched = tf.keras.callbacks.LearningRateScheduler(lambda epoch, lr, lrs=lrs: lrs[min(epoch, len(lrs) - 1)])
         y, w = model_mod.fit_targets(net, all_data[1], all_data[2])
-        net.fit(all_data[0], y, sample_weight=w, epochs=len(lrs),
-                batch_size=BATCH_SIZE, callbacks=[sched], verbose=2)
+        if on_gpu:
+            all_ds = _make_fit_dataset(all_data[0], y, w, bs, shuffle=True, seed=seed + 1000 + i)
+            net.fit(all_ds, epochs=len(lrs), callbacks=[sched], verbose=2)
+        else:
+            net.fit(all_data[0], y, sample_weight=w, epochs=len(lrs),
+                    batch_size=bs, callbacks=[sched], verbose=2)
         logger.info("Refit member %d/%d on all windows for %d epochs", i + 1, len(schedules), len(lrs))
         members.append(net)
     return members
@@ -253,7 +403,36 @@ def _train_fit_mask(raw: pd.DataFrame, val_frac: float = 0.15, test_frac: float 
     return (dates <= cutoff).to_numpy()
 
 
+def _reload_env_settings():
+    """Refresh module-level training toggles from current OPENFLOW_* env vars."""
+    global LEARNING_RATE, ENSEMBLE_SIZE, QUANTILES, RIVER_SKIP, LIVE_FORCING
+    global TRAIN_REAL_FORECASTS, FINAL_REFIT, LSTM_UNITS, STATION_DROPOUT
+    global USE_STATIC_ATTRIBUTES, SPECIFIC_DISCHARGE, PRUNE_DEAD_FEATURES
+    global USE_SEASONAL_ENCODER, SEASONAL_UNITS, FORGET_GATE_BIAS, LOSS_TYPE
+    global UNDERPREDICT_WEIGHT
+
+    LEARNING_RATE = float(os.getenv('OPENFLOW_LEARNING_RATE', '') or 1e-3)
+    ENSEMBLE_SIZE = int(os.getenv('OPENFLOW_ENSEMBLE_SIZE', '') or 3)
+    QUANTILES = (model_mod.DEFAULT_QUANTILES
+                 if os.getenv('OPENFLOW_BAND', '1').strip() not in ('0', 'false', 'False') else ())
+    RIVER_SKIP = os.getenv('OPENFLOW_RIVER_SKIP', '1').strip() not in ('0', 'false', 'False')
+    LIVE_FORCING = os.getenv('OPENFLOW_LIVE_FORCING', '').strip() in ('1', 'true', 'True')
+    TRAIN_REAL_FORECASTS = os.getenv('OPENFLOW_TRAIN_REAL_FORECASTS', '1').strip() not in ('0', 'false', 'False')
+    FINAL_REFIT = os.getenv('OPENFLOW_FINAL_REFIT', '1').strip() not in ('0', 'false', 'False')
+    LSTM_UNITS = int(os.getenv('OPENFLOW_LSTM_UNITS', '') or 64)
+    STATION_DROPOUT = float(os.getenv('OPENFLOW_STATION_DROPOUT', '') or 0.1)
+    USE_STATIC_ATTRIBUTES = os.getenv('OPENFLOW_STATIC_ATTRIBUTES', '0').strip() in ('1', 'true', 'True')
+    SPECIFIC_DISCHARGE = os.getenv('OPENFLOW_SPECIFIC_DISCHARGE', '0').strip() in ('1', 'true', 'True')
+    PRUNE_DEAD_FEATURES = os.getenv('OPENFLOW_PRUNE_DEAD_FEATURES', '0').strip() in ('1', 'true', 'True')
+    USE_SEASONAL_ENCODER = os.getenv('OPENFLOW_SEASONAL_ENCODER', '0').strip() in ('1', 'true', 'True')
+    SEASONAL_UNITS = int(os.getenv('OPENFLOW_SEASONAL_UNITS', '') or 32)
+    FORGET_GATE_BIAS = float(os.getenv('OPENFLOW_FORGET_GATE_BIAS', '') or 0.0)
+    LOSS_TYPE = os.getenv('OPENFLOW_LOSS', 'huber').strip().lower() or 'huber'
+    UNDERPREDICT_WEIGHT = float(os.getenv('OPENFLOW_UNDERPREDICT_WEIGHT', '') or 1.5)
+
+
 def main():
+    compute_info = configure_compute()
     base_path = combine_data.get_base_path()
     from data import build_station_attributes as bsa
     station_attrs = bsa.load_station_attributes()
@@ -377,9 +556,40 @@ def main():
             except Exception as e:
                 logger.warning("Archived forecast table skipped: %s", e)
 
+    disabled_sources = sorted(
+        name for name in ('SMAP', 'DROUGHT', 'RESERVOIR', 'UPSTREAM', 'BASIN_PRECIP',
+                          'ENERGY', 'HYDRO_FORCING', 'GRIDDED_SWE', 'GROUNDWATER', 'PRIOR')
+        if os.getenv(f'OPENFLOW_DISABLE_{name}', '').strip() in ('1', 'true', 'True'))
+    has_real_fc = bool(forecast_table is not None and not forecast_table.empty)
+
+    active_enc_features = list(windowing.ENCODER_FEATURES)
+    active_dec_features = list(windowing.DECODER_FEATURES)
+    pruned_features = []
+    if PRUNE_DEAD_FEATURES:
+        active_enc_features, active_dec_features, pruned_features = windowing.prune_dead_features(
+            active_enc_features, active_dec_features,
+            scalers=scalers, disabled_sources=disabled_sources,
+            real_forecast_training=has_real_fc,
+        )
+        if pruned_features:
+            logger.info("Pruned %d dead/disabled features (enc=%d, dec=%d): %s",
+                        len(pruned_features), len(active_enc_features),
+                        len(active_dec_features), pruned_features)
+
+    seasonal_features = list(windowing.SEASONAL_FEATURES) if USE_SEASONAL_ENCODER else None
+    n_seas_steps = windowing.SEASONAL_STEPS if seasonal_features else 0
+    n_seas_feats = len(seasonal_features) if seasonal_features else 0
+    if seasonal_features:
+        logger.info("Enabled Phase 8 Dual-Clock seasonal encoder (%d x %d-day blocks, %d features)",
+                    n_seas_steps, windowing.SEASONAL_BLOCK_DAYS, n_seas_feats)
+
     samples = windowing.build_windows(
         data, ENCODER_DAYS, DECODER_DAYS, scalers=scalers,
-        forecast_table=forecast_table, static_vectors=static_vectors)
+        forecast_table=forecast_table, static_vectors=static_vectors,
+        encoder_features=active_enc_features, decoder_features=active_dec_features,
+        seasonal_features=seasonal_features,
+        seasonal_steps=windowing.SEASONAL_STEPS,
+        seasonal_block_days=windowing.SEASONAL_BLOCK_DAYS)
     if not samples:
         raise ValueError("No usable training windows were produced from the dataset")
     logger.info("Built %d total windows across %d sites",
@@ -404,7 +614,9 @@ def main():
     members, schedules = fit_members(
         len(station_index), len(basin_index),
         (train_inputs, train_targets, train_w), (val_inputs, val_targets, val_w),
-        static_features=n_static)
+        static_features=n_static,
+        encoder_features=active_enc_features, decoder_features=active_dec_features,
+        seasonal_steps=n_seas_steps, seasonal_features=n_seas_feats)
     net = model_mod.average_ensemble(members)
     logger.info("Ensemble of %d member(s)", len(members))
     # Calibrate the band's spread per lead day, per station, and on rising
@@ -514,7 +726,9 @@ def main():
         refit = model_mod.average_ensemble(refit_members(
             len(station_index), len(basin_index),
             (all_inputs, all_targets, sample_weights(all_inputs, all_targets)),
-            schedules, static_features=n_static))
+            schedules, static_features=n_static,
+            encoder_features=active_enc_features, decoder_features=active_dec_features,
+            seasonal_steps=n_seas_steps, seasonal_features=n_seas_feats))
         if band_scale is not None:
             # No held-out windows remain to calibrate on; the refit is the
             # same recipe, so it keeps the held-out run's calibration.
@@ -546,15 +760,19 @@ def main():
     # and unseen-river evaluation need zero runtime API calls.
     if os.path.exists(bsa.ATTRIBUTES_PATH):
         shutil.copyfile(bsa.ATTRIBUTES_PATH, os.path.join(base_path, 'station_attributes.json'))
+    from data import hydro_state
+    if os.path.exists(hydro_state.WILDFIRE_BURNS_PATH):
+        shutil.copyfile(hydro_state.WILDFIRE_BURNS_PATH, os.path.join(base_path, 'wildfire_burns.json'))
     known = (data.groupby('site_id')[windowing.UPSTREAM_KNOWN_DAYS_COLUMN].first()
              .astype(int).to_dict()
              if windowing.UPSTREAM_KNOWN_DAYS_COLUMN in data.columns else {})
     from data import get_hydro_forcing
+    active_window_built = [c for c in windowing.WINDOW_BUILT_DECODER_FEATURES if c in active_dec_features]
     config = {
         'encoder_days': ENCODER_DAYS,
         'decoder_days': DECODER_DAYS,
-        'encoder_features': windowing.ENCODER_FEATURES,
-        'decoder_features': windowing.DECODER_FEATURES,
+        'encoder_features': active_enc_features,
+        'decoder_features': active_dec_features,
         'target_features': windowing.TARGET_FEATURES,
         'num_stations': len(station_index),
         'num_basins': len(basin_index),
@@ -563,21 +781,29 @@ def main():
         # Decoder columns built per forecast (not read from data) and the
         # per-station known-days horizon for the upstream hold rule; see
         # windowing.upstream_decoder_window and docs/INFERENCE.md.
-        'window_built_decoder_features': windowing.WINDOW_BUILT_DECODER_FEATURES,
+        'window_built_decoder_features': active_window_built,
         'upstream_known_days': {k: int(v) for k, v in known.items()},
         'upstream_change_mode': 'mass_balance_hold',
         'upstream_registry': 'upstream_gauges.json',
         'weather_source': combine_data.weather_source(),
         'hydro_source': get_hydro_forcing.hydro_source(),
-        'real_forecast_training': bool(forecast_table is not None and not forecast_table.empty),
+        'real_forecast_training': has_real_fc,
+        'pruned_features': pruned_features,
         'basin_precip_known_days': windowing.BASIN_PRECIP_KNOWN_DAYS,
         'energy_known_days': windowing.ENERGY_KNOWN_DAYS,
         'precip_intensity_known_days': windowing.PRECIP_INTENSITY_KNOWN_DAYS,
         'prior_known_days': windowing.PRIOR_KNOWN_DAYS,
         'basin_zones': 'basin_zones.json',
         'station_attributes': 'station_attributes.json' if os.path.exists(bsa.ATTRIBUTES_PATH) else None,
+        'wildfire_burns': 'wildfire_burns.json' if os.path.exists(hydro_state.WILDFIRE_BURNS_PATH) else None,
         'static_features': static_features,
         'static_scalers': static_scalers,
+        'seasonal_features': seasonal_features,
+        'seasonal_steps': n_seas_steps if seasonal_features else None,
+        'seasonal_block_days': windowing.SEASONAL_BLOCK_DAYS if seasonal_features else None,
+        'seasonal_units': SEASONAL_UNITS if seasonal_features else None,
+        'forget_gate_bias': FORGET_GATE_BIAS,
+        'loss_type': LOSS_TYPE,
         'flow_units': flow_units,
         'station_areas_km2': station_areas_km2,
         'event_weight': EVENT_WEIGHT,
@@ -596,13 +822,11 @@ def main():
         'ensemble_size': len(members),
         'final_refit': refit_done,
         'training_years': int(os.getenv('OPENFLOW_TRAINING_YEARS', '') or combine_data.TRAINING_YEARS),
+        'compute': compute_info,
         # Sources switched off for this run (ablation levers / missing
         # credentials). Inference must switch off the same ones so it sees
         # the placeholders the model was trained on.
-        'disabled_sources': sorted(
-            name for name in ('SMAP', 'DROUGHT', 'RESERVOIR', 'UPSTREAM', 'BASIN_PRECIP',
-                              'ENERGY', 'HYDRO_FORCING', 'GRIDDED_SWE', 'PRIOR')
-            if os.getenv(f'OPENFLOW_DISABLE_{name}', '').strip() in ('1', 'true', 'True')),
+        'disabled_sources': disabled_sources,
     }
     with open(os.path.join(base_path, 'training_config.json'), 'w') as f:
         json.dump(config, f, indent=2)
@@ -615,4 +839,12 @@ def main():
 
 
 if __name__ == '__main__':
+    try:
+        import config as openflow_config
+        _prof = openflow_config.apply_profile_defaults()
+        if _prof:
+            logger.info("Loaded OpenFlow config profile '%s' (openflow_config.json)", _prof.get('profile'))
+    except Exception as _e:
+        logger.debug("Config profile defaults skipped: %s", _e)
+    _reload_env_settings()
     main()

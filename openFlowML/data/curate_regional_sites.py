@@ -149,27 +149,80 @@ def fetch_state_candidates(state: str, timeout: int = 60) -> List[dict]:
     return out
 
 
+# High-value Mountain West / CO / WY / UT rivers (tributaries, upstream reaches,
+# and regional whitewater/hydrology benchmarks) pinned ahead of generic selection
+# when present in the active USGS NWIS pool.
+PRIORITY_REGIONAL_SITES = (
+    # Colorado key tributaries & upstream reaches
+    'USGS:09095500',  # Colorado River near Cameo, CO
+    'USGS:09058000',  # Colorado River near Kremmling, CO
+    'USGS:09251000',  # Yampa River near Maybell, CO
+    'USGS:09260000',  # Little Snake River near Lily, CO
+    'USGS:09304500',  # White River near Meeker, CO
+    'USGS:09172500',  # San Miguel River near Placerville, CO
+    'USGS:09169500',  # Dolores River at Bedrock, CO
+    'USGS:07091500',  # Arkansas River at Salida, CO
+    'USGS:06751150',  # North Fork Cache la Poudre River below Halligan
+    'USGS:06620000',  # North Platte River near Northgate, CO
+    # Wyoming key basins (Green, Snake, North Platte, Wind/Bighorn, Shoshone)
+    'USGS:09209400',  # Green River near La Barge, WY
+    'USGS:09217000',  # Green River near Green River, WY
+    'USGS:13018750',  # Snake River below Flat Creek near Jackson, WY
+    'USGS:06625000',  # Encampment River at Mouth near Encampment, WY
+    'USGS:06630000',  # North Platte River above Seminoe Reservoir near Sinclair, WY
+    'USGS:06228000',  # Wind River at Riverton, WY
+    'USGS:06279500',  # Bighorn River at Kane, WY
+    'USGS:06281000',  # South Fork Shoshone River above Buffalo Bill Res, WY
+    # Utah key basins (White, Virgin, Weber, Logan, Provo, Duchesne)
+    'USGS:09306500',  # White River near Watson, UT
+    'USGS:09408150',  # Virgin River near Hurricane, UT
+    'USGS:10128500',  # Weber River near Oakley, UT
+    'USGS:10109000',  # Logan River above State Dam near Logan, UT
+    'USGS:10155000',  # Provo River near Hailstone, UT
+    'USGS:09295000',  # Duchesne River at Myton, UT
+)
+
+DEFAULT_STATE_QUOTAS = {'CO': 28, 'WY': 26, 'UT': 26, 'MT': 19, 'ID': 19, 'NM': 13}
+
+
+def _parse_state_quotas(raw: Optional[str]) -> Optional[Dict[str, int]]:
+    if not raw:
+        return None
+    out: Dict[str, int] = {}
+    for item in raw.split(','):
+        item = item.strip()
+        if not item or ':' not in item:
+            continue
+        st, val = item.split(':', 1)
+        out[st.strip().upper()] = int(val.strip())
+    return out or None
+
+
 def filter_candidates(candidates: Sequence[dict], *,
                       min_years: float = 15.0,
                       min_completeness: float = 0.90,
                       min_area_km2: float = 25.0,
-                      max_area_km2: float = 50000.0,
+                      max_area_km2: float = 150000.0,
                       max_stale_days: int = 60,
                       max_per_huc8: int = 2,
                       max_per_state: Optional[int] = 15,
+                      state_quotas: Optional[Dict[str, int]] = None,
+                      pinned_site_ids: Optional[Iterable[str]] = None,
                       max_total: Optional[int] = 80,
                       exclude_site_ids: Optional[Iterable[str]] = None,
                       as_of: Optional[pd.Timestamp] = None) -> List[dict]:
     """
     Deterministically vet and diversify candidate gauges. Pure helper (no network).
 
-    Scores each passing gauge by `(record_years, completeness)` so longer, cleaner
-    records win within each HUC8 and state quota.
+    Scores each passing gauge by `(pinned, record_years, completeness)` so pinned
+    regional priority rivers and longer, cleaner records win within each HUC8
+    and state quota.
     """
     ref_day = (pd.Timestamp(as_of).normalize()
                if as_of is not None
                else pd.Timestamp(datetime.now(timezone.utc).date()))
     excluded = set(exclude_site_ids or ())
+    pinned = set(pinned_site_ids or ())
     vetted: List[dict] = []
     seen: set = set()
 
@@ -209,10 +262,11 @@ def filter_candidates(candidates: Sequence[dict], *,
         enriched = dict(c)
         enriched['record_years'] = round(years, 1)
         enriched['completeness'] = round(completeness, 4)
+        enriched['_pinned'] = 1 if sid in pinned else 0
         vetted.append(enriched)
 
-    # Prefer long, complete records; break ties deterministically by site_id.
-    vetted.sort(key=lambda r: (-r['record_years'], -r['completeness'], r['site_id']))
+    # Prefer pinned priority rivers, then long, complete records; break ties by site_id.
+    vetted.sort(key=lambda r: (-r['_pinned'], -r['record_years'], -r['completeness'], r['site_id']))
 
     # Apply HUC8 cap and state quota using round-robin across states for balanced
     # geographic representation when `max_total` is set.
@@ -231,16 +285,21 @@ def filter_candidates(candidates: Sequence[dict], *,
         for st in states_order:
             if max_total is not None and len(selected) >= max_total:
                 return selected
-            if max_per_state is not None and state_counts.get(st, 0) >= max_per_state:
+            st_cap = (state_quotas.get(st, max_per_state)
+                      if state_quotas is not None else max_per_state)
+            if st_cap is not None and state_counts.get(st, 0) >= st_cap:
                 continue
             pool = by_state[st]
             while cursors[st] < len(pool):
                 cand = pool[cursors[st]]
                 cursors[st] += 1
                 huc = cand.get('huc8') or ''
-                if huc and max_per_huc8 > 0 and huc_counts.get(huc, 0) >= max_per_huc8:
+                # Pinned rivers may bypass HUC8 cap so key nested headwater/canyon pairs stay included.
+                if (not cand.get('_pinned') and huc and max_per_huc8 > 0
+                        and huc_counts.get(huc, 0) >= max_per_huc8):
                     continue
-                selected.append(cand)
+                out_row = {k: v for k, v in cand.items() if k != '_pinned'}
+                selected.append(out_row)
                 if huc:
                     huc_counts[huc] = huc_counts.get(huc, 0) + 1
                 state_counts[st] = state_counts.get(st, 0) + 1
@@ -256,10 +315,10 @@ def write_site_list(core_sites: Sequence[str], regional_sites: Sequence[dict],
     """Write `.github/site_ids_regional.txt` with core gauges preserved first."""
     os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
     lines = [
-        "# Curated Mountain West regional training site list (Phase 5).",
+        "# Curated Mountain West regional training site list (Phase 8: CO/WY/UT focus).",
         f"# Generated {datetime.now(timezone.utc).strftime('%Y-%m-%d')} by openFlowML/data/curate_regional_sites.py.",
         "# Core production stations from .github/site_ids.txt are listed first,",
-        "# followed by vetted CO/WY/NM/UT/ID/MT gauges (>=15 yrs, >=90% complete, 25-50,000 km^2).",
+        "# followed by vetted CO/WY/UT/MT/ID/NM gauges (>=15 yrs, >=90% complete, 25-150,000 km^2).",
         "# Select via OPENFLOW_SITE_IDS_FILE=.github/site_ids_regional.txt or workflow dispatch.",
         "",
         "# --- Core production stations ---",
@@ -296,15 +355,22 @@ def main(argv=None) -> int:
     parser.add_argument('--min-years', type=float, default=15.0)
     parser.add_argument('--min-completeness', type=float, default=0.90)
     parser.add_argument('--min-area-km2', type=float, default=25.0)
-    parser.add_argument('--max-area-km2', type=float, default=50000.0)
+    parser.add_argument('--max-area-km2', type=float, default=150000.0)
     parser.add_argument('--max-per-huc8', type=int, default=2)
-    parser.add_argument('--max-per-state', type=int, default=12)
-    parser.add_argument('--max-total', type=int, default=72,
+    parser.add_argument('--max-per-state', type=int, default=28)
+    parser.add_argument('--state-quotas', default=None,
+                        help='Optional per-state caps, e.g. CO:28,WY:26,UT:26,MT:19,ID:19,NM:13')
+    parser.add_argument('--pin-priority', action='store_true', default=True,
+                        help='Pin PRIORITY_REGIONAL_SITES ahead of generic selection (default: on)')
+    parser.add_argument('--no-pin-priority', dest='pin_priority', action='store_false')
+    parser.add_argument('--max-total', type=int, default=131,
                         help='Max additional regional gauges beyond core .github/site_ids.txt')
     parser.add_argument('--out', default=None,
                         help='Output site list path (default: .github/site_ids_regional.txt)')
     parser.add_argument('--with-attributes', action='store_true',
                         help='Also fetch EPA StreamCat static attributes into station_attributes.json')
+    parser.add_argument('--streamcat-parquet', default=None,
+                        help='Optional local EPA StreamCat parquet mirror for --with-attributes')
     args = parser.parse_args(argv)
 
     repo_root = os.path.dirname(_PKG_ROOT)
@@ -317,6 +383,9 @@ def main(argv=None) -> int:
     for st in states:
         all_candidates.extend(fetch_state_candidates(st))
 
+    quotas = _parse_state_quotas(args.state_quotas) if args.state_quotas else DEFAULT_STATE_QUOTAS
+    pinned = PRIORITY_REGIONAL_SITES if args.pin_priority else ()
+
     selected = filter_candidates(
         all_candidates,
         min_years=args.min_years,
@@ -325,6 +394,8 @@ def main(argv=None) -> int:
         max_area_km2=args.max_area_km2,
         max_per_huc8=args.max_per_huc8,
         max_per_state=args.max_per_state,
+        state_quotas=quotas,
+        pinned_site_ids=pinned,
         max_total=args.max_total,
         exclude_site_ids=core_sites,
     )
@@ -340,7 +411,8 @@ def main(argv=None) -> int:
         existing = bsa.load_station_attributes()
         catalog = bsa.build_for_sites(
             all_sites, existing=existing,
-            area_overrides=area_map, huc8_map=huc_map, name_map=name_map)
+            area_overrides=area_map, huc8_map=huc_map, name_map=name_map,
+            streamcat_parquet=args.streamcat_parquet)
         with open(bsa.ATTRIBUTES_PATH, 'w') as f:
             json.dump(catalog, f, indent=2)
         n_attrs = sum(1 for k in catalog if not k.startswith('_'))

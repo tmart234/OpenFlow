@@ -3,16 +3,37 @@ name: Sync Dataset Cache
 # Incrementally refreshes the per-station Feature Store cache
 # (openFlowML/data/feature_store.py) and publishes it as a GitHub Release
 # asset (`dataset-cache`), so Weekly ML Training and Cross-validate Model
-# start from warm 25-year history instead of re-fetching every API from scratch.
+# start from warm history instead of re-fetching every API from scratch.
+#
+# Reads defaults (runner, site roster, training years, reforecast start date,
+# hydro_multicoord) from `openflow_config.json` (`active_profile`).
 on:
   schedule:
     - cron: '0 22 * * 0'  # Sunday 22:00 UTC (2 h before Weekly ML Training)
   workflow_dispatch:
     inputs:
-      training_years:
-        description: 'Years of history to cover'
+      profile:
+        description: 'Config profile from openflow_config.json (active_config uses active_profile)'
+        type: choice
+        options: ['active_config', 'github_cpu', 'rtx6000_core', 'rtx6000_regional']
+        default: 'active_config'
+      runner:
+        description: 'Optional runner override (profile_default inherits openflow_config.json)'
+        type: choice
+        options: ['profile_default', 'ubuntu-latest', 'self-hosted-gpu']
+        default: 'profile_default'
+      site_ids_file:
+        description: 'Optional site list override (blank = profile default in openflow_config.json)'
         type: string
-        default: '25'
+        default: ''
+      training_years:
+        description: 'Optional years of history override (blank = profile default)'
+        type: string
+        default: ''
+      reforecast_start:
+        description: 'Optional archived forecast start date override (blank = profile default)'
+        type: string
+        default: ''
       refresh_days:
         description: 'Trailing days to re-fetch for provisional/lag catch-up'
         type: string
@@ -26,26 +47,58 @@ on:
         type: boolean
         default: false
       hydro_source:
-        description: 'Continuous SM + hourly rain source (era5 or nldas)'
+        description: 'Optional continuous SM + hourly rain source override'
         type: choice
-        options: ['era5', 'nldas']
-        default: 'era5'
+        options: ['profile_default', 'era5', 'nldas']
+        default: 'profile_default'
       sync_reforecasts:
-        description: 'Also sync archived real weather forecasts (Open-Meteo Previous Runs 2024+)'
+        description: 'Also sync archived real weather forecasts'
         type: boolean
         default: true
-      site_ids_file:
-        description: 'Site list file (default .github/site_ids.txt; e.g. .github/site_ids_regional.txt)'
-        type: string
-        default: '.github/site_ids.txt'
 
 concurrency:
   group: sync-dataset-cache
   cancel-in-progress: false
 
 jobs:
-  sync:
+  resolve-config:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      profile: ${{ steps.cfg.outputs.profile }}
+      runner: ${{ steps.cfg.outputs.runner }}
+      runs_on_json: ${{ steps.cfg.outputs.runs_on_json }}
+      site_ids_file: ${{ steps.cfg.outputs.site_ids_file }}
+      training_years: ${{ steps.cfg.outputs.training_years }}
+      reforecast_start: ${{ steps.cfg.outputs.reforecast_start }}
+      hydro_source: ${{ steps.cfg.outputs.hydro_source }}
+      hydro_multicoord: ${{ steps.cfg.outputs.hydro_multicoord }}
+      seasonal_snow_density: ${{ steps.cfg.outputs.seasonal_snow_density }}
+      disable_groundwater: ${{ steps.cfg.outputs.disable_groundwater }}
+      disable_prior: ${{ steps.cfg.outputs.disable_prior }}
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v4
+      with:
+        fetch-depth: 1
+    - name: Resolve active profile from openflow_config.json
+      id: cfg
+      run: |
+        python3 openFlowML/config.py \
+          --profile "${{ inputs.profile || 'active_config' }}" \
+          --override "runner=${{ inputs.runner || '' }}" \
+          --override "site_ids_file=${{ inputs.site_ids_file || '' }}" \
+          --override "training_years=${{ inputs.training_years || '' }}" \
+          --override "reforecast_start=${{ inputs.reforecast_start || '' }}" \
+          --override "hydro_source=${{ inputs.hydro_source || '' }}" \
+          --github-output "$GITHUB_OUTPUT" \
+          --print
+
+  sync:
+    needs: resolve-config
+    runs-on: ${{ fromJSON(needs.resolve-config.outputs.runs_on_json) }}
     timeout-minutes: 240
     permissions:
       contents: write
@@ -54,17 +107,47 @@ jobs:
     - name: Checkout repository
       uses: actions/checkout@v4
 
-    - name: Set up Python
+    - name: Check GitHub Actions 4-hour hosted sync guardrail
+      if: needs.resolve-config.outputs.runner != 'self-hosted-gpu'
+      env:
+        PROFILE: ${{ needs.resolve-config.outputs.profile }}
+        SITE_FILE: ${{ needs.resolve-config.outputs.site_ids_file }}
+        TRAINING_YEARS: ${{ needs.resolve-config.outputs.training_years }}
+      run: |
+        SITE_COUNT=$(grep -cve '^\s*$\|^\s*#' "$SITE_FILE")
+        RIVER_YEARS=$((SITE_COUNT * TRAINING_YEARS))
+        echo "Hosted sync profile=$PROFILE: $SITE_COUNT sites x $TRAINING_YEARS yrs = $RIVER_YEARS river-years (4-hour cap)"
+        if [ "$RIVER_YEARS" -gt 400 ]; then
+          echo "::error::$SITE_COUNT sites x $TRAINING_YEARS yrs ($RIVER_YEARS river-years) exceeds GitHub Actions' 4-hour hosted sync budget. Switch active_profile in openflow_config.json to 'rtx6000_core' or 'rtx6000_regional' (self-hosted runner)."
+          exit 1
+        fi
+
+    - name: Set up Python (hosted)
+      if: needs.resolve-config.outputs.runner != 'self-hosted-gpu'
       uses: actions/setup-python@v5
       with:
         python-version: '3.11'
 
-    - name: Install dependencies
+    - name: Install dependencies (hosted)
+      if: needs.resolve-config.outputs.runner != 'self-hosted-gpu'
       run: |
         python -m pip install --upgrade pip
         pip install "requests>=2.31.0" "pandas>=2.1.1" "scikit-learn>=1.3.2" \
           "numpy>=1.23,<1.25" "scipy>=1.5.0" pyarrow earthaccess h5py shapely \
+          xarray "zarr<3" s3fs fsspec \
           -c openFlowML/constraints-train.txt
+
+    - name: Configure Python (self-hosted RTX 6000 host)
+      if: needs.resolve-config.outputs.runner == 'self-hosted-gpu'
+      run: |
+        VENV="${OPENFLOW_GPU_VENV:-$HOME/.venv_openflow_gpu}"
+        if [ ! -x "$VENV/bin/python" ]; then
+          PY_BIN=$(command -v python3.11 || command -v python3.10 || command -v python3)
+          "$PY_BIN" -m venv "$VENV"
+          "$VENV/bin/pip" install --upgrade pip
+          "$VENV/bin/pip" install -r openFlowML/requirements-gpu.txt -c openFlowML/constraints-train.txt
+        fi
+        echo "$VENV/bin" >> "$GITHUB_PATH"
 
     - name: Restore previous dataset cache (if any)
       env:
@@ -85,18 +168,23 @@ jobs:
       env:
         EARTHDATA_USERNAME: ${{ secrets.EARTHDATA_USERNAME }}
         EARTHDATA_PASSWORD: ${{ secrets.EARTHDATA_PASSWORD }}
+        OPENFLOW_PROFILE: ${{ needs.resolve-config.outputs.profile }}
         OPENFLOW_DISABLE_SMAP: ${{ (!inputs.enable_smap || secrets.EARTHDATA_USERNAME == '') && '1' || '' }}
-        OPENFLOW_HYDRO_SOURCE: ${{ inputs.hydro_source || 'era5' }}
-        OPENFLOW_SITE_IDS_FILE: ${{ inputs.site_ids_file || '.github/site_ids.txt' }}
+        OPENFLOW_DISABLE_GROUNDWATER: ${{ needs.resolve-config.outputs.disable_groundwater == 'true' && '1' || '' }}
+        OPENFLOW_DISABLE_PRIOR: ${{ needs.resolve-config.outputs.disable_prior == 'true' && '1' || '' }}
+        OPENFLOW_HYDRO_SOURCE: ${{ needs.resolve-config.outputs.hydro_source }}
+        OPENFLOW_HYDRO_MULTICOORD: ${{ needs.resolve-config.outputs.hydro_multicoord == 'true' && '1' || '0' }}
+        OPENFLOW_SEASONAL_SNOW_DENSITY: ${{ needs.resolve-config.outputs.seasonal_snow_density == 'true' && '1' || '0' }}
+        OPENFLOW_SITE_IDS_FILE: ${{ needs.resolve-config.outputs.site_ids_file }}
         OPENFLOW_CACHE_DIR: ${{ runner.temp }}/openflow_dataset_cache
       run: |
         python openFlowML/data/feature_store.py \
           --cache-dir "$OPENFLOW_CACHE_DIR" \
-          --years "${{ inputs.training_years || '25' }}" \
+          --years "${{ needs.resolve-config.outputs.training_years }}" \
           --refresh-days "${{ inputs.refresh_days || '14' }}" \
           ${{ inputs.force_rebuild && '--force' || '' }} | tee "$RUNNER_TEMP/sync_summary.txt"
         {
-          echo "## Feature Store Sync"
+          echo "## Feature Store Sync (profile: ${{ needs.resolve-config.outputs.profile }})"
           echo '```'
           cat "$RUNNER_TEMP/sync_summary.txt"
           echo '```'
@@ -105,13 +193,16 @@ jobs:
     - name: Sync archived weather forecasts (real-forecast decoder training)
       if: github.event_name != 'workflow_dispatch' || inputs.sync_reforecasts
       env:
-        OPENFLOW_SITE_IDS_FILE: ${{ inputs.site_ids_file || '.github/site_ids.txt' }}
+        OPENFLOW_PROFILE: ${{ needs.resolve-config.outputs.profile }}
+        OPENFLOW_SITE_IDS_FILE: ${{ needs.resolve-config.outputs.site_ids_file }}
+        OPENFLOW_REFORECAST_START: ${{ needs.resolve-config.outputs.reforecast_start }}
         OPENFLOW_CACHE_DIR: ${{ runner.temp }}/openflow_dataset_cache
       run: |
         python openFlowML/data/get_gefs_reforecast.py \
-          --cache-dir "$OPENFLOW_CACHE_DIR" | tee "$RUNNER_TEMP/reforecast_summary.txt"
+          --cache-dir "$OPENFLOW_CACHE_DIR" \
+          --start "${{ needs.resolve-config.outputs.reforecast_start }}" | tee "$RUNNER_TEMP/reforecast_summary.txt"
         {
-          echo "## Archived Weather Forecasts Sync"
+          echo "## Archived Weather Forecasts Sync (start: ${{ needs.resolve-config.outputs.reforecast_start }})"
           echo '```'
           cat "$RUNNER_TEMP/reforecast_summary.txt"
           echo '```'
@@ -125,7 +216,7 @@ jobs:
         ARCHIVE="$RUNNER_TEMP/dataset_cache.tar.gz"
         tar -czf "$ARCHIVE" -C "$CACHE_DIR" .
         ls -lh "$ARCHIVE"
-        NOTES="Incremental OpenFlow Feature Store snapshot updated $(date -u +%Y-%m-%dT%H:%M:%SZ) from commit \`${GITHUB_SHA::12}\`."
+        NOTES="Incremental OpenFlow Feature Store snapshot (profile \`${{ needs.resolve-config.outputs.profile }}\`) updated $(date -u +%Y-%m-%dT%H:%M:%SZ) from commit \`${GITHUB_SHA::12}\`."
         if gh release view dataset-cache --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
           gh release upload dataset-cache "$ARCHIVE" "$CACHE_DIR/manifest.json" \
             --repo "$GITHUB_REPOSITORY" --clobber

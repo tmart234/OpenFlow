@@ -23,7 +23,8 @@ The release notes carry the quality report and link the training run and commit.
 | `training_config.json` | Schema: encoder/decoder window sizes, feature names, vocab sizes, per-station `upstream_known_days`. |
 | `upstream_gauges.json` | Upstream-gauge registry: for each station, the upstream gauges (training `site_id`, NWS `nws_lid`), `lag_days`, `weight`, `forecast_days`, and an optional `anchor` gauge. Needed to build the `upstream_flow` inputs. |
 | `basin_zones.json` | Per-station travel-time precipitation zones: zone polygons (local / mid / far by river distance), the ungauged area, and area-weighted sample `points` with their NWS gridpoint (`WFO/x,y`). Needed to build the basin rain/snow inputs. |
-| `station_attributes.json` | Optional Phase 5 static physical catchment attributes (EPA StreamCat watershed metrics: area, elevation, relief, climate normals, BFI, soil permeability/texture, bedrock depth, forest/shrub cover, wetness index, dam storage, ungauged fraction). Zero runtime API calls needed. |
+| `station_attributes.json` | Static physical catchment attributes (28 EPA StreamCat watershed/soil/lithology metrics + Saxton & Rawls soil hydraulics across all 150 curated stations). Zero runtime API calls needed. |
+| `wildfire_burns.json` | MTBS upstream watershed wildfire burn histories (year, month, burned fraction) used by `hydro_state.py` for dynamic post-fire recovery (`burn_severity_index`). Zero runtime API calls needed. |
 | `manifest.json` | sha256 + byte size per artifact, plus tool versions and the schema block. Verify on download. |
 | `quality_report.json` / `.md` | Held-out verification of this training recipe (`openFlowML/evaluate.py`). Per station and lead day: median absolute % error of the daily maximum flow vs persistence, flood-peak ratio and timing, and recession error, plus the quality gate result. CI publishes a release only when the gate passes. |
 
@@ -46,7 +47,8 @@ for entry in manifest["files"]:
 ## Python reference implementation
 
 `openFlowML/ml_inference.py` runs a trained model for a station as of today. It is the executable version of this document:
-- **Encoder (last 60 days):** built with the same code as training (`combine_data`). Gaps are bridged as described below.
+- **Encoder (last 60 days):** built with the same code as training (`combine_data`), including Phase 7 deep soil / frozen ground, USGS groundwater anomaly, and causal `hydro_state` features (baseflow, recession slopes, API-30, 90/365d water balance, effective soil saturation, burn severity). Gaps are bridged as described below.
+- **Seasonal context *(optional, Phase 8 Dual-Clock)*:** when `training_config.seasonal_features` is set, fetches ~360 days of history and pools `seasonal_steps` (36) × `seasonal_block_days` (10) causal blocks into `seasonal_input`.
 - **Decoder (next 14 days):** forecast weather, routed upstream flow, basin rain/snow, energy/intensity, ensemble spread, and RFC/NWM prior using the hold and mask rules from `windowing`.
 - **Output:** daily min/max cfs, inverted with `scalers.json` (and multiplied by `area_km2 / 2.446575545` when `training_config.flow_units == "mm_day"`).
 
@@ -64,7 +66,7 @@ Forecast temperatures must be converted to these units (°C × 10). (`data/get_f
 
 ## Input tensors
 
-The model takes a dict of 5 base inputs, plus an optional 6th `static_input` when `training_config.static_features` is non-empty. Names are stable across exports:
+The model takes a dict of 5 base inputs, plus optional `static_input` (when `training_config.static_features` is non-empty) and optional `seasonal_input` (when `training_config.seasonal_features` is non-empty). Names are stable across exports:
 
 | Name | dtype | Shape | Source |
 | --- | --- | --- | --- |
@@ -73,13 +75,14 @@ The model takes a dict of 5 base inputs, plus an optional 6th `static_input` whe
 | `persistence_input` | float32 | `[1, len(target_features)]` | Last encoder-day flow values (the `Min Flow` / `Max Flow` columns from the last encoder row), in scaled space. |
 | `station_input` | int32 | `[1]` | `station_index.json[site_id]`, or `0` if the site isn't in the map. |
 | `basin_input` | int32 | `[1]` | `basin_index.json[huc8]`, or `0` if the HUC isn't in the map. |
-| `static_input` *(optional)* | float32 | `[1, len(static_features)]` | Present only when `training_config.static_features` is set. Z-scored EPA StreamCat physical attributes from `station_attributes.json` + `training_config.static_scalers` (zeros fallback for unknown sites). |
+| `static_input` *(optional)* | float32 | `[1, len(static_features)]` | Present when `training_config.static_features` is set. Z-scored EPA StreamCat physical attributes (28 features) from `station_attributes.json` + `training_config.static_scalers` (zeros fallback for unknown sites). |
+| `seasonal_input` *(optional)* | float32 | `[1, seasonal_steps, len(seasonal_features)]` | Present when `training_config.seasonal_features` is set (Phase 8 Dual-Clock). Causal 10-day mean blocks over the preceding ~360 days (`36 × 10`), pre-scaled with `scalers.json`. |
 
 `encoder_days = 60`, `decoder_days = 14`. Both are recorded in `training_config.json` so a future model with a different window size doesn't silently break clients.
 
 ### Scaling inputs
 
-Every numeric column in `encoder_input` and `decoder_input` is z-scored; heavy-tailed flow and precipitation columns (`Min Flow`, `Max Flow`, `precipitation`, `upstream_flow`, `rain_*`, `snow_*`, `precip_max1h`, `precip_max3h`, `prior_flow`) are additionally `log1p`-transformed before scaling. When `training_config.flow_units == "mm_day"` (Phase 5 opt-in specific discharge), divide flow inputs (`Min Flow`, `Max Flow`, `upstream_flow`, `prior_flow`) by `area_km2 / 2.446575545` (yielding mm/day) *before* `log1p` + z-score, and multiply inverted outputs back by `area_km2 / 2.446575545` to recover cfs.
+Every numeric column in `encoder_input` and `decoder_input` is z-scored; heavy-tailed flow, baseflow, and precipitation columns (`Min Flow`, `Max Flow`, `precipitation`, `upstream_flow`, `rain_*`, `snow_*`, `precip_max1h`, `precip_max3h`, `baseflow_q`, `api_30`, `prior_flow`) are additionally `log1p`-transformed before scaling. When `training_config.flow_units == "mm_day"` (area-normalized specific discharge), divide flow columns (`Min Flow`, `Max Flow`, `upstream_flow`, `prior_flow`, `baseflow_q`) by `area_km2 / 2.446575545` (yielding mm/day) *before* `log1p` + z-score, and multiply inverted outputs back by `area_km2 / 2.446575545` to recover cfs.
 
 ```python
 # scalers.json shape:

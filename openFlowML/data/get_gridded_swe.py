@@ -120,7 +120,34 @@ def _resolve_band_points(site_id: str, fallback_lat: float, fallback_lon: float,
     return res
 
 
-def _parse_hourly_swe_block(payload: Optional[dict], density_mm_per_m: float = SNOW_DEPTH_TO_SWE_MM) -> pd.Series:
+def _seasonal_density_enabled() -> bool:
+    return os.getenv('OPENFLOW_SEASONAL_SNOW_DENSITY', '').strip() in ('1', 'true', 'True')
+
+
+def seasonal_snow_density(dates: pd.DatetimeIndex) -> pd.Series:
+    """
+    Western US alpine seasonal snowpack bulk density (kg/m^3 == mm SWE per m
+    snow depth), following Sturm et al. (2010) mountain snowpack densification:
+      - Oct-Nov (early low-density snow): ~165 kg/m^3
+      - Dec-Mar (winter settling/metamorphism): ramps 165 -> 290 kg/m^3
+      - Apr-Jun (spring ripening/melt): ramps 290 -> 420 kg/m^3
+      - Jul-Sep (late alpine firn): ~420 kg/m^3
+    Pure, vectorized over a DatetimeIndex.
+    """
+    idx = pd.DatetimeIndex(dates)
+    doy = idx.dayofyear.to_numpy(dtype=float)
+    # Water-year day: Oct 1 (doy 274) -> 1, Sep 30 -> 365.
+    wy_day = np.where(doy >= 274.0, doy - 273.0, doy + 92.0)
+    # Piecewise linear interpolation across Western US snowpack phases.
+    knots_x = np.array([1.0, 60.0, 120.0, 180.0, 225.0, 275.0, 366.0])
+    knots_y = np.array([165.0, 180.0, 235.0, 290.0, 360.0, 420.0, 420.0])
+    density = np.interp(wy_day, knots_x, knots_y)
+    return pd.Series(density, index=idx, dtype=float)
+
+
+def _parse_hourly_swe_block(payload: Optional[dict],
+                            density_mm_per_m: float = SNOW_DEPTH_TO_SWE_MM,
+                            use_seasonal_density: Optional[bool] = None) -> pd.Series:
     """Parse one Open-Meteo hourly response object into a daily SWE Series (mm)."""
     hourly = (payload or {}).get('hourly') or {}
     times = hourly.get('time') or []
@@ -137,7 +164,12 @@ def _parse_hourly_swe_block(payload: Optional[dict], density_mm_per_m: float = S
         s_sd = pd.Series(pd.to_numeric(sd_vals, errors='coerce'),
                          index=pd.to_datetime(times).normalize(), dtype=float)
         if s_sd.notna().any():
-            return (s_sd.groupby(level=0).mean() * float(density_mm_per_m)).clip(lower=0.0).dropna()
+            daily_sd = s_sd.groupby(level=0).mean().dropna()
+            seasonal = _seasonal_density_enabled() if use_seasonal_density is None else bool(use_seasonal_density)
+            if seasonal:
+                factor = seasonal_snow_density(daily_sd.index)
+                return (daily_sd * factor).clip(lower=0.0).dropna()
+            return (daily_sd * float(density_mm_per_m)).clip(lower=0.0).dropna()
     return pd.Series(dtype=float)
 
 

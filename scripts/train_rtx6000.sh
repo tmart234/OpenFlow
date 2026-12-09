@@ -1,0 +1,138 @@
+#!/usr/bin/env bash
+# Turnkey NVIDIA RTX 6000 training, cross-validation, and mobile export runner
+# for OpenFlow (Linux). Reads defaults from openflow_config.json so switching
+# between profiles (github_cpu, rtx6000_core, rtx6000_regional) lives in one
+# place.
+#
+# Examples:
+#   ./scripts/train_rtx6000.sh --setup                     # one-time venv + CUDA wheels
+#   ./scripts/train_rtx6000.sh                             # uses active_profile (or rtx6000_regional if active_profile is github_cpu)
+#   ./scripts/train_rtx6000.sh --profile rtx6000_core      # 19 core CO/WY/UT rivers (~2-4 min)
+#   ./scripts/train_rtx6000.sh --profile rtx6000_regional --sync-cache
+#   ./scripts/train_rtx6000.sh --profile rtx6000_regional --crossval leave-basin-out
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+VENV="${OPENFLOW_GPU_VENV:-$HOME/.venv_openflow_gpu}"
+CACHE_DIR="${OPENFLOW_CACHE_DIR:-$HOME/.cache/openflow_dataset_cache}"
+
+PROFILE=""
+DO_SETUP=0
+SYNC_CACHE=0
+CROSSVAL_MODE=""
+FOLDS=5
+MEMBERS=1
+SKIP_EXPORT=0
+
+usage() {
+  cat <<EOF
+Usage: $0 [options]
+  --setup                   Create/update GPU virtualenv at \$OPENFLOW_GPU_VENV ($VENV)
+  --profile NAME            Profile from openflow_config.json (active_config, rtx6000_core, rtx6000_regional)
+  --mode core|regional      Shorthand for --profile rtx6000_core | rtx6000_regional
+  --sync-cache              Download latest 'dataset-cache' GitHub Release via gh CLI first
+  --crossval MODE           Run crossval.py instead of train.py ('water-year' or 'leave-basin-out')
+  --folds N                 Number of CV folds (default: 5)
+  --members N               Ensemble members per CV fold (default: 1)
+  --skip-export             Skip CPU CoreML/TFLite mobile export after training
+  -h, --help                Show this help
+EOF
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --setup) DO_SETUP=1; shift ;;
+    --profile) PROFILE="${2:?missing value for --profile}"; shift 2 ;;
+    --mode)
+      case "${2:?missing value for --mode}" in
+        core) PROFILE="rtx6000_core" ;;
+        regional) PROFILE="rtx6000_regional" ;;
+        *) echo "Invalid --mode '$2' (expected 'core' or 'regional')" >&2; exit 2 ;;
+      esac
+      shift 2
+      ;;
+    --sync-cache) SYNC_CACHE=1; shift ;;
+    --crossval) CROSSVAL_MODE="${2:?missing value for --crossval}"; shift 2 ;;
+    --folds) FOLDS="${2:?missing value for --folds}"; shift 2 ;;
+    --members) MEMBERS="${2:?missing value for --members}"; shift 2 ;;
+    --skip-export) SKIP_EXPORT=1; shift ;;
+    -h|--help) usage; exit 0 ;;
+    *) echo "Unknown option: $1" >&2; usage; exit 2 ;;
+  esac
+done
+
+if [[ "$DO_SETUP" -eq 1 || ! -x "$VENV/bin/python" ]]; then
+  PY_BIN="$(command -v python3.11 || command -v python3.10 || command -v python3)"
+  echo "==> Setting up RTX 6000 Python environment at $VENV using $PY_BIN"
+  "$PY_BIN" -m venv "$VENV"
+  "$VENV/bin/pip" install --upgrade pip
+  "$VENV/bin/pip" install -r "$REPO_ROOT/openFlowML/requirements-gpu.txt" \
+    -c "$REPO_ROOT/openFlowML/constraints-train.txt"
+  if [[ "$DO_SETUP" -eq 1 && -z "$CROSSVAL_MODE" ]]; then
+    echo "==> Setup complete. Re-run without --setup (e.g. --profile rtx6000_regional) to train."
+  fi
+fi
+
+# Wire pip-bundled NVIDIA CUDA 11.8 / cuDNN 8.6 libraries into LD_LIBRARY_PATH
+# and enable persistent PTX JIT caching (one-time compile on Ada / Blackwell).
+NV_LIBS="$("$VENV/bin/python" -c "import glob, os, site; dirs = []; [dirs.extend(glob.glob(os.path.join(sp, 'nvidia', '*', 'lib'))) for sp in site.getsitepackages()]; print(':'.join(sorted(set(d for d in dirs if os.path.isdir(d)))))")"
+if [[ -n "$NV_LIBS" ]]; then
+  export LD_LIBRARY_PATH="${NV_LIBS}${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+fi
+export CUDA_CACHE_PATH="${CUDA_CACHE_PATH:-$HOME/.cache/openflow_cuda_jit}"
+export CUDA_CACHE_MAXSIZE="${CUDA_CACHE_MAXSIZE:-2147483648}"
+mkdir -p "$CUDA_CACHE_PATH" "$CACHE_DIR"
+
+echo "==> Verifying GPU visibility"
+"$VENV/bin/python" -c "import tensorflow as tf; gpus = tf.config.list_physical_devices('GPU'); print('TensorFlow', tf.__version__, 'GPUs:', gpus); assert gpus, 'No NVIDIA GPU detected by TensorFlow -- check nvidia-smi and driver version'"
+
+if [[ "$DO_SETUP" -eq 1 && -z "$CROSSVAL_MODE" ]]; then
+  exit 0
+fi
+
+if [[ "$SYNC_CACHE" -eq 1 ]]; then
+  echo "==> Downloading latest dataset-cache release into $CACHE_DIR"
+  TMP_TAR="$(mktemp /tmp/openflow_dataset_cache.XXXXXX.tar.gz)"
+  trap 'rm -f "$TMP_TAR"' EXIT
+  if gh release download dataset-cache --pattern dataset_cache.tar.gz --output "$TMP_TAR" --clobber; then
+    tar -xzf "$TMP_TAR" -C "$CACHE_DIR"
+    echo "Restored dataset-cache into $CACHE_DIR"
+  else
+    echo "Warning: could not download dataset-cache release; will use local cache / fetch fresh"
+  fi
+fi
+
+# Resolve profile settings from openflow_config.json (caller env vars win).
+if [[ -z "$PROFILE" ]]; then
+  ACTIVE="$("$VENV/bin/python" -c "import json; print(json.load(open('$REPO_ROOT/openflow_config.json'))['active_profile'])")"
+  if [[ "$ACTIVE" == "github_cpu" ]]; then
+    PROFILE="rtx6000_regional"
+  else
+    PROFILE="$ACTIVE"
+  fi
+fi
+eval "$("$VENV/bin/python" "$REPO_ROOT/openFlowML/config.py" --profile "$PROFILE" --shell-exports)"
+export OPENFLOW_CACHE_DIR="$CACHE_DIR"
+export OPENFLOW_DISABLE_SMAP="${OPENFLOW_DISABLE_SMAP:-1}"
+export OPENFLOW_TF32="${OPENFLOW_TF32:-1}"
+
+cd "$REPO_ROOT"
+echo "==> Starting RTX 6000 run: profile=$OPENFLOW_RESOLVED_PROFILE sites=$OPENFLOW_SITE_IDS_FILE years=$OPENFLOW_TRAINING_YEARS units=$OPENFLOW_LSTM_UNITS batch=$OPENFLOW_BATCH_SIZE seasonal=$OPENFLOW_SEASONAL_ENCODER loss=$OPENFLOW_LOSS"
+
+if [[ -n "$CROSSVAL_MODE" ]]; then
+  "$VENV/bin/python" openFlowML/crossval.py --fetch --base-path "$REPO_ROOT" \
+    --mode "$CROSSVAL_MODE" --folds "$FOLDS" --members "$MEMBERS"
+  exit 0
+fi
+
+"$VENV/bin/python" openFlowML/train.py
+
+echo "==> Running held-out quality gate"
+(cd openFlowML && "$VENV/bin/python" evaluate.py --base-path "$REPO_ROOT" --gate)
+
+if [[ "$SKIP_EXPORT" -eq 0 ]]; then
+  echo "==> Exporting CoreML + TFLite mobile artifacts on CPU (avoids cuDNN-only RNN ops)"
+  (cd openFlowML && CUDA_VISIBLE_DEVICES="" "$VENV/bin/python" -m export_mobile --base-path "$REPO_ROOT")
+fi
+
+echo "==> Done! Artifacts written to $REPO_ROOT (lstm_model.h5, lstm_model.mlpackage.zip, lstm_model.tflite, manifest.json, quality_report.md)"

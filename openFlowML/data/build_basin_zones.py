@@ -65,10 +65,14 @@ def _get(url, params=None, retries=4, **kw):
     raise RuntimeError(f"giving up on {url}")
 
 
-def usgs_id_for(site_id: str) -> str:
+def usgs_id_for(site_id: str, registry: dict = None) -> str:
     prefix, sid = site_id.split(':', 1)
     if prefix == 'USGS':
         return sid
+    reg = registry if registry is not None else get_upstream.load_registry()
+    entry = (reg or {}).get(site_id)
+    if isinstance(entry, dict) and entry.get('usgs_id'):
+        return str(entry['usgs_id'])
     if prefix == 'DWR':
         rows = _get(DWR_STATION, {'format': 'json', 'abbrev': sid}).json().get('ResultList', [])
         if rows and rows[0].get('usgsSiteId'):
@@ -191,10 +195,22 @@ def nws_gridpoint(lat, lon):
         return None
 
 
+def _fill_missing_nws_gridpoints(points):
+    """Fill any transient NWS gridpoint lookup miss from the nearest resolved point."""
+    resolved = [p for p in points if p.get('nws')]
+    if not resolved:
+        return
+    for p in points:
+        if p.get('nws'):
+            continue
+        nearest = min(resolved, key=lambda q: (p['lat'] - q['lat']) ** 2 + (p['lon'] - q['lon']) ** 2)
+        p['nws'] = nearest['nws']
+
+
 def build_station(site_id, zone_km=basin_zones.DEFAULT_ZONE_KM, n_points=DEFAULT_POINTS,
-                  registry=None):
+                  registry=None, resolve_nws: bool = True):
     from shapely.ops import unary_union
-    usgs = usgs_id_for(site_id)
+    usgs = usgs_id_for(site_id, registry=registry)
     logger.info("%s (USGS %s): navigating NLDI", site_id, usgs)
     all_ids = upstream_huc12(usgs)
     if not all_ids:
@@ -230,8 +246,10 @@ def build_station(site_id, zone_km=basin_zones.DEFAULT_ZONE_KM, n_points=DEFAULT
     ung_geom = _clean(unary_union([polys[h][0] for h in ung_members])) if ung_members else None
     total = sum(z['area_km2'] for z in zones.values())
     points = sample_points(zone_geoms, ung_geom, total, n_points)
-    for p in points:
-        p['nws'] = nws_gridpoint(p['lat'], p['lon'])
+    if resolve_nws:
+        for p in points:
+            p['nws'] = nws_gridpoint(p['lat'], p['lon'])
+        _fill_missing_nws_gridpoints(points)
     return {
         'usgs_id': usgs,
         'generated': date.today().isoformat(),
@@ -250,12 +268,22 @@ def main(argv=None):
     import combine_data
     parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     parser.add_argument('--site', action='append', help='Site id(s); default: all training sites')
+    parser.add_argument('--site-ids', default=None, help='Optional file listing site_ids to build')
     parser.add_argument('--points', type=int, default=DEFAULT_POINTS)
     parser.add_argument('--zone-km', type=float, nargs=2, default=basin_zones.DEFAULT_ZONE_KM)
+    parser.add_argument('--no-nws-gridpoints', action='store_true',
+                        help='Skip api.weather.gov gridpoint lookups (training-only regional mode)')
+    parser.add_argument('--skip-existing', action='store_true',
+                        help='Skip sites already present in the output JSON')
     parser.add_argument('--out', default=basin_zones.ZONES_PATH)
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
-    sites = args.site or combine_data.get_site_ids()
+    if args.site:
+        sites = args.site
+    elif args.site_ids:
+        sites = combine_data.get_site_ids(args.site_ids)
+    else:
+        sites = combine_data.get_site_ids()
     existing = {}
     if os.path.exists(args.out):
         with open(args.out) as f:
@@ -267,13 +295,21 @@ def main(argv=None):
         "('ungauged'), and area-weighted forecast sample points with their NWS gridpoint (WFO/x,y).",
     ])
     for site in sites:
+        if args.skip_existing and site in existing:
+            logger.info("%s: already present in %s; skipping", site, args.out)
+            continue
         try:
-            existing[site] = build_station(site, tuple(args.zone_km), args.points)
+            existing[site] = build_station(
+                site, tuple(args.zone_km), args.points,
+                resolve_nws=not args.no_nws_gridpoints,
+            )
             z = existing[site]
             logger.info("%s: %.0f km2 (local %.0f / mid %.0f / far %.0f; ungauged %.0f), %d points",
                         site, z['contributing_area_km2'], z['zones']['local']['area_km2'],
                         z['zones']['mid']['area_km2'], z['zones']['far']['area_km2'],
                         z['ungauged']['area_km2'], len(z['points']))
+            with open(args.out, 'w') as f:
+                json.dump(existing, f, indent=1)
         except Exception as e:
             logger.error("Failed to build zones for %s: %s", site, e)
     with open(args.out, 'w') as f:

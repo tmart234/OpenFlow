@@ -157,10 +157,25 @@ Fixes found along the way: the CO DWR −999 missing code (now dropped), and RIS
 4. **Planned reservoir releases** (not RISE history) for the Dolores and Conejos, if an operator publishes them.
 5. **More rivers / static attributes** when expanding to new or ungauged rivers.
 
+## Phases 6–8: Hydrogeology, Real-Forecast Reach & Regional Dual-Clock Scaling
+
+As OpenFlow expands from 8 Colorado gauges to 19 core Colorado/Green/Wyoming/Utah rivers and a 150-river Mountain West regional pool, several architectural and data upgrades were added while keeping full CoreML (`unroll=True`) and TFLite `TFLITE_BUILTINS` compatibility:
+
+- **2018+ Real-Forecast Reach & Dead-Channel Pruning (Phase 6):** `get_gefs_reforecast.py` now stitches Open-Meteo Historical Forecast (`2018-01-01..2023-12-31`) with Previous Runs (`2024+`) and optional NOAA GEFS v12 GRIB2 (`2000–2019`), bringing real archived weather forecasts directly into the chronological 70% training split. `windowing.prune_dead_features()` drops constant-zero or disabled feature groups before compiling LSTMs (`OPENFLOW_PRUNE_DEAD_FEATURES=1`), and `sync_dataset.yml` / `ml_training.yml` install `xarray`/`zarr<3`/`s3fs` so NWM v3 retrospective `prior_flow` populates cleanly.
+- **Groundwater, Soil Saturation & Post-Wildfire Hydrogeology (Phase 7):** `station_attributes.json` expands from 18 to **28** EPA StreamCat watershed attributes plus Saxton & Rawls (2006) soil hydraulic parameters ($\theta_{\text{wp}}, \theta_{\text{fc}}, \theta_{\text{sat}}, K_{\text{sat}}$) across all 150 stations. Dynamic encoder state adds 100–255 cm deep vadose moisture & frozen-ground fraction (`get_hydro_forcing.py` sampled across watershed elevation bands), zero-auth USGS NWIS groundwater well anomalies (`get_groundwater.py`), and 10 pure causal hydrologic state features (`hydro_state.py`: Eckhardt 2005 baseflow separation `baseflow_q`/`quickflow_frac`, 7/30-day recession slopes, `api_30`, 90/365-day $P-\text{PET}$ water balances, texture-normalized `sm_effective_sat`/`sm_sat_deficit_mm`, and exponentially recovering MTBS `burn_severity_index` from `wildfire_burns.json`).
+- **Dual-Clock Seasonal Encoder, Forget-Gate Bias & Loss Controls (Phase 8):**
+  - `OPENFLOW_SEASONAL_ENCODER=1` adds a 7th `seasonal_input` `(N, 36, 10)` carrying 36 × 10-day causal means (~360 days / 1 water year) through a compact `seasonal_lstm` whose projected `(h, c)` seeds `encoder_lstm`'s initial state — resolving the 60-day encoder memory bottleneck without blowing up sequence length or CoreML unroll cost.
+  - `ForgetGateBiasInitializer` (`OPENFLOW_FORGET_GATE_BIAS=3.0`) initializes LSTM forget gates to $+3.0$ (zero runtime ops) for regional multi-basin memory retention.
+  - `OPENFLOW_LOSS` selects `'huber'` (default), `'asymmetric_huber'` (`AsymmetricHuberLoss`, penalizing flood under-prediction), or `'nse'` (`BasinNormalizedNSELoss`, Kratzert et al. 2019 variance-normalized MSE).
+  - `OPENFLOW_STATIC_ATTRIBUTES=1` and `OPENFLOW_SPECIFIC_DISCHARGE=1` are now enabled by default in `ml_training.yml` and `crossval.yml` to support multi-scale basins from 25 km² headwaters to 89,000 km² desert canyons (Green River UT, Colorado Cisco).
+
 ## References
 
 - Kratzert, F. et al. (2019). Towards learning universal, regional, and local hydrological behaviors via machine learning applied to large-sample datasets. *HESS* 23.
 - Kratzert, F. et al. (2024). Never train a Long Short-Term Memory (LSTM) network on a single basin. *HESS* 28.
+- Eckhardt, K. (2005). How to construct recursive digital filters for baseflow separation. *Hydrological Processes* 19(2).
+- Saxton, K. E. & Rawls, W. J. (2006). Soil water characteristic estimates by texture and organic matter for hydrologic solutions. *SSSAJ* 70(5).
+- Sturm, M. et al. (2010). Estimating snow water equivalent using snow depth data and climate classes. *Journal of Hydrometeorology* 11(6).
 - Klotz, D. et al. (2022). Uncertainty estimation with deep learning for rainfall–runoff modeling. *HESS* 26.
 - Nearing, G. et al. (2022). Data assimilation and autoregression for using near-real-time streamflow observations in long short-term memory networks. *HESS* 26.
 - Nearing, G. et al. (2024). Global prediction of extreme floods in ungauged watersheds. *Nature* 627.

@@ -273,9 +273,33 @@ def _rain_input(site_id: str, grid: pd.DatetimeIndex, inow: int, tz: str, zones=
         return out
     calib_days = max(1, int(round((grid[inow] - grid[0]) / pd.Timedelta(days=1))))
     hourly_past, soil_moisture = _hydro_rain_context(zcfg, calib_days=calib_days, tz=tz)
+    theta_wp = theta_sat = soil_frozen_frac = burn_severity = None
+    try:
+        from data import build_station_attributes as bsa, hydro_state
+        hyd = bsa.station_soil_hydraulics(site_id)
+        theta_wp = hyd.get('theta_wp')
+        theta_sat = hyd.get('theta_sat')
+        burn_severity = hydro_state.latest_burn_severity(site_id, as_of=today)
+    except Exception as e:
+        logger.debug("Soil hydraulics / burn context skipped for %s: %s", site_id, e)
+    try:
+        from data import get_hydro_forcing
+        if not get_hydro_forcing._disabled():
+            pts = [p for p in (zcfg.get('points') or []) if p.get('ungauged')] or list(zcfg.get('points') or [])
+            if pts:
+                rep = max(pts, key=lambda p: float(p.get('w', 0.0)))
+                state = get_hydro_forcing.get_latest_soil_state(
+                    float(rep['lat']), float(rep['lon']), site_id=site_id, zones=zones)
+                soil_frozen_frac = state.get('soil_frozen_frac')
+                if soil_moisture is None:
+                    soil_moisture = state.get('sm_rootzone')
+    except Exception as e:
+        logger.debug("Frozen-ground state lookup skipped for %s: %s", site_id, e)
     flux, info = get_basin_precip.routing_rain_flux(
         zcfg, grid, observed, forecast_points,
-        hourly_past=hourly_past, soil_moisture=soil_moisture)
+        hourly_past=hourly_past, soil_moisture=soil_moisture,
+        theta_wp=theta_wp, theta_sat=theta_sat,
+        soil_frozen_frac=soil_frozen_frac, burn_severity=burn_severity)
     rate = info.pop('rate_mm_per_hour')
     info['calib_mm'] = round(float(rate.iloc[:inow + 1].sum()), 1)
     info['next_mm'] = round(float(rate.iloc[inow + 1:].sum()), 1)

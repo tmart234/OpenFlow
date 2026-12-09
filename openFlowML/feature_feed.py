@@ -38,7 +38,8 @@ logger = logging.getLogger(__name__)
 
 FEED_SCHEMA_VERSION = 1
 DEFAULT_DECIMALS = 5
-FLOAT_INPUT_KEYS = ('encoder_input', 'decoder_input', 'persistence_input', 'static_input')
+FLOAT_INPUT_KEYS = ('encoder_input', 'decoder_input', 'persistence_input',
+                    'static_input', 'seasonal_input')
 INT_INPUT_KEYS = ('station_input', 'basin_input')
 REQUIRED_INPUT_KEYS = ('encoder_input', 'decoder_input', 'persistence_input',
                        'station_input', 'basin_input')
@@ -66,6 +67,10 @@ def schema_digest(training_config: Optional[dict]) -> str:
         'outputs': cfg.get('outputs'),
         'quantiles': cfg.get('quantiles'),
     }
+    if cfg.get('seasonal_features'):
+        canonical['seasonal_features'] = cfg.get('seasonal_features')
+        canonical['seasonal_steps'] = cfg.get('seasonal_steps')
+        canonical['seasonal_block_days'] = cfg.get('seasonal_block_days')
     return hashlib.sha256(_canonical_json_bytes(canonical)).hexdigest()
 
 
@@ -208,6 +213,13 @@ def verify_feed_payload(payload: dict, training_config: Optional[dict] = None) -
                 raise ValueError("Model expects static_input but feature feed omits it")
             if list(np.asarray(inputs['static_input']).shape) != [1, len(static_feats)]:
                 raise ValueError("static_input shape mismatch vs training_config")
+        seasonal_feats = training_config.get('seasonal_features') or []
+        if seasonal_feats:
+            if 'seasonal_input' not in inputs:
+                raise ValueError("Model expects seasonal_input but feature feed omits it")
+            seas_steps = int(training_config.get('seasonal_steps') or 36)
+            if list(np.asarray(inputs['seasonal_input']).shape) != [1, seas_steps, len(seasonal_feats)]:
+                raise ValueError("seasonal_input shape mismatch vs training_config")
     return payload
 
 

@@ -59,11 +59,13 @@ NLDAS_BATCH_SIZE = 48
 
 INTENSITY_COLUMNS = ['precip_max1h', 'precip_max3h', 'precip_wet_hours']
 SOIL_COLUMNS = ['sm_surface', 'sm_rootzone']
-ALL_COLUMNS = [*INTENSITY_COLUMNS, *SOIL_COLUMNS]
+DEEP_SOIL_COLUMNS = ['sm_deep', 'soil_temp_surf', 'soil_frozen_frac']
+ALL_COLUMNS = [*INTENSITY_COLUMNS, *SOIL_COLUMNS, *DEEP_SOIL_COLUMNS]
 
 # Open-Meteo archive handles 5-year hourly chunks cleanly (~5 requests / 25 y).
 ERA5_CHUNK_DAYS = 5 * 366
 WET_HOUR_THRESHOLD_MM = 0.5
+FROZEN_SOIL_THRESHOLD_C = 0.0
 
 
 def _disabled() -> bool:
@@ -87,8 +89,10 @@ def _empty() -> pd.DataFrame:
 def summarize_hourly_frame(hourly_df: pd.DataFrame, tz: str = 'America/Denver') -> pd.DataFrame:
     """
     Collapse an hourly frame with columns [time, precip_mm, sm_surface, sm_rootzone]
-    into daily [Date, precip_max1h, precip_max3h, precip_wet_hours, sm_surface, sm_rootzone].
-    Pure function used by both ERA5-Land, GFS bridge, and NLDAS-2 paths.
+    (and optional Phase 7 [sm_deep, soil_temp_surf]) into daily
+    [Date, precip_max1h, precip_max3h, precip_wet_hours, sm_surface, sm_rootzone,
+    sm_deep, soil_temp_surf, soil_frozen_frac].
+    Pure function used by ERA5-Land, GFS bridge, and NLDAS-2 paths.
     """
     if hourly_df is None or hourly_df.empty:
         return _empty()
@@ -106,6 +110,15 @@ def summarize_hourly_frame(hourly_df: pd.DataFrame, tz: str = 'America/Denver') 
     df['_wet'] = (p >= WET_HOUR_THRESHOLD_MM).astype(float)
     df['_sm_s'] = pd.to_numeric(df['sm_surface'], errors='coerce')
     df['_sm_r'] = pd.to_numeric(df['sm_rootzone'], errors='coerce')
+    df['_sm_d'] = (pd.to_numeric(df['sm_deep'], errors='coerce')
+                   if 'sm_deep' in df.columns else np.nan)
+    if 'soil_temp_surf' in df.columns:
+        st = pd.to_numeric(df['soil_temp_surf'], errors='coerce')
+        df['_st'] = st
+        df['_frozen'] = np.where(st.notna(), (st <= FROZEN_SOIL_THRESHOLD_C).astype(float), np.nan)
+    else:
+        df['_st'] = np.nan
+        df['_frozen'] = np.nan
 
     grouped = df.groupby('Date', as_index=False).agg(
         precip_max1h=('_p', 'max'),
@@ -113,8 +126,10 @@ def summarize_hourly_frame(hourly_df: pd.DataFrame, tz: str = 'America/Denver') 
         precip_wet_hours=('_wet', lambda s: s.sum(min_count=1)),
         sm_surface=('_sm_s', 'mean'),
         sm_rootzone=('_sm_r', 'mean'),
+        sm_deep=('_sm_d', 'mean'),
+        soil_temp_surf=('_st', 'mean'),
+        soil_frozen_frac=('_frozen', 'mean'),
     )
-    # Require at least one valid precip observation on the day; keep partial SM if present.
     return grouped[['Date', *ALL_COLUMNS]].sort_values('Date').reset_index(drop=True)
 
 
@@ -134,16 +149,25 @@ def _parse_era5_payload(payload: dict) -> pd.DataFrame:
     sm_0_7 = _col('soil_moisture_0_to_7cm')
     sm_7_28 = _col('soil_moisture_7_to_28cm')
     sm_28_100 = _col('soil_moisture_28_to_100cm')
+    sm_100_255 = _col('soil_moisture_100_to_255cm')
+    st_0_7 = _col('soil_temperature_0_to_7cm')
+    st_7_28 = _col('soil_temperature_7_to_28cm')
     # Depth-weighted root zone (21 cm in 7-28 cm layer + 72 cm in 28-100 cm layer).
     w1, w2 = 21.0, 72.0
     both = np.isfinite(sm_7_28) & np.isfinite(sm_28_100)
     root = np.where(both, (w1 * sm_7_28 + w2 * sm_28_100) / (w1 + w2),
                     np.where(np.isfinite(sm_7_28), sm_7_28, sm_28_100))
+    # Depth-weighted top 28 cm soil temperature (frozen-ground / infiltration control).
+    both_t = np.isfinite(st_0_7) & np.isfinite(st_7_28)
+    st_surf = np.where(both_t, (7.0 * st_0_7 + 21.0 * st_7_28) / 28.0,
+                       np.where(np.isfinite(st_0_7), st_0_7, st_7_28))
     return pd.DataFrame({
         'time': times,
         'precip_mm': _col('precipitation'),
         'sm_surface': sm_0_7,
         'sm_rootzone': root,
+        'sm_deep': sm_100_255,
+        'soil_temp_surf': st_surf,
     })
 
 
@@ -167,36 +191,81 @@ def _parse_gfs_bridge_payload(payload: dict) -> pd.DataFrame:
     both = np.isfinite(r1) & np.isfinite(r2)
     root = np.where(both, (18.0 * r1 + 54.0 * r2) / 72.0,
                     np.where(np.isfinite(r1), r1, r2))
+    t0, t6, t18 = _col('soil_temperature_0cm'), _col('soil_temperature_6cm'), _col('soil_temperature_18cm')
+    st_stack = np.vstack([t0, t6, t18])
+    has_st = np.isfinite(st_stack).any(axis=0)
+    st_surf = np.full(n, np.nan, dtype=float)
+    if has_st.any():
+        st_surf[has_st] = np.nanmean(st_stack[:, has_st], axis=0)
     return pd.DataFrame({
         'time': times,
         'precip_mm': _col('precipitation'),
         'sm_surface': surf,
         'sm_rootzone': root,
+        'sm_deep': np.full(n, np.nan, dtype=float),
+        'soil_temp_surf': st_surf,
     })
 
 
+def _aggregate_point_frames(frames: list) -> pd.DataFrame:
+    """Combine multiple watershed sample-point daily frames into one basin summary."""
+    valid = [f for f in frames if f is not None and not f.empty]
+    if not valid:
+        return _empty()
+    if len(valid) == 1:
+        return valid[0].sort_values('Date').reset_index(drop=True)
+    stacked = pd.concat(valid, ignore_index=True)
+    # Peak convective rain intensity takes the basin max (or 75th percentile);
+    # volumetric soil moisture & soil temperature take the spatial mean.
+    agg = stacked.groupby('Date', as_index=False).agg(
+        precip_max1h=('precip_max1h', 'max'),
+        precip_max3h=('precip_max3h', 'max'),
+        precip_wet_hours=('precip_wet_hours', 'mean'),
+        sm_surface=('sm_surface', 'mean'),
+        sm_rootzone=('sm_rootzone', 'mean'),
+        sm_deep=('sm_deep', 'mean'),
+        soil_temp_surf=('soil_temp_surf', 'mean'),
+        soil_frozen_frac=('soil_frozen_frac', 'mean'),
+    )
+    return agg[['Date', *ALL_COLUMNS]].sort_values('Date').reset_index(drop=True)
+
+
 def fetch_era5_daily(lat: float, lon: float, start_date, end_date,
-                     tz: str = 'America/Denver') -> pd.DataFrame:
+                     tz: str = 'America/Denver',
+                     extra_coords: Optional[list] = None) -> pd.DataFrame:
     """
-    Fetch daily rainfall intensity + continuous soil moisture from Open-Meteo's
-    ERA5-Land hourly archive, bridging the ~5-day archive lag with Open-Meteo
-    GFS hourly past_days so recent dates always have values.
+    Fetch daily rainfall intensity + 4-layer continuous soil moisture (including
+    100-255 cm deep vadose) + soil temperature / frozen-ground fraction from
+    Open-Meteo's ERA5-Seamless archive, bridging the ~5-day archive lag with
+    Open-Meteo GFS hourly analysis so recent dates always have values.
+
+    When `extra_coords` (list of `(lat, lon)` tuples, e.g. elevation tertiles
+    from `basin_zones.json`) is provided, queries all unique points in a single
+    batched Open-Meteo request and aggregates across the watershed.
     """
     start = pd.Timestamp(start_date).normalize()
     end = pd.Timestamp(end_date).normalize()
     today = pd.Timestamp.now().normalize()
     archive_end = min(end, today - pd.Timedelta(days=2))
-    parts = []
 
+    raw_coords = ([(round(float(a), 4), round(float(b), 4)) for a, b in extra_coords]
+                  if extra_coords else [(round(float(lat), 4), round(float(lon), 4))])
+    coords = list(dict.fromkeys(raw_coords))
+    lats_param = ','.join(f"{a:.4f}" for a, _ in coords) if len(coords) > 1 else coords[0][0]
+    lons_param = ','.join(f"{b:.4f}" for _, b in coords) if len(coords) > 1 else coords[0][1]
+
+    parts_by_coord = {c: [] for c in coords}
     if start <= archive_end:
         for cs, ce in data_utils.date_chunks(start.to_pydatetime(), archive_end.to_pydatetime(), ERA5_CHUNK_DAYS):
             params = {
-                'latitude': round(float(lat), 4),
-                'longitude': round(float(lon), 4),
+                'latitude': lats_param,
+                'longitude': lons_param,
                 'start_date': cs.strftime('%Y-%m-%d'),
                 'end_date': ce.strftime('%Y-%m-%d'),
                 'hourly': ('precipitation,soil_moisture_0_to_7cm,'
-                           'soil_moisture_7_to_28cm,soil_moisture_28_to_100cm'),
+                           'soil_moisture_7_to_28cm,soil_moisture_28_to_100cm,'
+                           'soil_moisture_100_to_255cm,'
+                           'soil_temperature_0_to_7cm,soil_temperature_7_to_28cm'),
                 'models': ERA5_ARCHIVE_MODEL,
                 'timezone': tz,
             }
@@ -206,36 +275,53 @@ def fetch_era5_daily(lat: float, lon: float, start_date, end_date,
                                params['start_date'], params['end_date'])
                 continue
             try:
-                hf = _parse_era5_payload(resp.json())
+                raw = resp.json()
             except ValueError:
                 continue
-            if not hf.empty:
-                parts.append(summarize_hourly_frame(hf, tz=tz))
+            items = raw if isinstance(raw, list) else [raw]
+            if len(items) != len(coords):
+                items = items[:1]
+                coord_iter = coords[:1]
+            else:
+                coord_iter = coords
+            for c, item in zip(coord_iter, items):
+                hf = _parse_era5_payload(item)
+                if not hf.empty:
+                    parts_by_coord[c].append(summarize_hourly_frame(hf, tz=tz))
 
-    era = (pd.concat(parts, ignore_index=True)
-           .sort_values('Date').drop_duplicates('Date', keep='last').reset_index(drop=True)
-           if parts else _empty())
+    per_point = []
+    for c in coords:
+        plist = parts_by_coord[c]
+        if plist:
+            df_c = (pd.concat(plist, ignore_index=True)
+                    .sort_values('Date').drop_duplicates('Date', keep='last').reset_index(drop=True))
+            per_point.append(df_c)
+    era = _aggregate_point_frames(per_point)
 
     # Bridge the trailing ~5-day ERA5-Land lag (or full recent inference window
     # up to 92 days if archive-api rate-limited) with zero-auth GFS past_days.
     need_bridge = end >= today - pd.Timedelta(days=10)
     if need_bridge:
         bridge_days = 10 if not era.empty else int(np.clip((today - start).days + 2, 10, 92))
-        bridge = fetch_gfs_recent_daily(lat, lon, past_days=bridge_days, tz=tz)
+        bridge = fetch_gfs_recent_daily(lat, lon, past_days=bridge_days, tz=tz, extra_coords=extra_coords)
         if not bridge.empty:
-            bridge = bridge[(bridge['Date'] >= start) & (bridge['Date'] <= end)]
+            bridge = bridge[(bridge['Date'] >= start) & (bridge['Date'] <= end)].copy()
             if era.empty:
                 era = bridge.reset_index(drop=True)
             else:
                 last_valid = era.dropna(subset=['sm_rootzone'])['Date'].max()
                 if pd.notna(last_valid):
-                    # Bias-align GFS soil moisture onto ERA5-Land scale over overlap days.
+                    # Bias-align GFS soil moisture & soil temp onto ERA5-Land scale over overlap days.
                     overlap = era.merge(bridge, on='Date', suffixes=('_e', '_g'))
                     for col in SOIL_COLUMNS:
                         ov = overlap[[f'{col}_e', f'{col}_g']].dropna()
                         if len(ov) >= 2:
                             shift = float(np.median(ov[f'{col}_e'] - ov[f'{col}_g']))
                             bridge[col] = np.clip(bridge[col] + shift, 0.0, 1.0)
+                    # Carry slow-varying 100-255 cm deep vadose moisture forward from ERA5.
+                    deep_valid = era['sm_deep'].dropna()
+                    if len(deep_valid):
+                        bridge['sm_deep'] = float(deep_valid.iloc[-1])
                     tail = bridge[bridge['Date'] > last_valid]
                 else:
                     tail = bridge
@@ -247,25 +333,38 @@ def fetch_era5_daily(lat: float, lon: float, start_date, end_date,
 
 
 def fetch_gfs_recent_daily(lat: float, lon: float, past_days: int = 10,
-                           tz: str = 'America/Denver') -> pd.DataFrame:
+                           tz: str = 'America/Denver',
+                           extra_coords: Optional[list] = None) -> pd.DataFrame:
     """Zero-auth trailing-days bridge from Open-Meteo GFS hourly analysis."""
+    raw_coords = ([(round(float(a), 4), round(float(b), 4)) for a, b in extra_coords]
+                  if extra_coords else [(round(float(lat), 4), round(float(lon), 4))])
+    coords = list(dict.fromkeys(raw_coords))
+    lats_param = ','.join(f"{a:.4f}" for a, _ in coords) if len(coords) > 1 else coords[0][0]
+    lons_param = ','.join(f"{b:.4f}" for _, b in coords) if len(coords) > 1 else coords[0][1]
     params = {
-        'latitude': round(float(lat), 4),
-        'longitude': round(float(lon), 4),
+        'latitude': lats_param,
+        'longitude': lons_param,
         'past_days': int(np.clip(past_days, 1, 92)),
         'forecast_days': 1,
         'hourly': ('precipitation,soil_moisture_0_to_1cm,soil_moisture_1_to_3cm,'
-                   'soil_moisture_3_to_9cm,soil_moisture_9_to_27cm,soil_moisture_27_to_81cm'),
+                   'soil_moisture_3_to_9cm,soil_moisture_9_to_27cm,soil_moisture_27_to_81cm,'
+                   'soil_temperature_0cm,soil_temperature_6cm,soil_temperature_18cm'),
         'timezone': tz,
     }
     resp = data_utils.request_with_retry(OPEN_METEO_FORECAST_URL, params=params, timeout=60)
     if resp is None:
         return _empty()
     try:
-        hf = _parse_gfs_bridge_payload(resp.json())
+        raw = resp.json()
     except ValueError:
         return _empty()
-    return summarize_hourly_frame(hf, tz=tz)
+    items = raw if isinstance(raw, list) else [raw]
+    frames = []
+    for item in items:
+        hf = _parse_gfs_bridge_payload(item)
+        if not hf.empty:
+            frames.append(summarize_hourly_frame(hf, tz=tz))
+    return _aggregate_point_frames(frames)
 
 
 def get_recent_hourly_rain(lat: float, lon: float, past_days: int = 30) -> pd.Series:
@@ -295,6 +394,50 @@ def get_recent_hourly_rain(lat: float, lon: float, past_days: int = 30) -> pd.Se
         return pd.Series(dtype=float)
     idx = pd.to_datetime(times, utc=True)
     return pd.Series(pd.to_numeric(vals, errors='coerce'), index=idx, dtype=float).clip(lower=0.0)
+
+
+def _resolve_watershed_coords(site_id: Optional[str], lat: float, lon: float,
+                              zones: Optional[dict] = None) -> Optional[list]:
+    """
+    Resolve representative elevation-band (lat, lon) points across a station's
+    contributing watershed for basin-averaged soil moisture and frozen-ground
+    sampling. Returns None when `site_id` is omitted or unmapped so callers
+    fall back cleanly to the single gauge coordinate.
+    """
+    if not site_id:
+        return None
+    try:
+        from data import basin_zones, get_gridded_swe
+        if basin_zones.station_zones(site_id, zones) is None:
+            return None
+        pts = get_gridded_swe._resolve_band_points(site_id, lat, lon, zones=zones)
+        coords = list(dict.fromkeys(
+            (round(float(c[0]), 4), round(float(c[1]), 4))
+            for c in pts.values() if c is not None
+        ))
+        return coords if len(coords) > 1 else None
+    except Exception as e:
+        logger.debug("Watershed coord resolution fell back to gauge point for %s: %s", site_id, e)
+        return None
+
+
+def get_latest_soil_state(lat: float, lon: float,
+                          site_id: Optional[str] = None,
+                          zones: Optional[dict] = None) -> dict:
+    """Latest volumetric root-zone/surface soil moisture & frozen-ground fraction."""
+    out = {'sm_rootzone': None, 'sm_surface': None,
+           'soil_temp_surf': None, 'soil_frozen_frac': None}
+    try:
+        extra = _resolve_watershed_coords(site_id, lat, lon, zones=zones)
+        df = fetch_gfs_recent_daily(lat, lon, past_days=3, extra_coords=extra)
+        for col in out:
+            if col in df.columns:
+                valid = df[col].dropna()
+                if len(valid):
+                    out[col] = float(valid.iloc[-1])
+    except Exception as e:
+        logger.debug("Latest soil state lookup failed: %s", e)
+    return out
 
 
 def get_latest_soil_moisture(lat: float, lon: float) -> Optional[float]:
@@ -433,12 +576,18 @@ def fetch_nldas_daily(lat: float, lon: float, start_date, end_date,
 
 def get_hydro_forcing(lat: float, lon: float, start_date, end_date,
                       source_override: Optional[str] = None,
-                      tz: str = 'America/Denver') -> pd.DataFrame:
+                      tz: str = 'America/Denver',
+                      site_id: Optional[str] = None,
+                      zones: Optional[dict] = None) -> pd.DataFrame:
     """
     Public API: daily [Date, precip_max1h, precip_max3h, precip_wet_hours,
-    sm_surface, sm_rootzone] for (lat, lon) over [start_date, end_date].
-    Falls back cleanly from NLDAS-2 to zero-auth ERA5-Land + GFS when
-    Earthdata credentials are unavailable (e.g. local CLI / mobile).
+    sm_surface, sm_rootzone, sm_deep, soil_temp_surf, soil_frozen_frac] for
+    (lat, lon) over [start_date, end_date].
+
+    When `site_id` is supplied and present in `basin_zones.json`, samples ERA5-Land
+    + GFS across the station's low/mid/high elevation-band watershed coordinates
+    rather than the canyon gauge point alone. Falls back cleanly from NLDAS-2 to
+    zero-auth ERA5-Land + GFS when Earthdata credentials are unavailable.
     """
     if _disabled():
         logger.info("OPENFLOW_DISABLE_HYDRO_FORCING set -- skipping continuous SM & rain intensity")
@@ -449,4 +598,7 @@ def get_hydro_forcing(lat: float, lon: float, start_date, end_date,
         if not df.empty:
             return df
         logger.info("NLDAS-2 unavailable; falling back to zero-auth ERA5-Land + GFS")
-    return fetch_era5_daily(lat, lon, start_date, end_date, tz=tz)
+    multicoord = os.getenv('OPENFLOW_HYDRO_MULTICOORD', '1').strip() not in ('0', 'false', 'False')
+    extra_coords = (_resolve_watershed_coords(site_id, lat, lon, zones=zones)
+                    if multicoord else None)
+    return fetch_era5_daily(lat, lon, start_date, end_date, tz=tz, extra_coords=extra_coords)

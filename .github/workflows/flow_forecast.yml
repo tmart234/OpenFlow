@@ -24,7 +24,7 @@ on:
       sites:
         description: 'Comma-separated stations: alias, site id, or NWS LID'
         type: string
-        default: taos-box,royal-gorge,conejos,dolores,westwater,clear-creek
+        default: taos-box,royal-gorge,conejos,dolores,westwater,clear-creek,poudre,yampa,animas,green-jensen,green-river-ut,cisco,snake-alpine,north-platte,san-juan
       days:
         description: 'Local calendar days to forecast'
         type: string
@@ -91,7 +91,7 @@ jobs:
       # fails the step even though its output is piped through tee.
       shell: bash
       env:
-        SITES: ${{ inputs.sites || 'taos-box,royal-gorge,conejos,dolores,westwater,clear-creek' }}
+        SITES: ${{ inputs.sites || 'taos-box,royal-gorge,conejos,dolores,westwater,clear-creek,poudre,yampa,animas,green-jensen,green-river-ut,cisco,snake-alpine,north-platte,san-juan' }}
         MODEL_DIR: ${{ steps.model.outputs.dir }}
         DAYS: ${{ inputs.days || '7' }}
         EARTHDATA_USERNAME: ${{ secrets.EARTHDATA_USERNAME }}
@@ -110,7 +110,7 @@ jobs:
       if: steps.model.outputs.dir != ''
       shell: bash
       env:
-        SITES: ${{ inputs.sites || 'taos-box,royal-gorge,conejos,dolores,westwater,clear-creek' }}
+        SITES: ${{ inputs.sites || 'taos-box,royal-gorge,conejos,dolores,westwater,clear-creek,poudre,yampa,animas,green-jensen,green-river-ut,cisco,snake-alpine,north-platte,san-juan' }}
         MODEL_DIR: ${{ steps.model.outputs.dir }}
         EARTHDATA_USERNAME: ${{ secrets.EARTHDATA_USERNAME }}
         EARTHDATA_PASSWORD: ${{ secrets.EARTHDATA_PASSWORD }}

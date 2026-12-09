@@ -1,0 +1,21 @@
+# GitHub Actions 4-hour hosted CPU training roster (12 rivers).
+# Sized with training_years=15 (180 river-years) in openflow_config.json so
+# both cold dataset sync and weekly training finish comfortably inside the
+# 240-minute GitHub Actions CPU limit.
+#
+# Switching openflow_config.json `"active_profile"` to `"rtx6000_core"` trains
+# all 19 core rivers (.github/site_ids.txt), and `"rtx6000_regional"` trains
+# all 150 Mountain West rivers (.github/site_ids_regional.txt). Live daily
+# forecasts still cover all 19 core rivers via routing + zero-shot ML transfer.
+USGS:09163500
+USGS:09114500
+USGS:09070500
+DWR:ARKCANCO
+USGS:08276500
+DWR:CONMOGCO
+USGS:09180000
+USGS:06719505
+DWR:CLAFTCCO
+USGS:09260050
+USGS:09261000
+USGS:13022500

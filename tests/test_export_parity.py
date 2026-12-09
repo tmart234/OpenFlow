@@ -46,7 +46,9 @@ def _build_tiny_model():
     )
 
 
-def _write_training_config(base_path, num_stations=3, num_basins=2, static_features=None):
+def _write_training_config(base_path, num_stations=3, num_basins=2,
+                           static_features=None, seasonal_features=None,
+                           seasonal_steps=None, seasonal_block_days=None):
     config = {
         'encoder_days': windowing.ENCODER_DAYS,
         'decoder_days': windowing.DECODER_DAYS,
@@ -58,6 +60,10 @@ def _write_training_config(base_path, num_stations=3, num_basins=2, static_featu
     }
     if static_features:
         config['static_features'] = list(static_features)
+    if seasonal_features:
+        config['seasonal_features'] = list(seasonal_features)
+        config['seasonal_steps'] = int(seasonal_steps or windowing.SEASONAL_STEPS)
+        config['seasonal_block_days'] = int(seasonal_block_days or windowing.SEASONAL_BLOCK_DAYS)
     with open(os.path.join(base_path, 'training_config.json'), 'w') as f:
         json.dump(config, f)
     return config
@@ -70,7 +76,7 @@ def _seed_index_files(base_path):
             json.dump({}, f)
 
 
-def _sample_inputs(n=1, static_dim=0):
+def _sample_inputs(n=1, static_dim=0, seasonal_shape=None):
     rng = np.random.default_rng(0)
     sample = {
         'encoder_input': rng.standard_normal(
@@ -84,6 +90,8 @@ def _sample_inputs(n=1, static_dim=0):
     }
     if static_dim:
         sample['static_input'] = rng.standard_normal((n, static_dim)).astype('float32')
+    if seasonal_shape:
+        sample['seasonal_input'] = rng.standard_normal((n, *seasonal_shape)).astype('float32')
     return sample
 
 
@@ -103,7 +111,7 @@ def test_export_round_trips_with_parity(tmp_path):
     _assert_mobile_parity(result, base_path, net)
 
 
-def _assert_mobile_parity(result, base_path, net, static_dim=0):
+def _assert_mobile_parity(result, base_path, net, static_dim=0, seasonal_shape=None):
     """
     Both exports answer to the names the mobile apps use and match Keras:
       - Android runs the TFLite SignatureRunner and reads the output key
@@ -113,7 +121,7 @@ def _assert_mobile_parity(result, base_path, net, static_dim=0):
     """
     import sys
     import tensorflow as tf
-    keras_inputs = _sample_inputs(n=4, static_dim=static_dim)
+    keras_inputs = _sample_inputs(n=4, static_dim=static_dim, seasonal_shape=seasonal_shape)
     keras_pred = net.predict(keras_inputs, verbose=0)
 
     if not isinstance(keras_pred, dict):
@@ -252,3 +260,39 @@ def test_static_attribute_band_model_exports_with_builtins_parity(tmp_path):
     assert result['tflite_mode'] == 'builtins'
     _assert_mobile_parity(result, base_path, net, static_dim=len(static_feats))
 
+
+def test_dual_clock_static_band_model_exports_with_builtins_parity(tmp_path):
+    """Phase 8: 7-input Dual-Clock (seasonal_input + static_input + ForgetGateBias + QuantileBand)."""
+    from data import build_station_attributes as bsa
+    base_path = str(tmp_path)
+    static_feats = list(bsa.STATIC_FEATURE_NAMES)
+    seas_feats = list(windowing.SEASONAL_FEATURES)
+    seas_steps = windowing.SEASONAL_STEPS
+    def member():
+        return model_mod.build_encoder_decoder(
+            num_stations=3, num_basins=2, encoder_features=len(windowing.ENCODER_FEATURES),
+            decoder_features=len(windowing.DECODER_FEATURES),
+            target_features=len(windowing.TARGET_FEATURES), encoder_days=windowing.ENCODER_DAYS,
+            decoder_days=windowing.DECODER_DAYS, lstm_units=8, embedding_dim=4,
+            station_dropout=0.0, dropout=0.0, recurrent_dropout=0.0,
+            quantiles=model_mod.DEFAULT_QUANTILES,
+            upstream_change_index=windowing.DECODER_FEATURES.index('upstream_change'),
+            static_features=len(static_feats),
+            seasonal_steps=seas_steps, seasonal_features=len(seas_feats), seasonal_units=8,
+            forget_gate_bias=3.0, loss_type='asymmetric_huber')
+    net = model_mod.average_ensemble([member(), member()])
+    net.save(os.path.join(base_path, 'lstm_model.h5'))
+    _write_training_config(
+        base_path, static_features=static_feats,
+        seasonal_features=seas_feats, seasonal_steps=seas_steps,
+        seasonal_block_days=windowing.SEASONAL_BLOCK_DAYS)
+    _seed_index_files(base_path)
+
+    result = export_mobile.export_all(base_path)
+
+    assert result['mlpackage_zip'] and result['tflite']
+    assert result['tflite_mode'] == 'builtins'
+    _assert_mobile_parity(
+        result, base_path, net,
+        static_dim=len(static_feats),
+        seasonal_shape=(seas_steps, len(seas_feats)))

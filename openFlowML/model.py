@@ -202,10 +202,101 @@ class StationUpstreamGain(layers.Layer):
         return config
 
 
+class ForgetGateBiasInitializer(tf.keras.initializers.Initializer):
+    """
+    Initialize LSTM forget-gate bias to `forget_bias` (default 3.0) and all
+    other gates (i, c, o) to 0.0 (NeuralHydrology / Jozefowicz et al. 2015).
+
+    Keras packs LSTM gate biases in order [input, forget, cell, output], each
+    of length `units`. Setting the forget-gate bias to +3.0 starts the LSTM
+    with near-unit memory retention (sigmoid(3) ~= 0.953), letting the cell
+    learn multi-month snowpack and groundwater recession storage cleanly from
+    epoch 1 with zero runtime ops added to CoreML / TFLite graphs.
+    """
+
+    def __init__(self, forget_bias: float = 3.0):
+        self.forget_bias = float(forget_bias)
+
+    def __call__(self, shape, dtype=None):
+        dtype = tf.float32 if dtype is None else tf.dtypes.as_dtype(dtype)
+        total = int(shape[0])
+        units = total // 4
+        zeros = tf.zeros((units,), dtype=dtype)
+        ones = tf.fill((units,), tf.cast(self.forget_bias, dtype))
+        return tf.concat([zeros, ones, zeros, zeros], axis=0)
+
+    def get_config(self):
+        return {'forget_bias': self.forget_bias}
+
+
+class AsymmetricHuberLoss(tf.keras.losses.Loss):
+    """
+    Huber loss that penalizes flood/rise under-predictions (`y_true > y_pred`)
+    by `underpredict_weight` (default 1.5x) relative to over-predictions,
+    preserving median stability on steady/receding days while reducing high-flow
+    peak under-prediction bias.
+    """
+
+    def __init__(self, delta: float = 0.05, underpredict_weight: float = 1.5,
+                 name: str = 'asymmetric_huber', **kwargs):
+        super().__init__(name=name, **kwargs)
+        self.delta = float(delta)
+        self.underpredict_weight = float(underpredict_weight)
+
+    def call(self, y_true, y_pred):
+        y_true = tf.cast(y_true, y_pred.dtype)
+        err = y_true - y_pred
+        abs_err = tf.abs(err)
+        d = tf.cast(self.delta, y_pred.dtype)
+        quadratic = tf.minimum(abs_err, d)
+        linear = abs_err - quadratic
+        huber = 0.5 * tf.square(quadratic) + d * linear
+        w = tf.where(err > 0.0, tf.cast(self.underpredict_weight, y_pred.dtype), tf.cast(1.0, y_pred.dtype))
+        return tf.reduce_mean(w * huber, axis=-1)
+
+    def get_config(self):
+        config = super().get_config()
+        config['delta'] = self.delta
+        config['underpredict_weight'] = self.underpredict_weight
+        return config
+
+
+class BasinNormalizedNSELoss(tf.keras.losses.Loss):
+    """
+    Kratzert et al. (2019) NSE* variance-normalized squared-error loss:
+        mean((y_true - y_pred)^2) / (var(y_true) + eps^2)
+    normalizing each batch's squared error by target variance so flashier and
+    steadier basins contribute balanced gradients across regional training.
+    """
+
+    def __init__(self, eps: float = 0.1, name: str = 'basin_nse', **kwargs):
+        super().__init__(name=name, **kwargs)
+        self.eps = float(eps)
+
+    def call(self, y_true, y_pred):
+        y_true = tf.cast(y_true, y_pred.dtype)
+        sq_err = tf.square(y_true - y_pred)
+        var_y = tf.math.reduce_variance(y_true, axis=[0, 1], keepdims=True)
+        eps_sq = tf.cast(self.eps * self.eps, y_pred.dtype)
+        return tf.reduce_mean(sq_err / (var_y + eps_sq), axis=-1)
+
+    def get_config(self):
+        config = super().get_config()
+        config['eps'] = self.eps
+        return config
+
+
 # Everything tf.keras.models.load_model needs for an OpenFlow .h5.
-CUSTOM_OBJECTS = {'StationDropout': StationDropout, 'StopGradient': StopGradient,
-                  'StationUpstreamGain': StationUpstreamGain,
-                  'QuantileBand': QuantileBand, 'PinballLoss': PinballLoss}
+CUSTOM_OBJECTS = {
+    'StationDropout': StationDropout,
+    'StopGradient': StopGradient,
+    'StationUpstreamGain': StationUpstreamGain,
+    'QuantileBand': QuantileBand,
+    'PinballLoss': PinballLoss,
+    'ForgetGateBiasInitializer': ForgetGateBiasInitializer,
+    'AsymmetricHuberLoss': AsymmetricHuberLoss,
+    'BasinNormalizedNSELoss': BasinNormalizedNSELoss,
+}
 
 
 def build_encoder_decoder(
@@ -231,6 +322,12 @@ def build_encoder_decoder(
     band_units: int = 32,
     static_features: int = 0,
     static_units: int = 32,
+    seasonal_steps: int = 0,
+    seasonal_features: int = 0,
+    seasonal_units: int = 32,
+    forget_gate_bias: float = 0.0,
+    loss_type: str = 'huber',
+    underpredict_weight: float = 1.5,
 ) -> Model:
     """
     Build and compile the encoder-decoder model.
@@ -248,6 +345,13 @@ def build_encoder_decoder(
     rivers (`station_input = 0`) get physically informed conditioning and
     mass-balance gain.
 
+    When `seasonal_steps > 0 and seasonal_features > 0` (Phase 8 Dual-Clock),
+    a `seasonal_input` `(N, seasonal_steps, seasonal_features)` (36 x 10-day
+    causal means covering ~1 water year) feeds a compact slow-clock LSTM whose
+    final `(h, c)` state projects into the 60-day `encoder_lstm`'s initial
+    state `[s_h, s_c]` — giving full-year snowpack & aquifer memory with only
+    `TFLITE_BUILTINS` / CoreML-unrollable standard ops.
+
     With `quantiles` (ascending, including 0.5; e.g. DEFAULT_QUANTILES) the
     model has two outputs, {POINT_OUTPUT: (N, H, T), QUANTILE_OUTPUT:
     (N, H, T, Q)}; without, the single point output as before.
@@ -259,6 +363,13 @@ def build_encoder_decoder(
     basin_input = layers.Input(shape=(), dtype='int32', name='basin_input')
     static_input = (layers.Input(shape=(int(static_features),), dtype='float32', name='static_input')
                     if static_features and int(static_features) > 0 else None)
+    use_seasonal = bool(seasonal_steps and int(seasonal_steps) > 0
+                        and seasonal_features and int(seasonal_features) > 0)
+    seasonal_input = (
+        layers.Input(shape=(int(seasonal_steps), int(seasonal_features)),
+                     dtype='float32', name='seasonal_input')
+        if use_seasonal else None
+    )
 
     # Training-time basin-fallback augmentation: randomly zero some station IDs
     # before they reach the embedding so the model practices predicting with
@@ -295,15 +406,46 @@ def build_encoder_decoder(
     decoder_seen = decoder_input
     dec_input_full = layers.Concatenate(axis=-1)([decoder_seen, persistence_broadcast, dec_context])
 
+    # Optional NeuralHydrology forget-gate bias initialization (default Keras
+    # uses unit_forget_bias=True -> +1.0; explicit +3.0 aids long-horizon memory).
+    use_custom_bias = bool(forget_gate_bias and float(forget_gate_bias) > 0.0)
+    lstm_bias_kwargs = (
+        {'unit_forget_bias': False,
+         'bias_initializer': ForgetGateBiasInitializer(float(forget_gate_bias))}
+        if use_custom_bias else {}
+    )
+
+    enc_initial_state = None
+    if seasonal_input is not None:
+        seas_context = layers.RepeatVector(int(seasonal_steps), name='seasonal_context')(context)
+        seas_input_full = layers.Concatenate(axis=-1, name='seasonal_concat')([seasonal_input, seas_context])
+        _, seas_h, seas_c = layers.LSTM(
+            int(seasonal_units),
+            return_state=True,
+            dropout=dropout,
+            recurrent_dropout=recurrent_dropout,
+            kernel_initializer='glorot_uniform',
+            name='seasonal_lstm',
+            **lstm_bias_kwargs,
+        )(seas_input_full)
+        init_h = layers.Dense(lstm_units, activation='tanh', name='seasonal_to_enc_h')(seas_h)
+        init_c = layers.Dense(lstm_units, activation='linear', name='seasonal_to_enc_c')(seas_c)
+        enc_initial_state = [init_h, init_c]
+
     # Encoder: read the history, return final cell + hidden state.
-    _, enc_state_h, enc_state_c = layers.LSTM(
+    encoder_lstm = layers.LSTM(
         lstm_units,
         return_state=True,
         dropout=dropout,
         recurrent_dropout=recurrent_dropout,
         kernel_initializer='glorot_uniform',
         name='encoder_lstm',
-    )(enc_input_full)
+        **lstm_bias_kwargs,
+    )
+    if enc_initial_state is not None:
+        _, enc_state_h, enc_state_c = encoder_lstm(enc_input_full, initial_state=enc_initial_state)
+    else:
+        _, enc_state_h, enc_state_c = encoder_lstm(enc_input_full)
 
     # Decoder: walk the forecast window starting from the encoder state.
     decoder_seq = layers.LSTM(
@@ -313,6 +455,7 @@ def build_encoder_decoder(
         recurrent_dropout=recurrent_dropout,
         kernel_initializer='glorot_uniform',
         name='decoder_lstm',
+        **lstm_bias_kwargs,
     )(dec_input_full, initial_state=[enc_state_h, enc_state_c])
 
     # Project to a per-day delta on (Min Flow, Max Flow) in log-z-scored space.
@@ -362,7 +505,16 @@ def build_encoder_decoder(
     }
     if static_input is not None:
         inputs['static_input'] = static_input
-    point_loss = tf.keras.losses.Huber(delta=huber_delta)
+    if seasonal_input is not None:
+        inputs['seasonal_input'] = seasonal_input
+
+    lt = (loss_type or 'huber').strip().lower()
+    if lt == 'asymmetric_huber':
+        point_loss = AsymmetricHuberLoss(delta=huber_delta, underpredict_weight=underpredict_weight)
+    elif lt == 'nse':
+        point_loss = BasinNormalizedNSELoss()
+    else:
+        point_loss = tf.keras.losses.Huber(delta=huber_delta)
     optimizer = Adam(learning_rate=learning_rate, clipnorm=clipnorm)
 
     if not quantiles:
@@ -411,6 +563,11 @@ def has_band(net) -> bool:
 def has_static_input(net) -> bool:
     """True when `net` accepts the Phase 5 `static_input` tensor."""
     return isinstance(net.input, dict) and 'static_input' in net.input
+
+
+def has_seasonal_input(net) -> bool:
+    """True when `net` accepts the Phase 8 Dual-Clock `seasonal_input` tensor."""
+    return isinstance(net.input, dict) and 'seasonal_input' in net.input
 
 
 def point_forecast(pred):

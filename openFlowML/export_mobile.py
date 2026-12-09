@@ -53,6 +53,7 @@ TRAINING_CONFIG_NAME = 'training_config.json'
 UPSTREAM_REGISTRY_NAME = 'upstream_gauges.json'
 BASIN_ZONES_NAME = 'basin_zones.json'
 STATION_ATTRIBUTES_NAME = 'station_attributes.json'
+WILDFIRE_BURNS_NAME = 'wildfire_burns.json'
 
 # Maximum per-output absolute error (scaled space) the int8-quantized TFLite
 # is allowed to introduce vs the float32 Keras model. Beyond this we ship
@@ -69,7 +70,7 @@ def _load_keras_model(h5_path):
 
 
 def _input_specs_from_config(config):
-    """TensorSpecs for the model inputs (5 base + optional Phase 5 static_input)."""
+    """TensorSpecs for the model inputs (5 base + optional static_input + optional seasonal_input)."""
     import tensorflow as tf
     specs = [
         tf.TensorSpec(shape=(1, config['encoder_days'], len(config['encoder_features'])),
@@ -85,6 +86,11 @@ def _input_specs_from_config(config):
     if static_feats:
         specs.append(tf.TensorSpec(shape=(1, len(static_feats)),
                                    dtype=tf.float32, name='static_input'))
+    seasonal_feats = config.get('seasonal_features') or []
+    if seasonal_feats:
+        seas_steps = int(config.get('seasonal_steps') or 36)
+        specs.append(tf.TensorSpec(shape=(1, seas_steps, len(seasonal_feats)),
+                                   dtype=tf.float32, name='seasonal_input'))
     return specs
 
 
@@ -99,36 +105,65 @@ def _make_serving_fn(net):
     import tensorflow as tf
 
     has_static = isinstance(net.input, dict) and 'static_input' in net.input
+    has_seasonal = isinstance(net.input, dict) and 'seasonal_input' in net.input
 
-    if has_static:
+    def _wrap_out(out):
+        if isinstance(out, dict):
+            return {OUTPUT_NAME: out[OUTPUT_NAME], BAND_OUTPUT_NAME: out[BAND_OUTPUT_NAME]}
+        return {OUTPUT_NAME: out}
+
+    if has_static and has_seasonal:
         @tf.function
         def serving_fn(encoder_input, decoder_input, persistence_input,
-                       station_input, basin_input, static_input):
-            out = net({
+                       station_input, basin_input, static_input, seasonal_input):
+            return _wrap_out(net({
                 'encoder_input': encoder_input,
                 'decoder_input': decoder_input,
                 'persistence_input': persistence_input,
                 'station_input': station_input,
                 'basin_input': basin_input,
                 'static_input': static_input,
-            }, training=False)
-            if isinstance(out, dict):
-                return {OUTPUT_NAME: out[OUTPUT_NAME], BAND_OUTPUT_NAME: out[BAND_OUTPUT_NAME]}
-            return {OUTPUT_NAME: out}
+                'seasonal_input': seasonal_input,
+            }, training=False))
+        return serving_fn
+
+    if has_static:
+        @tf.function
+        def serving_fn(encoder_input, decoder_input, persistence_input,
+                       station_input, basin_input, static_input):
+            return _wrap_out(net({
+                'encoder_input': encoder_input,
+                'decoder_input': decoder_input,
+                'persistence_input': persistence_input,
+                'station_input': station_input,
+                'basin_input': basin_input,
+                'static_input': static_input,
+            }, training=False))
+        return serving_fn
+
+    if has_seasonal:
+        @tf.function
+        def serving_fn(encoder_input, decoder_input, persistence_input,
+                       station_input, basin_input, seasonal_input):
+            return _wrap_out(net({
+                'encoder_input': encoder_input,
+                'decoder_input': decoder_input,
+                'persistence_input': persistence_input,
+                'station_input': station_input,
+                'basin_input': basin_input,
+                'seasonal_input': seasonal_input,
+            }, training=False))
         return serving_fn
 
     @tf.function
     def serving_fn(encoder_input, decoder_input, persistence_input, station_input, basin_input):
-        out = net({
+        return _wrap_out(net({
             'encoder_input': encoder_input,
             'decoder_input': decoder_input,
             'persistence_input': persistence_input,
             'station_input': station_input,
             'basin_input': basin_input,
-        }, training=False)
-        if isinstance(out, dict):
-            return {OUTPUT_NAME: out[OUTPUT_NAME], BAND_OUTPUT_NAME: out[BAND_OUTPUT_NAME]}
-        return {OUTPUT_NAME: out}
+        }, training=False))
 
     return serving_fn
 
@@ -176,38 +211,41 @@ def export_coreml(h5_path, out_dir):
     # no loop.
     import numpy as np
     import tensorflow as tf
-    net = _clone_with(_load_keras_model(h5_path), 'LSTM', unroll=True)
-    # Batch-1 input shapes, as the apps pass them (and as the TFLite export
-    # fixes them); this also gives every output a static shape.
-    inputs = [ct.TensorType(name=name, shape=(1,) + tuple(t.shape[1:]),
-                            dtype=np.int32 if t.dtype == tf.int32 else np.float32)
-              for name, t in net.input.items()]
-    try:
-        ml_model = ct.convert(
-            net,
-            source='tensorflow',
-            convert_to='mlprogram',
-            minimum_deployment_target=ct.target.iOS15,
-            inputs=inputs,
-        )
-        # The converter names outputs after TF graph nodes ('Identity', ...,
-        # in no contract order); the iOS app reads featureValue(for:
-        # OUTPUT_NAME). Tell the point forecast (rank 3: 1 x H x T) from the
-        # band (rank 4: 1 x H x T x Q) by rank.
-        spec = ml_model.get_spec()
-        rank_names = {3: OUTPUT_NAME, 4: BAND_OUTPUT_NAME}
-        renames = {out.name: rank_names.get(len(out.type.multiArrayType.shape))
-                   for out in spec.description.output}
-        if None in renames.values() or len(set(renames.values())) != len(renames):
-            raise ValueError(f"cannot map CoreML outputs {renames} to the contract names")
-        if any(old != new for old, new in renames.items()):
-            for old, new in renames.items():
-                if old != new:
-                    ct.utils.rename_feature(spec, old, new)
-            ml_model = ct.models.MLModel(spec, weights_dir=ml_model.weights_dir)
-    except Exception as e:
-        logger.error("CoreML conversion failed: %s", e)
-        return None
+    # Force CPU placement so running export on a GPU host (e.g. RTX 6000) never
+    # traces cuDNN-only RNN ops into the CoreML graph.
+    with tf.device('/CPU:0'):
+        net = _clone_with(_load_keras_model(h5_path), 'LSTM', unroll=True)
+        # Batch-1 input shapes, as the apps pass them (and as the TFLite export
+        # fixes them); this also gives every output a static shape.
+        inputs = [ct.TensorType(name=name, shape=(1,) + tuple(t.shape[1:]),
+                                dtype=np.int32 if t.dtype == tf.int32 else np.float32)
+                  for name, t in net.input.items()]
+        try:
+            ml_model = ct.convert(
+                net,
+                source='tensorflow',
+                convert_to='mlprogram',
+                minimum_deployment_target=ct.target.iOS15,
+                inputs=inputs,
+            )
+            # The converter names outputs after TF graph nodes ('Identity', ...,
+            # in no contract order); the iOS app reads featureValue(for:
+            # OUTPUT_NAME). Tell the point forecast (rank 3: 1 x H x T) from the
+            # band (rank 4: 1 x H x T x Q) by rank.
+            spec = ml_model.get_spec()
+            rank_names = {3: OUTPUT_NAME, 4: BAND_OUTPUT_NAME}
+            renames = {out.name: rank_names.get(len(out.type.multiArrayType.shape))
+                       for out in spec.description.output}
+            if None in renames.values() or len(set(renames.values())) != len(renames):
+                raise ValueError(f"cannot map CoreML outputs {renames} to the contract names")
+            if any(old != new for old, new in renames.items()):
+                for old, new in renames.items():
+                    if old != new:
+                        ct.utils.rename_feature(spec, old, new)
+                ml_model = ct.models.MLModel(spec, weights_dir=ml_model.weights_dir)
+        except Exception as e:
+            logger.error("CoreML conversion failed: %s", e)
+            return None
 
     mlpackage_path = os.path.join(out_dir, MLPACKAGE_NAME)
     if os.path.exists(mlpackage_path):
@@ -251,6 +289,11 @@ def _random_sample_inputs(config, n=8, seed=0):
     static_feats = config.get('static_features') or []
     if static_feats:
         sample['static_input'] = rng.standard_normal((n, len(static_feats))).astype('float32')
+    seasonal_feats = config.get('seasonal_features') or []
+    if seasonal_feats:
+        seas_steps = int(config.get('seasonal_steps') or 36)
+        sample['seasonal_input'] = rng.standard_normal(
+            (n, seas_steps, len(seasonal_feats))).astype('float32')
     return sample
 
 
@@ -270,30 +313,33 @@ def export_tflite_int8(h5_path, out_path, config):
     import numpy as np
     import tensorflow as tf
 
-    net = _load_keras_model(h5_path)
-    input_specs = _input_specs_from_config(config)
-    serving_fn = _make_serving_fn(net)
-    concrete = serving_fn.get_concrete_function(*input_specs)
-    converter = tf.lite.TFLiteConverter.from_concrete_functions([concrete], net)
-    converter.optimizations = [tf.lite.Optimize.DEFAULT]
-    # Same Flex-fallback policy as the float32 path (older mask_zero=True
-    # models sometimes need it).
-    converter.target_spec.supported_ops = [
-        tf.lite.OpsSet.TFLITE_BUILTINS, tf.lite.OpsSet.SELECT_TF_OPS]
-    try:
-        tflite_bytes = converter.convert()
-    except Exception as e:
-        logger.warning("TFLite int8 conversion failed: %s", e)
-        return None, None
-    with open(out_path, 'wb') as f:
-        f.write(tflite_bytes)
-    logger.info("Wrote TFLite int8: %s (%d bytes)", out_path, len(tflite_bytes))
+    # Force CPU placement so GPU hosts (e.g. RTX 6000) never trace CudnnRNNV3
+    # ops into the ConcreteFunction.
+    with tf.device('/CPU:0'):
+        net = _load_keras_model(h5_path)
+        input_specs = _input_specs_from_config(config)
+        serving_fn = _make_serving_fn(net)
+        concrete = serving_fn.get_concrete_function(*input_specs)
+        converter = tf.lite.TFLiteConverter.from_concrete_functions([concrete], net)
+        converter.optimizations = [tf.lite.Optimize.DEFAULT]
+        # Same Flex-fallback policy as the float32 path (older mask_zero=True
+        # models sometimes need it).
+        converter.target_spec.supported_ops = [
+            tf.lite.OpsSet.TFLITE_BUILTINS, tf.lite.OpsSet.SELECT_TF_OPS]
+        try:
+            tflite_bytes = converter.convert()
+        except Exception as e:
+            logger.warning("TFLite int8 conversion failed: %s", e)
+            return None, None
+        with open(out_path, 'wb') as f:
+            f.write(tflite_bytes)
+        logger.info("Wrote TFLite int8: %s (%d bytes)", out_path, len(tflite_bytes))
 
-    # Parity check: int8 must stay within TFLITE_INT8_MAX_ABS_DIFF of the
-    # float32 Keras prediction on synthetic inputs. If it doesn't, the caller
-    # drops the int8 file and ships only float32.
-    keras_inputs = _random_sample_inputs(config, n=8)
-    keras_pred = net.predict(keras_inputs, verbose=0)
+        # Parity check: int8 must stay within TFLITE_INT8_MAX_ABS_DIFF of the
+        # float32 Keras prediction on synthetic inputs. If it doesn't, the caller
+        # drops the int8 file and ships only float32.
+        keras_inputs = _random_sample_inputs(config, n=8)
+        keras_pred = net.predict(keras_inputs, verbose=0)
     if not isinstance(keras_pred, dict):
         keras_pred = {OUTPUT_NAME: keras_pred}
 
@@ -319,39 +365,40 @@ def export_tflite(h5_path, out_path, config):
     """
     import tensorflow as tf
 
-    net = _load_keras_model(h5_path)
-    input_specs = _input_specs_from_config(config)
+    with tf.device('/CPU:0'):
+        net = _load_keras_model(h5_path)
+        input_specs = _input_specs_from_config(config)
 
-    def _try_convert(target_net, supported_ops, label):
-        serving_fn = _make_serving_fn(target_net)
-        concrete = serving_fn.get_concrete_function(*input_specs)
-        converter = tf.lite.TFLiteConverter.from_concrete_functions([concrete], target_net)
-        converter.target_spec.supported_ops = supported_ops
-        try:
-            tflite_bytes = converter.convert()
-        except Exception as e:
-            logger.warning("TFLite conversion (%s) failed: %s", label, e)
-            return None
-        with open(out_path, 'wb') as f:
-            f.write(tflite_bytes)
-        logger.info("Wrote TFLite (%s): %s (%d bytes)", label, out_path, len(tflite_bytes))
-        return out_path
+        def _try_convert(target_net, supported_ops, label):
+            serving_fn = _make_serving_fn(target_net)
+            concrete = serving_fn.get_concrete_function(*input_specs)
+            converter = tf.lite.TFLiteConverter.from_concrete_functions([concrete], target_net)
+            converter.target_spec.supported_ops = supported_ops
+            try:
+                tflite_bytes = converter.convert()
+            except Exception as e:
+                logger.warning("TFLite conversion (%s) failed: %s", label, e)
+                return None
+            with open(out_path, 'wb') as f:
+                f.write(tflite_bytes)
+            logger.info("Wrote TFLite (%s): %s (%d bytes)", label, out_path, len(tflite_bytes))
+            return out_path
 
-    # Tier 1: strict builtins.
-    result = _try_convert(net, [tf.lite.OpsSet.TFLITE_BUILTINS], 'builtins')
-    if result:
-        return result, 'builtins'
-    # Tier 2: builtins + Flex delegate.
-    result = _try_convert(net,
-                          [tf.lite.OpsSet.TFLITE_BUILTINS, tf.lite.OpsSet.SELECT_TF_OPS],
-                          'select_tf_ops')
-    if result:
-        return result, 'select_tf_ops'
-    # Tier 3: rebuild without mask_zero, retry with strict builtins.
-    rebuilt = _rebuild_without_mask_zero(net, config)
-    result = _try_convert(rebuilt, [tf.lite.OpsSet.TFLITE_BUILTINS], 'rebuilt_no_mask')
-    if result:
-        return result, 'rebuilt_no_mask'
+        # Tier 1: strict builtins.
+        result = _try_convert(net, [tf.lite.OpsSet.TFLITE_BUILTINS], 'builtins')
+        if result:
+            return result, 'builtins'
+        # Tier 2: builtins + Flex delegate.
+        result = _try_convert(net,
+                              [tf.lite.OpsSet.TFLITE_BUILTINS, tf.lite.OpsSet.SELECT_TF_OPS],
+                              'select_tf_ops')
+        if result:
+            return result, 'select_tf_ops'
+        # Tier 3: rebuild without mask_zero, retry with strict builtins.
+        rebuilt = _rebuild_without_mask_zero(net, config)
+        result = _try_convert(rebuilt, [tf.lite.OpsSet.TFLITE_BUILTINS], 'rebuilt_no_mask')
+        if result:
+            return result, 'rebuilt_no_mask'
     return None, None
 
 
@@ -413,6 +460,9 @@ def write_manifest(base_path, config, artifact_files, tflite_mode,
             'hydro_source': config.get('hydro_source'),
             'real_forecast_training': config.get('real_forecast_training'),
             'static_features': config.get('static_features'),
+            'seasonal_features': config.get('seasonal_features'),
+            'seasonal_steps': config.get('seasonal_steps'),
+            'seasonal_block_days': config.get('seasonal_block_days'),
             'flow_units': config.get('flow_units', 'cfs'),
             # Output names and, with the probabilistic band, its quantile
             # levels (last axis of BAND_OUTPUT_NAME). Older models: point only.
@@ -465,7 +515,7 @@ def export_all(base_path):
 
     artifact_files = [H5_NAME, 'scalers.json', 'station_index.json',
                       'basin_index.json', TRAINING_CONFIG_NAME, UPSTREAM_REGISTRY_NAME,
-                      BASIN_ZONES_NAME, STATION_ATTRIBUTES_NAME]
+                      BASIN_ZONES_NAME, STATION_ATTRIBUTES_NAME, WILDFIRE_BURNS_NAME]
     if mlpackage_zip:
         artifact_files.append(MLPACKAGE_ZIP_NAME)
     if tflite_result:
@@ -487,6 +537,9 @@ def export_all(base_path):
 
 
 def main():
+    # Mobile graph conversion must trace CPU LSTM ops (not GPU CudnnRNNV3) so
+    # CoreML and TFLITE_BUILTINS export cleanly on RTX 6000 / GPU hosts.
+    os.environ.setdefault('CUDA_VISIBLE_DEVICES', '')
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--base-path', default=None,
                         help='Directory containing lstm_model.h5 and training_config.json. '

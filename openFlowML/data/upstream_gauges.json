@@ -383,5 +383,321 @@
       "runoff_ratio": 0.03
     },
     "_doc_gauge": "Forecast point: USGS 06719505 (NWS GLDC2) at Golden, CO. NWPS GLDC2 currently publishes stage only (no flow), so flow_forecast.py falls back to USGS IV discharge for target observations while routing from Clear Creek near Lawson (USGS 06716500 / NWS IDOC2)."
+  },
+  "DWR:CLAFTCCO": {
+    "name": "Cache la Poudre River at Canyon Mouth near Fort Collins, CO",
+    "short_name": "Cache la Poudre",
+    "reach": "Poudre Canyon (Mishawaka / Gateway to Canyon Mouth above Fort Collins)",
+    "aliases": [
+      "poudre",
+      "cache-la-poudre",
+      "poudre-canyon",
+      "FTDC2"
+    ],
+    "usgs_id": "06752000",
+    "nws_lid": "FTDC2",
+    "timezone": "America/Denver",
+    "forecast_days": 0,
+    "upstream": [
+      {
+        "name": "North Fork Cache la Poudre River below Halligan Reservoir, CO",
+        "site_id": "USGS:06751150",
+        "usgs_id": "06751150",
+        "nws_lid": "NCHC2",
+        "lag_days": 0,
+        "weight": 1.0,
+        "lag_hours": 6,
+        "k_hours": 6
+      }
+    ],
+    "context_gauges": [
+      {
+        "name": "Cache la Poudre River at Fort Collins, CO",
+        "nws_lid": "POUC2"
+      }
+    ],
+    "rain": {
+      "_doc": "Poudre Canyon ungauged headwaters including the 2020 Cameron Peak Fire burn scar.",
+      "lag_hours": 4,
+      "k_hours": 12,
+      "runoff_ratio": 0.05
+    },
+    "_doc_gauge": "Forecast point: CO DWR CLAFTCCO (USGS 06752000, NWS FTDC2) at the Poudre Canyon mouth above Fort Collins diversions."
+  },
+  "USGS:09260050": {
+    "name": "Yampa River near Deerlodge Park, CO",
+    "short_name": "Yampa River (Deerlodge)",
+    "reach": "Yampa Canyon through Dinosaur National Monument (Deerlodge Park to Echo Park)",
+    "aliases": [
+      "yampa",
+      "deerlodge",
+      "yampa-deerlodge",
+      "YDLC2"
+    ],
+    "nws_lid": "YDLC2",
+    "timezone": "America/Denver",
+    "forecast_days": 5,
+    "upstream": [
+      {
+        "name": "Yampa River near Maybell, CO",
+        "site_id": "USGS:09251000",
+        "usgs_id": "09251000",
+        "nws_lid": "MBLC2",
+        "lag_days": 1,
+        "weight": 1.0,
+        "lag_hours": 18,
+        "k_hours": 12
+      },
+      {
+        "name": "Little Snake River near Lily, CO",
+        "site_id": "USGS:09260000",
+        "usgs_id": "09260000",
+        "nws_lid": "LILC2",
+        "lag_days": 0,
+        "weight": 1.0,
+        "lag_hours": 6,
+        "k_hours": 6
+      }
+    ]
+  },
+  "USGS:09361500": {
+    "name": "Animas River at Durango, CO",
+    "short_name": "Animas River (Durango)",
+    "reach": "Animas River (Silverton / Baker's Bridge through Durango)",
+    "aliases": [
+      "animas",
+      "durango",
+      "animas-durango",
+      "DRGC2"
+    ],
+    "nws_lid": "DRGC2",
+    "timezone": "America/Denver",
+    "forecast_days": 5,
+    "upstream": []
+  },
+  "USGS:09188500": {
+    "name": "Green River at Warren Bridge near Daniel, WY",
+    "short_name": "Green River (Warren Bridge)",
+    "reach": "Upper Green River headwaters draining the Wind River Range, WY",
+    "aliases": [
+      "green-warren",
+      "warren-bridge",
+      "upper-green",
+      "WBRW4"
+    ],
+    "nws_lid": "WBRW4",
+    "timezone": "America/Denver",
+    "forecast_days": 5,
+    "upstream": []
+  },
+  "USGS:09234500": {
+    "name": "Green River near Greendale, UT",
+    "short_name": "Green River (Flaming Gorge)",
+    "reach": "Green River below Flaming Gorge Dam through Red Canyon to Browns Park",
+    "aliases": [
+      "green-greendale",
+      "flaming-gorge",
+      "greendale",
+      "GRZU1"
+    ],
+    "nws_lid": "GRZU1",
+    "timezone": "America/Denver",
+    "forecast_days": 5,
+    "upstream": [],
+    "_doc_gauge": "Directly regulated by Flaming Gorge Dam; routine year-round CBRFC forecast (GRZU1) incorporates scheduled USBR releases."
+  },
+  "USGS:09261000": {
+    "name": "Green River near Jensen, UT",
+    "short_name": "Green River (Lodore / Jensen)",
+    "reach": "Green River through Gates of Lodore, Whirlpool Canyon, and Split Mountain",
+    "aliases": [
+      "green-jensen",
+      "lodore",
+      "gates-of-lodore",
+      "split-mountain",
+      "JESU1"
+    ],
+    "nws_lid": "JESU1",
+    "timezone": "America/Denver",
+    "forecast_days": 5,
+    "upstream": [
+      {
+        "name": "Green River near Greendale, UT",
+        "site_id": "USGS:09234500",
+        "usgs_id": "09234500",
+        "nws_lid": "GRZU1",
+        "lag_days": 1,
+        "weight": 1.0,
+        "lag_hours": 24,
+        "k_hours": 12
+      },
+      {
+        "name": "Yampa River near Deerlodge Park, CO",
+        "site_id": "USGS:09260050",
+        "usgs_id": "09260050",
+        "nws_lid": "YDLC2",
+        "lag_days": 1,
+        "weight": 1.0,
+        "lag_hours": 18,
+        "k_hours": 12
+      }
+    ]
+  },
+  "USGS:09315000": {
+    "name": "Green River at Green River, UT",
+    "short_name": "Green River (Desolation)",
+    "reach": "Green River through Desolation and Gray Canyons (Sand Wash to Swasey's)",
+    "aliases": [
+      "green-river-ut",
+      "desolation",
+      "deso",
+      "gray-canyon",
+      "GRVU1"
+    ],
+    "nws_lid": "GRVU1",
+    "timezone": "America/Denver",
+    "forecast_days": 5,
+    "upstream": [
+      {
+        "name": "Green River near Jensen, UT",
+        "site_id": "USGS:09261000",
+        "usgs_id": "09261000",
+        "nws_lid": "JESU1",
+        "lag_days": 2,
+        "weight": 1.0,
+        "lag_hours": 48,
+        "k_hours": 24
+      },
+      {
+        "name": "White River near Watson, UT",
+        "site_id": "USGS:09306500",
+        "usgs_id": "09306500",
+        "nws_lid": "WATU1",
+        "lag_days": 2,
+        "weight": 1.0,
+        "lag_hours": 42,
+        "k_hours": 24
+      }
+    ]
+  },
+  "USGS:09180500": {
+    "name": "Colorado River near Cisco, UT",
+    "short_name": "Colorado River (Cisco / Moab)",
+    "reach": "Colorado River below Dewey Bridge through Fisher Towers / Moab Daily",
+    "aliases": [
+      "cisco",
+      "moab",
+      "colorado-cisco",
+      "fisher-towers",
+      "CLRU1"
+    ],
+    "nws_lid": "CLRU1",
+    "timezone": "America/Denver",
+    "forecast_days": 5,
+    "upstream": [
+      {
+        "name": "Colorado River near Colorado-Utah State Line",
+        "site_id": "USGS:09163500",
+        "usgs_id": "09163500",
+        "nws_lid": "CCUC2",
+        "lag_days": 0,
+        "weight": 1.0,
+        "lag_hours": 8,
+        "k_hours": 6
+      },
+      {
+        "name": "Dolores River near Cisco, UT",
+        "site_id": "USGS:09180000",
+        "usgs_id": "09180000",
+        "nws_lid": "DOLU1",
+        "lag_days": 0,
+        "weight": 1.0,
+        "lag_hours": 4,
+        "k_hours": 6
+      }
+    ]
+  },
+  "USGS:13022500": {
+    "name": "Snake River above Reservoir near Alpine, WY",
+    "short_name": "Snake River (Alpine Canyon)",
+    "reach": "Snake River Canyon (Hoback Junction to Alpine, WY)",
+    "aliases": [
+      "snake-alpine",
+      "alpine-canyon",
+      "snake",
+      "ALPW4"
+    ],
+    "nws_lid": "ALPW4",
+    "timezone": "America/Denver",
+    "forecast_days": 5,
+    "upstream": [
+      {
+        "name": "Snake River below Flat Creek near Jackson, WY",
+        "site_id": "USGS:13018750",
+        "usgs_id": "13018750",
+        "nws_lid": "JKSW4",
+        "lag_days": 0,
+        "weight": 1.0,
+        "lag_hours": 4,
+        "k_hours": 3
+      }
+    ],
+    "context_gauges": [
+      {
+        "name": "Snake River near Moran, WY (below Jackson Lake Dam)",
+        "nws_lid": "JLKW4"
+      }
+    ]
+  },
+  "USGS:06627000": {
+    "name": "North Platte River at Saratoga, WY",
+    "short_name": "North Platte (Saratoga)",
+    "reach": "North Platte River (Northgate Canyon, CO through Saratoga, WY)",
+    "aliases": [
+      "north-platte",
+      "saratoga",
+      "north-platte-wy",
+      "SRAW4"
+    ],
+    "nws_lid": "SRAW4",
+    "timezone": "America/Denver",
+    "forecast_days": 5,
+    "upstream": [
+      {
+        "name": "North Platte River near Northgate, CO",
+        "site_id": "USGS:06620000",
+        "usgs_id": "06620000",
+        "nws_lid": "NGTC2",
+        "lag_days": 1,
+        "weight": 1.0,
+        "lag_hours": 14,
+        "k_hours": 12
+      },
+      {
+        "name": "Encampment River at Mouth near Encampment, WY",
+        "site_id": "USGS:06625000",
+        "usgs_id": "06625000",
+        "nws_lid": "ECRW4",
+        "lag_days": 0,
+        "weight": 1.0,
+        "lag_hours": 6,
+        "k_hours": 6
+      }
+    ]
+  },
+  "USGS:09379500": {
+    "name": "San Juan River near Bluff, UT",
+    "short_name": "San Juan (Mexican Hat)",
+    "reach": "San Juan River (Sand Island / Bluff through Mexican Hat & Goosenecks)",
+    "aliases": [
+      "san-juan",
+      "mexican-hat",
+      "bluff",
+      "BFFU1"
+    ],
+    "nws_lid": "BFFU1",
+    "timezone": "America/Denver",
+    "forecast_days": 5,
+    "upstream": []
   }
 }

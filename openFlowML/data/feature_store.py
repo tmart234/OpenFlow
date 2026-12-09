@@ -48,7 +48,7 @@ from data import basin_zones, get_upstream  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 DEFAULT_CACHE_DIR = os.path.expanduser('~/.cache/openflow/dataset')
 DEFAULT_REFRESH_DAYS = 14
 # Boundary buffer on incremental splices: keep freshly fetched rows starting
@@ -68,6 +68,8 @@ _FEATURE_TOGGLE_VARS = (
     'OPENFLOW_DISABLE_HYDRO_FORCING',
     'OPENFLOW_DISABLE_GRIDDED_SWE',
     'OPENFLOW_DISABLE_PRIOR',
+    'OPENFLOW_DISABLE_GROUNDWATER',
+    'OPENFLOW_SEASONAL_SNOW_DENSITY',
 )
 
 
@@ -124,11 +126,13 @@ def station_fingerprint(site_id: str,
             'ungauged_area_km2': (z_cfg.get('ungauged') or {}).get('area_km2'),
             'ungauged_gauges': (z_cfg.get('ungauged') or {}).get('gauges'),
         }
+    hydro_multicoord = os.getenv('OPENFLOW_HYDRO_MULTICOORD', '1').strip() not in ('0', 'false', 'False')
     payload = {
         'schema_version': SCHEMA_VERSION,
         'site_id': site_id,
         'weather_source': weather_source,
         'hydro_source': hydro_source,
+        'hydro_multicoord': hydro_multicoord,
         'disabled': disabled,
         'upstream': up_cfg,
         'basin_zones': z_meta,
@@ -451,4 +455,9 @@ def main(argv=None) -> int:
 
 
 if __name__ == '__main__':
+    try:
+        import config as openflow_config
+        openflow_config.apply_profile_defaults()
+    except Exception:
+        pass
     sys.exit(main())

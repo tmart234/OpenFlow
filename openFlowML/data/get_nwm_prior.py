@@ -42,10 +42,12 @@ logger = logging.getLogger(__name__)
 NWPS_REACH_URL = "https://api.water.noaa.gov/nwps/v1/reaches/{reach_id}/streamflow"
 NLDI_SITE_URL = "https://api.water.usgs.gov/nldi/linked-data/nwissite/USGS-{usgs_id}"
 NWM_RETRO_ZARR = "s3://noaa-nwm-retrospective-3-0-pds/CONUS/zarr/chrtout.zarr"
+NWM_RETRO_GW_ZARR = "s3://noaa-nwm-retrospective-3-0-pds/CONUS/zarr/gwout.zarr"
 M3S_TO_CFS = 35.3146667
 
-# Known NHDPlus COMID / NWM reachId cache for all 8 registered training gauges.
+# Known NHDPlus COMID / NWM reachId cache for registered training and regional gauges.
 KNOWN_REACH_IDS: Dict[str, int] = {
+    # Core CO / NM stations
     'USGS:08276500': 17864594,   # Lower Taos Box
     'USGS:09070500': 1236065,    # Colorado River near Dotsero
     'USGS:09114500': 3252637,    # Gunnison River near Gunnison
@@ -54,9 +56,44 @@ KNOWN_REACH_IDS: Dict[str, int] = {
     'USGS:06719505': 2885178,    # Clear Creek at Golden
     'DWR:ARKCANCO':  949105,     # Arkansas River at Canon City (Royal Gorge, CNCC2)
     'DWR:CONMOGCO':  17876227,   # Conejos River near Mogote
+    # Phase 6/8 Colorado priority additions
+    'DWR:CLAFTCCO':  2900705,    # Cache la Poudre River at Canyon Mouth (FTDC2)
+    'USGS:06752000': 2900705,    # Cache la Poudre River at Canyon Mouth (USGS alias)
+    'USGS:06751150': 2898187,    # North Fork Cache la Poudre below Halligan (NCHC2)
+    'USGS:06752260': 2900003,    # Cache la Poudre River at Fort Collins (POUC2)
+    'USGS:09260050': 3111399,    # Yampa River near Deerlodge Park (YDLC2)
+    'USGS:09251000': 3109519,    # Yampa River near Maybell (MBLC2)
+    'USGS:09260000': 18277857,   # Little Snake River near Lily (LILC2)
+    'USGS:09361500': 17014841,   # Animas River at Durango (DRGC2)
+    'USGS:09095500': 3179476,    # Colorado River near Cameo (CAMC2)
+    'USGS:09304800': 1341442,    # White River below Meeker (WHIC2)
+    # Phase 6/8 Green River corridor (WY -> UT -> CO -> UT)
+    'USGS:09188500': 18345961,   # Green River at Warren Bridge near Daniel, WY (WBRW4)
+    'USGS:09209400': 18355089,   # Green River near La Barge, WY (LABW4)
+    'USGS:09217000': 10034178,   # Green River near Green River, WY (GRRW4)
+    'USGS:09234500': 10040950,   # Green River near Greendale, UT (Flaming Gorge, GRZU1)
+    'USGS:09261000': 1374334,    # Green River near Jensen, UT (Lodore / Split Mtn, JESU1)
+    'USGS:09315000': 4931276,    # Green River at Green River, UT (Desolation/Gray, GRVU1)
+    # Phase 6/8 Wyoming & Utah priority additions
+    'USGS:09180500': 3379045,    # Colorado River near Cisco, UT (Moab / Fisher Towers, CLRU1)
+    'USGS:09306500': 5308854,    # White River near Watson, UT (WATU1)
+    'USGS:09379500': 1385518,    # San Juan River near Bluff / Mexican Hat, UT (BFFU1)
+    'USGS:09406000': 10023916,   # Virgin River at Virgin, UT (VIRU1)
+    'USGS:10109000': 664424,     # Logan River above State Dam near Logan, UT (LGNU1)
+    'USGS:10128500': 10093110,   # Weber River near Oakley, UT (OAWU1)
+    'USGS:13022500': 24432371,   # Snake River above Reservoir near Alpine, WY (ALPW4)
+    'USGS:13018750': 24432645,   # Snake River below Flat Creek near Jackson, WY (JKSW4)
+    'USGS:13011000': 23123437,   # Snake River near Moran, WY (JLKW4)
+    'USGS:06620000': 15986337,   # North Platte River near Northgate, CO (NGTC2)
+    'USGS:06625000': 15983787,   # Encampment River at Mouth near Encampment, WY (ECRW4)
+    'USGS:06627000': 15985133,   # North Platte River at Saratoga, WY (SRAW4)
+    'USGS:06630000': 15980585,   # North Platte River above Seminoe near Sinclair, WY (SINW4)
+    'USGS:06228000': 12902364,   # Wind River at Riverton, WY (WDRW4)
+    'USGS:06279500': 12802828,   # Bighorn River at Kane, WY (LVEW4)
 }
 
 _REACH_CACHE: Dict[str, Optional[int]] = dict(KNOWN_REACH_IDS)
+_NWM_ZARR_CACHE: Dict[str, object] = {}
 
 
 def _disabled() -> bool:
@@ -216,6 +253,20 @@ def fetch_live_prior(site_id: str, nws_lid: Optional[str] = None,
     return pd.DataFrame({'Date': out.index, 'prior_flow': out.to_numpy(dtype=float)})
 
 
+def _open_nwm_zarr(store_root: str):
+    """Open and cache a public NOAA NWM v3.0 retrospective Zarr store on AWS S3."""
+    if store_root in _NWM_ZARR_CACHE:
+        return _NWM_ZARR_CACHE[store_root]
+    import s3fs
+    import xarray as xr
+    import zarr  # noqa: F401
+    fs = s3fs.S3FileSystem(anon=True)
+    store = s3fs.S3Map(root=store_root, s3=fs, check=False)
+    ds = xr.open_zarr(store, consolidated=True)
+    _NWM_ZARR_CACHE[store_root] = ds
+    return ds
+
+
 def fetch_historical_prior(site_id: str, start_date, end_date,
                            nws_lid: Optional[str] = None,
                            usgs_id: Optional[str] = None) -> pd.DataFrame:
@@ -228,19 +279,17 @@ def fetch_historical_prior(site_id: str, start_date, end_date,
         logger.info("OPENFLOW_DISABLE_PRIOR set -- skipping NWM historical prior for %s", site_id)
         return _empty()
     try:
-        import s3fs
-        import xarray as xr
-        import zarr  # noqa: F401
+        ds = _open_nwm_zarr('noaa-nwm-retrospective-3-0-pds/CONUS/zarr/chrtout.zarr')
     except ImportError:
         logger.info("NWM retrospective optional deps (xarray/zarr/s3fs) absent; skipping for %s", site_id)
+        return _empty()
+    except Exception as e:
+        logger.warning("Failed opening NWM v3 chrtout.zarr: %s", e)
         return _empty()
     rid = resolve_reach_id(site_id, nws_lid=nws_lid, usgs_id=usgs_id)
     if rid is None:
         return _empty()
     try:
-        fs = s3fs.S3FileSystem(anon=True)
-        store = s3fs.S3Map(root='noaa-nwm-retrospective-3-0-pds/CONUS/zarr/chrtout.zarr', s3=fs, check=False)
-        ds = xr.open_zarr(store, consolidated=True)
         start_s = pd.Timestamp(start_date).strftime('%Y-%m-%d')
         end_s = pd.Timestamp(end_date).strftime('%Y-%m-%d')
         s = (ds['streamflow'].sel(feature_id=int(rid), time=slice(start_s, end_s))
@@ -255,3 +304,39 @@ def fetch_historical_prior(site_id: str, start_date, end_date,
     except Exception as e:
         logger.warning("NWM v3 retrospective fetch failed for %s (reach %s): %s", site_id, rid, e)
         return _empty()
+
+
+def fetch_historical_nwm_groundwater(site_id: str, start_date, end_date,
+                                     nws_lid: Optional[str] = None,
+                                     usgs_id: Optional[str] = None) -> pd.DataFrame:
+    """
+    Fetch historical daily NWM v3.0 retrospective groundwater bucket storage
+    (`depth`, cm) and outflow (`outflow`, cfs) from `gwout.zarr` (1979-2023)
+    when `xarray` + `zarr` + `s3fs` are installed. Degrades cleanly to empty.
+    """
+    empty = pd.DataFrame(columns=['Date', 'nwm_gw_depth', 'nwm_gw_outflow'])
+    if _disabled():
+        return empty
+    try:
+        ds = _open_nwm_zarr('noaa-nwm-retrospective-3-0-pds/CONUS/zarr/gwout.zarr')
+    except Exception:
+        return empty
+    rid = resolve_reach_id(site_id, nws_lid=nws_lid, usgs_id=usgs_id)
+    if rid is None:
+        return empty
+    try:
+        start_s = pd.Timestamp(start_date).strftime('%Y-%m-%d')
+        end_s = pd.Timestamp(end_date).strftime('%Y-%m-%d')
+        sub = ds[['depth', 'outflow']].sel(feature_id=int(rid), time=slice(start_s, end_s))
+        daily = sub.resample(time='1D').mean().to_dataframe().reset_index()
+        if daily.empty:
+            return empty
+        out = pd.DataFrame({
+            'Date': pd.DatetimeIndex(daily['time']).normalize(),
+            'nwm_gw_depth': pd.to_numeric(daily['depth'], errors='coerce'),
+            'nwm_gw_outflow': np.maximum(pd.to_numeric(daily['outflow'], errors='coerce') * M3S_TO_CFS, 0.0),
+        }).dropna(subset=['nwm_gw_depth', 'nwm_gw_outflow'], how='all')
+        return out.sort_values('Date').reset_index(drop=True)
+    except Exception as e:
+        logger.debug("NWM v3 gwout fetch skipped for %s (reach %s): %s", site_id, rid, e)
+        return empty

@@ -158,6 +158,68 @@ def get_swe(lat, lon, start_date, end_date, huc_level=8):
     return get_swe_timeseries(triplets, start_date, end_date)
 
 
+def get_basin_swe(site_id, lat, lon, start_date, end_date, zones=None, max_stations=25):
+    """
+    Watershed-wide SNOTEL WTEQ aggregation across contributing headwater HUC8s
+    (Phase 7).
+
+    Downstream canyon/desert gauges (e.g. Green River at Jensen/Green River UT,
+    Colorado near Cisco, Royal Gorge) sit in arid HUC8s with zero SNOTEL sites,
+    while their runoff comes from alpine headwaters hundreds of km upstream.
+    When `site_id` has a `basin_zones.json` geometry, this samples up to 6
+    contributing points (prioritizing `far` and `mid` headwater zones), resolves
+    their unique HUC8 codes, collects active `:SNTL` WTEQ stations across all
+    contributing HUC8s (capped at `max_stations`), and averages them. Falls back
+    transparently to `get_swe(lat, lon, ...)` for unmapped gauges.
+    """
+    try:
+        from data import basin_zones
+        cfg = basin_zones.station_zones(site_id, zones)
+    except Exception:
+        cfg = None
+
+    pts = (cfg or {}).get('points') or []
+    if not pts:
+        return get_swe(lat, lon, start_date, end_date)
+
+    # Sample up to 6 evenly spread contributing points, favoring far/mid headwaters.
+    sample_pts = []
+    for z in ('far', 'mid', 'local'):
+        zpts = [p for p in pts if p.get('zone') == z]
+        if not zpts:
+            continue
+        k = 3 if z == 'far' else (2 if z == 'mid' else 1)
+        step = max(len(zpts) // k, 1)
+        for p in zpts[::step][:k]:
+            sample_pts.append((float(p['lat']), float(p['lon'])))
+    sample_pts.append((float(lat), float(lon)))
+
+    hucs = []
+    for plat, plon in sample_pts:
+        h = get_huc_id(plat, plon, level=8)
+        if h and h not in hucs:
+            hucs.append(h)
+
+    triplets = []
+    seen = set()
+    for h in hucs:
+        for t in get_snotel_station_triplets(h):
+            if t not in seen:
+                seen.add(t)
+                triplets.append(t)
+                if len(triplets) >= max_stations:
+                    break
+        if len(triplets) >= max_stations:
+            break
+
+    if not triplets:
+        return get_swe(lat, lon, start_date, end_date)
+
+    logger.info("Basin %s: averaging WTEQ across %d SNOTEL stations in %d contributing HUC8s",
+                site_id, len(triplets), len(hucs))
+    return get_swe_timeseries(triplets, start_date, end_date)
+
+
 def main(lat, lon, start_date=None, end_date=None, huc_level=8):
     if start_date is None:
         start_date = datetime.now() - timedelta(days=365)

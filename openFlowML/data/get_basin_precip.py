@@ -86,18 +86,47 @@ SM_WET_THRESHOLD = 0.35
 
 
 def effective_abstraction_mm(soil_moisture: Optional[float] = None,
-                             default_mm: float = ABSTRACTION_MM_PER_DAY) -> float:
+                             default_mm: float = ABSTRACTION_MM_PER_DAY,
+                             *,
+                             theta_wp: Optional[float] = None,
+                             theta_sat: Optional[float] = None,
+                             soil_frozen_frac: Optional[float] = None,
+                             burn_severity: Optional[float] = None) -> float:
     """
-    Antecedent-moisture-modulated initial abstraction (mm/day) for hourly
-    routing. Dry soil (<= 0.12 m^3/m^3) absorbs up to ~9 mm/day before
-    producing runoff; saturated soil (>= 0.35 m^3/m^3) runs off after ~1.5 mm.
-    Returns `default_mm` (5.0) when soil moisture is unavailable.
+    Antecedent-moisture-, soil-texture-, frozen-ground-, and burn-scar-modulated
+    initial abstraction (mm/day) for hourly routing.
+
+    - Dry soil absorbs up to ~9 mm/day before producing runoff; saturated soil
+      runs off after ~1.5 mm. When `theta_wp` and `theta_sat` (from Saxton &
+      Rawls pedotransfer in `station_attributes.json`) are supplied, saturation
+      uses physical effective saturation S_e instead of fixed thresholds.
+    - Impermeable frozen topsoil (`soil_frozen_frac` in [0, 1]) and hydrophobic
+      post-wildfire burn scars (`burn_severity` in [0, 1]) reduce effective
+      infiltration storage proportionally (floored at `ABSTRACTION_MIN_MM`).
+    - Returns `default_mm` (5.0) when soil moisture and modifiers are unavailable.
     """
     if soil_moisture is None or not np.isfinite(soil_moisture):
-        return float(default_mm)
-    frac = np.clip((float(soil_moisture) - SM_DRY_THRESHOLD)
-                   / (SM_WET_THRESHOLD - SM_DRY_THRESHOLD), 0.0, 1.0)
-    return float(ABSTRACTION_MAX_MM - frac * (ABSTRACTION_MAX_MM - ABSTRACTION_MIN_MM))
+        base = float(default_mm)
+    elif (theta_wp is not None and theta_sat is not None
+          and np.isfinite(theta_wp) and np.isfinite(theta_sat)
+          and float(theta_sat) > float(theta_wp) + 0.04):
+        frac = float(np.clip((float(soil_moisture) - float(theta_wp))
+                             / (float(theta_sat) - float(theta_wp)), 0.0, 1.0))
+        base = float(ABSTRACTION_MAX_MM - frac * (ABSTRACTION_MAX_MM - ABSTRACTION_MIN_MM))
+    else:
+        frac = float(np.clip((float(soil_moisture) - SM_DRY_THRESHOLD)
+                             / (SM_WET_THRESHOLD - SM_DRY_THRESHOLD), 0.0, 1.0))
+        base = float(ABSTRACTION_MAX_MM - frac * (ABSTRACTION_MAX_MM - ABSTRACTION_MIN_MM))
+
+    # Impermeable frozen ground and hydrophobic post-fire ash/soil reduce storage.
+    mult = 1.0
+    if soil_frozen_frac is not None and np.isfinite(soil_frozen_frac):
+        mult *= (1.0 - 0.5 * float(np.clip(soil_frozen_frac, 0.0, 1.0)))
+    if burn_severity is not None and np.isfinite(burn_severity):
+        mult *= (1.0 - 0.65 * float(np.clip(burn_severity, 0.0, 1.0)))
+    if mult < 1.0:
+        return float(max(base * mult, ABSTRACTION_MIN_MM * 0.5))
+    return base
 
 
 def _disabled() -> bool:
@@ -204,6 +233,46 @@ def gridmet_point_energy(lat: float, lon: float, start, end) -> pd.DataFrame:
         series_map[key] = pd.Series(vals, index=pd.DatetimeIndex(dates, name='Date'))
     df = pd.concat(series_map, axis=1, join='inner').sort_index().reset_index()
     return df[['Date', *ENERGY_COLUMNS]]
+
+
+def gridmet_basin_energy(site_id: str, lat: float, lon: float, start, end,
+                         zones: Optional[dict] = None) -> pd.DataFrame:
+    """
+    Watershed-averaged daily solar radiation (MJ/m^2/day), PET (mm/day), and
+    VPD (kPa) over `site_id`'s contributing basin from `basin_zones.json`.
+    Falls back cleanly to `gridmet_point_energy(lat, lon, ...)` when the
+    station has no basin polygon or if polygon masking fails.
+    """
+    empty = pd.DataFrame(columns=['Date', *ENERGY_COLUMNS])
+    if _energy_disabled():
+        logger.info("OPENFLOW_DISABLE_ENERGY set -- skipping gridMET energy balance")
+        return empty
+    cfg = basin_zones.station_zones(site_id, zones)
+    if cfg is None:
+        return gridmet_point_energy(lat, lon, start, end)
+    try:
+        south, north, west, east = basin_zones.bbox(cfg)
+        series_map = {}
+        basin_mask = None
+        for key in ENERGY_COLUMNS:
+            dates, la, lo, v = _gridmet_subset(key, south, north, west, east, start, end)
+            if basin_mask is None:
+                lon2d, lat2d = np.meshgrid(lo, la)
+                masks = basin_zones.grid_masks(cfg, lon2d, lat2d)
+                basin_mask = masks['local'] | masks['mid'] | masks['far']
+            if basin_mask.any():
+                vals = np.nanmean(v[:, basin_mask], axis=1)
+            else:
+                iy, ix = int(np.argmin(np.abs(la - lat))), int(np.argmin(np.abs(lo - lon)))
+                vals = np.asarray(v[:, iy, ix], dtype=float)
+            if key == 'srad':
+                vals = vals * WM2_TO_MJ_M2_DAY
+            series_map[key] = pd.Series(vals, index=pd.DatetimeIndex(dates, name='Date'))
+        df = pd.concat(series_map, axis=1, join='inner').sort_index().reset_index()
+        return df[['Date', *ENERGY_COLUMNS]]
+    except Exception as e:
+        logger.warning("Watershed gridMET energy failed for %s (%s); falling back to gauge point", site_id, e)
+        return gridmet_point_energy(lat, lon, start, end)
 
 
 def zone_means(cfg: dict, lon2d: np.ndarray, lat2d: np.ndarray, field: np.ndarray) -> Dict[str, np.ndarray]:
@@ -590,20 +659,31 @@ def routing_rain_flux(cfg: dict, grid: pd.DatetimeIndex,
                       forecast_points: Optional[Dict[int, pd.DataFrame]],
                       abstraction_mm_per_day: Optional[float] = None,
                       hourly_past: Optional[pd.Series] = None,
-                      soil_moisture: Optional[float] = None) -> Tuple[np.ndarray, dict]:
+                      soil_moisture: Optional[float] = None,
+                      *,
+                      theta_wp: Optional[float] = None,
+                      theta_sat: Optional[float] = None,
+                      soil_frozen_frac: Optional[float] = None,
+                      burn_severity: Optional[float] = None) -> Tuple[np.ndarray, dict]:
     """
     Hourly EFFECTIVE rain on the ungauged area as a volumetric flux (cfs) on
     `grid` (UTC): uses true hourly observed rain (`hourly_past`, rescaled to
     preserve each observed day's ungauged basin total when available) rather
     than smearing daily rain flat across 24 h, then the NWS hourly forecast.
     Each UTC day's rain is reduced by the effective initial abstraction
-    (soil-moisture-modulated when `soil_moisture` is provided and
+    (soil-moisture-, texture-, frozen-ground-, and burn-severity-modulated when
     `abstraction_mm_per_day` is None, else `ABSTRACTION_MM_PER_DAY`), floored
     at 0. Hours with no source are 0 and counted in info['missing_hours'].
     """
     area = float((cfg.get('ungauged') or {}).get('area_km2', 0.0))
     eff_abs = (float(abstraction_mm_per_day) if abstraction_mm_per_day is not None
-               else effective_abstraction_mm(soil_moisture))
+               else effective_abstraction_mm(
+                   soil_moisture,
+                   theta_wp=theta_wp,
+                   theta_sat=theta_sat,
+                   soil_frozen_frac=soil_frozen_frac,
+                   burn_severity=burn_severity,
+               ))
     rate = pd.Series(np.nan, index=grid)
     sources = []
     hp = None
@@ -654,6 +734,8 @@ def routing_rain_flux(cfg: dict, grid: pd.DatetimeIndex,
                   'abstraction_mm_per_day': round(eff_abs, 2),
                   'abstraction_mm': round(eff_abs, 2),
                   'soil_moisture': round(float(soil_moisture), 4) if soil_moisture is not None else None,
+                  'soil_frozen_frac': round(float(soil_frozen_frac), 3) if soil_frozen_frac is not None else None,
+                  'burn_severity': round(float(burn_severity), 4) if burn_severity is not None else None,
                   'rate_mm_per_hour': rate}
 
 

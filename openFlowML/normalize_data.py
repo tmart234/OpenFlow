@@ -39,19 +39,24 @@ BASIN_PRECIP_COLUMNS = list(windowing.BASIN_PRECIP_FEATURES)
 ENERGY_COLUMNS = list(windowing.ENERGY_FEATURES)
 INTENSITY_COLUMNS = list(windowing.INTENSITY_FEATURES)
 HYDRO_SM_COLUMNS = list(windowing.HYDRO_SM_FEATURES)
+DEEP_SOIL_COLUMNS = list(windowing.DEEP_SOIL_FEATURES)
 GRIDDED_SWE_COLUMNS = list(windowing.GRIDDED_SWE_FEATURES)
+HYDRO_STATE_COLUMNS = list(windowing.HYDRO_STATE_FEATURES)
+GROUNDWATER_COLUMNS = list(windowing.GROUNDWATER_FEATURES)
 OPTIONAL_NUMERIC = ['SWE', 'soil_moisture', 'drought_index',
                     'reservoir_storage', 'reservoir_release',
                     'precipitation', 'upstream_flow', *BASIN_PRECIP_COLUMNS,
                     *ENERGY_COLUMNS, *INTENSITY_COLUMNS, *HYDRO_SM_COLUMNS,
-                    *GRIDDED_SWE_COLUMNS, 'prior_flow']
+                    *DEEP_SOIL_COLUMNS, *GRIDDED_SWE_COLUMNS,
+                    *HYDRO_STATE_COLUMNS, *GROUNDWATER_COLUMNS, 'prior_flow']
 # Binary indicator columns: included as model inputs but NOT z-scored. Scaling
 # a 0/1 indicator destroys the semantics (the model needs to see 0 vs 1 as
 # distinct cases, not as samples from a centered normal).
 INDICATOR_COLUMNS = ['sm_observed', 'reservoir_observed', 'upstream_observed',
                      'basin_precip_observed', 'energy_observed',
                      'precip_intensity_observed', 'hydro_sm_observed',
-                     'gridded_swe_observed', 'prior_observed']
+                     'deep_soil_observed', 'gridded_swe_observed',
+                     'gw_observed', 'prior_observed']
 # Columns whose scaler is fit ONLY on rows where the paired indicator is 1,
 # and whose unobserved rows are set to 0.0 (the observed mean) after scaling.
 SCALER_FIT_MASKS = {
@@ -63,20 +68,23 @@ SCALER_FIT_MASKS = {
     **{c: 'energy_observed' for c in ENERGY_COLUMNS},
     **{c: 'precip_intensity_observed' for c in INTENSITY_COLUMNS},
     **{c: 'hydro_sm_observed' for c in HYDRO_SM_COLUMNS},
+    **{c: 'deep_soil_observed' for c in DEEP_SOIL_COLUMNS},
     **{c: 'gridded_swe_observed' for c in GRIDDED_SWE_COLUMNS},
+    'gw_storage_index': 'gw_observed',
     'prior_flow': 'prior_observed',
 }
 # Per-station metadata ints passed through unscaled (not model features).
 PASSTHROUGH_INT_COLUMNS = ['upstream_known_days']
 NUMERIC_COLUMNS = CORE_REQUIRED + OPTIONAL_NUMERIC
-# Streamflow and precipitation intensities are heavy-tailed -> log1p before z-score.
-# Temperature, radiation/PET/VPD, SWE, delta_swe, soil moisture stay linear.
+# Streamflow, baseflow, and precipitation intensities are heavy-tailed -> log1p
+# before z-score. Temperature, radiation/PET/VPD, SWE, delta_swe, soil moisture,
+# recession slopes, water balances, and GW anomalies stay linear.
 LOG_TRANSFORM_COLUMNS = {'Min Flow', 'Max Flow', 'precipitation', 'upstream_flow',
                          *BASIN_PRECIP_COLUMNS, 'precip_max1h', 'precip_max3h',
-                         'prior_flow'}
+                         'baseflow_q', 'api_30', 'prior_flow'}
 # 1 cfs = 0.028316846592 m^3/s -> * 86400 s/day / 1e6 m^2/km^2 * 1000 mm/m
 CFS_TO_MM_DAY_PER_KM2 = 2.446575545
-SPECIFIC_DISCHARGE_COLUMNS = ('Min Flow', 'Max Flow', 'upstream_flow', 'prior_flow')
+SPECIFIC_DISCHARGE_COLUMNS = ('Min Flow', 'Max Flow', 'upstream_flow', 'prior_flow', 'baseflow_q')
 
 
 def cfs_to_specific(q_cfs, area_km2: float):

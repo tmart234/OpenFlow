@@ -77,6 +77,7 @@ def cross_validate(data: pd.DataFrame, scalers: dict, num_stations: int, num_bas
     if mode not in ('water-year', 'leave-basin-out'):
         raise ValueError(f"Unsupported CV mode {mode!r}; expected 'water-year' or 'leave-basin-out'")
 
+    train.configure_compute()
     station_attrs = bsa.load_station_attributes()
     use_static = bool(train.USE_STATIC_ATTRIBUTES and any(
         isinstance(station_attrs.get(s), dict) for s in data['site_id'].unique()))
@@ -104,6 +105,22 @@ def cross_validate(data: pd.DataFrame, scalers: dict, num_stations: int, num_bas
             except Exception as e:
                 logger.warning("Reforecast table skipped in CV: %s", e)
 
+    disabled_sources = sorted(
+        name for name in ('SMAP', 'DROUGHT', 'RESERVOIR', 'UPSTREAM', 'BASIN_PRECIP',
+                          'ENERGY', 'HYDRO_FORCING', 'GRIDDED_SWE', 'GROUNDWATER', 'PRIOR')
+        if os.getenv(f'OPENFLOW_DISABLE_{name}', '').strip() in ('1', 'true', 'True'))
+    active_enc_features = list(windowing.ENCODER_FEATURES)
+    active_dec_features = list(windowing.DECODER_FEATURES)
+    if train.PRUNE_DEAD_FEATURES:
+        active_enc_features, active_dec_features, _ = windowing.prune_dead_features(
+            active_enc_features, active_dec_features,
+            scalers=scalers, disabled_sources=disabled_sources,
+            real_forecast_training=bool(forecast_table is not None and not forecast_table.empty),
+        )
+    seasonal_features = list(windowing.SEASONAL_FEATURES) if train.USE_SEASONAL_ENCODER else None
+    n_seas_steps = windowing.SEASONAL_STEPS if seasonal_features else 0
+    n_seas_feats = len(seasonal_features) if seasonal_features else 0
+
     all_sites = sorted(data['site_id'].dropna().unique())
     base_static = None
     if use_static:
@@ -112,7 +129,9 @@ def cross_validate(data: pd.DataFrame, scalers: dict, num_stations: int, num_bas
 
     base_samples = windowing.build_windows(
         data, windowing.ENCODER_DAYS, windowing.DECODER_DAYS,
-        scalers=scalers, forecast_table=forecast_table, static_vectors=base_static)
+        scalers=scalers, forecast_table=forecast_table, static_vectors=base_static,
+        encoder_features=active_enc_features, decoder_features=active_dec_features,
+        seasonal_features=seasonal_features)
     if mode == 'leave-basin-out':
         base_splits = windowing.leave_basin_out_folds(base_samples, n_folds=folds)
     else:
@@ -154,7 +173,9 @@ def cross_validate(data: pd.DataFrame, scalers: dict, num_stations: int, num_bas
             fold_samples = windowing.build_windows(
                 fold_df, windowing.ENCODER_DAYS, windowing.DECODER_DAYS,
                 scalers=fold_scalers, forecast_table=forecast_table,
-                static_vectors=fold_static)
+                static_vectors=fold_static,
+                encoder_features=active_enc_features, decoder_features=active_dec_features,
+                seasonal_features=seasonal_features)
             fold_split = (windowing.leave_basin_out_folds(fold_samples, n_folds=folds)[k]
                           if mode == 'leave-basin-out'
                           else windowing.water_year_folds(fold_samples, folds)[k])
@@ -162,7 +183,9 @@ def cross_validate(data: pd.DataFrame, scalers: dict, num_stations: int, num_bas
             fold_samples = windowing.build_windows(
                 data, windowing.ENCODER_DAYS, windowing.DECODER_DAYS,
                 scalers=fold_scalers, forecast_table=forecast_table,
-                static_vectors=fold_static)
+                static_vectors=fold_static,
+                encoder_features=active_enc_features, decoder_features=active_dec_features,
+                seasonal_features=seasonal_features)
             fold_split = windowing.leave_basin_out_folds(fold_samples, n_folds=folds)[k]
 
         if mode == 'leave-basin-out':
@@ -182,7 +205,9 @@ def cross_validate(data: pd.DataFrame, scalers: dict, num_stations: int, num_bas
             (tr_x, tr_y, train.sample_weights(tr_x, tr_y)),
             (va_x, va_y, train.sample_weights(va_x, va_y)),
             size=members, seed=train.SEED + 100 * k,
-            static_features=n_static)
+            static_features=n_static,
+            encoder_features=active_enc_features, decoder_features=active_dec_features,
+            seasonal_steps=n_seas_steps, seasonal_features=n_seas_feats)
         net = model_mod.average_ensemble(nets)
         if model_mod.has_band(net):
             model_mod.calibrate_band(net, va_x, va_y, train.QUANTILES)
@@ -213,6 +238,7 @@ def cross_validate(data: pd.DataFrame, scalers: dict, num_stations: int, num_bas
             'n_folds': len(base_splits), 'members_per_fold': members, 'windows': total_windows,
             'flow_units': 'mm_day' if station_areas_km2 else 'cfs',
             'static_attributes': use_static,
+            'seasonal_encoder': bool(seasonal_features),
             'settings': {k: v for k, v in sorted(os.environ.items()) if k.startswith('OPENFLOW_')}}
 
 
@@ -319,4 +345,13 @@ def main(argv=None) -> int:
 
 if __name__ == '__main__':
     logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
+    try:
+        import config as openflow_config
+        import train as train_mod
+        _prof = openflow_config.apply_profile_defaults()
+        if _prof:
+            logger.info("Loaded OpenFlow config profile '%s' (openflow_config.json)", _prof.get('profile'))
+        train_mod._reload_env_settings()
+    except Exception as _e:
+        logger.debug("Config profile defaults skipped in crossval: %s", _e)
     raise SystemExit(main())

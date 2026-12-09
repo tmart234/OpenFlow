@@ -107,6 +107,17 @@ FALLBACK_COORDS = {
     'DWR:ARKCANCO':  {'lat': 38.4336240, 'lon': -105.2577840},
     'DWR:CONMOGCO':  {'lat': 37.0539540, 'lon': -106.1871450},
     'USGS:06719505': {'lat': 39.7530556, 'lon': -105.2347222},
+    'DWR:CLAFTCCO':  {'lat': 40.6644262, 'lon': -105.2244271},
+    'USGS:09260050': {'lat': 40.4516175, 'lon': -108.5251294},
+    'USGS:09361500': {'lat': 37.2791670, 'lon': -107.8797220},
+    'USGS:09188500': {'lat': 43.0190833, 'lon': -110.1188611},
+    'USGS:09234500': {'lat': 40.9082930, 'lon': -109.4229140},
+    'USGS:09261000': {'lat': 40.4087194, 'lon': -109.2352361},
+    'USGS:09315000': {'lat': 38.9888694, 'lon': -110.1503556},
+    'USGS:09180500': {'lat': 38.8105409, 'lon': -109.2934493},
+    'USGS:13022500': {'lat': 43.1961111, 'lon': -110.8894444},
+    'USGS:06627000': {'lat': 41.4549496, 'lon': -106.8050863},
+    'USGS:09379500': {'lat': 37.1506780, 'lon': -109.8666890},
 }
 
 
@@ -299,7 +310,7 @@ def _mirror_disabled_sources(cfg_tc: dict, scalers: Optional[dict] = None) -> No
     then counts as off unless Earthdata credentials are present (it cannot be
     fetched without them). Also disables any optional source whose scaler is
     the constant-zero signature (mean == 0.0, scale == 1.0), and skips new
-    Phase 1-3 fetches when loading a legacy release whose schema omits them.
+    Phase 1-7 fetches when loading a legacy release whose schema omits them.
     """
     disabled = cfg_tc.get('disabled_sources')
     if disabled is None:
@@ -321,6 +332,8 @@ def _mirror_disabled_sources(cfg_tc: dict, scalers: Optional[dict] = None) -> No
             disabled.add('HYDRO_FORCING')
         if _is_dead('swe_mid') and _is_dead('swe_high'):
             disabled.add('GRIDDED_SWE')
+        if _is_dead('gw_storage_index'):
+            disabled.add('GROUNDWATER')
         if _is_dead('prior_flow'):
             disabled.add('PRIOR')
     enc_cols = cfg_tc.get('encoder_features')
@@ -333,6 +346,8 @@ def _mirror_disabled_sources(cfg_tc: dict, scalers: Optional[dict] = None) -> No
             disabled.add('HYDRO_FORCING')
         if not (all_cols & set(windowing.GRIDDED_SWE_FEATURES)):
             disabled.add('GRIDDED_SWE')
+        if 'gw_storage_index' not in all_cols:
+            disabled.add('GROUNDWATER')
         if 'prior_flow' not in all_cols:
             disabled.add('PRIOR')
     for name in sorted(disabled):
@@ -341,9 +356,9 @@ def _mirror_disabled_sources(cfg_tc: dict, scalers: Optional[dict] = None) -> No
 
 def prepare_inputs(site_id: str, art: dict, today=None, tz: Optional[str] = None) -> dict:
     """
-    Build the five model inputs for `site_id` as of `today` (local date).
-    Schema-driven from `art['training_config']` so both legacy releases
-    (e.g. model-219) and Phase 1-3 models run seamlessly.
+    Build the model inputs for `site_id` as of `today` (local date).
+    Schema-driven from `art['training_config']` so legacy releases, Phase 1-5
+    models, and Phase 7-8 Dual-Clock models all run seamlessly.
     Returns {'inputs', 'anchor', 'dates', 'info'}; no TensorFlow needed.
     """
     cfg_tc = art['training_config']
@@ -351,13 +366,16 @@ def prepare_inputs(site_id: str, art: dict, today=None, tz: Optional[str] = None
     enc_cols = list(cfg_tc.get('encoder_features') or windowing.ENCODER_FEATURES)
     dec_cols = list(cfg_tc.get('decoder_features') or windowing.DECODER_FEATURES)
     target_cols = list(cfg_tc.get('target_features') or windowing.TARGET_FEATURES)
-    all_model_cols = set(enc_cols) | set(dec_cols)
+    seasonal_feats = list(cfg_tc.get('seasonal_features') or [])
+    seas_steps = int(cfg_tc.get('seasonal_steps') or windowing.SEASONAL_STEPS)
+    seas_block = int(cfg_tc.get('seasonal_block_days') or windowing.SEASONAL_BLOCK_DAYS)
+    all_model_cols = set(enc_cols) | set(dec_cols) | set(seasonal_feats)
 
     # Save/restore env vars for optional sources so alternating legacy and
     # new models within one process never leaks disable flags across calls.
     saved_env = {f'OPENFLOW_DISABLE_{k}': os.environ.get(f'OPENFLOW_DISABLE_{k}')
                  for k in ('SMAP', 'DROUGHT', 'RESERVOIR', 'UPSTREAM', 'BASIN_PRECIP',
-                           'ENERGY', 'HYDRO_FORCING', 'GRIDDED_SWE', 'PRIOR')}
+                           'ENERGY', 'HYDRO_FORCING', 'GRIDDED_SWE', 'GROUNDWATER', 'PRIOR')}
     _mirror_disabled_sources(cfg_tc, scalers)
     try:
         enc_days, dec_days = cfg_tc['encoder_days'], cfg_tc['decoder_days']
@@ -365,7 +383,8 @@ def prepare_inputs(site_id: str, art: dict, today=None, tz: Optional[str] = None
         tz = tz or (reg or {}).get('timezone', 'America/Denver')
         now = pd.Timestamp.now(tz=tz) if today is None else pd.Timestamp(today)
         today = (now.tz_convert(tz).tz_localize(None) if now.tzinfo else now).normalize()
-        start = today - pd.Timedelta(days=enc_days + HISTORY_PAD_DAYS)
+        hist_days = max(enc_days, seas_steps * seas_block) if seasonal_feats else enc_days
+        start = today - pd.Timedelta(days=hist_days + HISTORY_PAD_DAYS)
         prefix, sid = site_id.split(':', 1)
         coords = _coords(site_id)
 
@@ -430,7 +449,8 @@ def prepare_inputs(site_id: str, art: dict, today=None, tz: Optional[str] = None
             energy_data=fetched.get('energy_data'),
             hydro_data=fetched.get('hydro_data'),
             gridded_swe_data=fetched.get('gridded_swe_data'),
-            prior_data=prior_live if not prior_live.empty else fetched.get('prior_data'))
+            prior_data=prior_live if not prior_live.empty else fetched.get('prior_data'),
+            gw_data=fetched.get('gw_data'))
         if merged.empty:
             raise InferenceError(f"no usable merged rows for {site_id}")
         merged['Date'] = pd.to_datetime(merged['Date'])
@@ -502,14 +522,6 @@ def prepare_inputs(site_id: str, art: dict, today=None, tz: Optional[str] = None
             dec['prior_flow'] = np.nan
             dec['prior_observed'] = 0
 
-        # Scale exactly like training.
-        frame = pd.concat([tail, dec], ignore_index=True)
-        frame = normalize_data.add_day_of_year_features(frame)
-        for c in ('upstream_flow', 'prior_flow', *get_basin_precip.FEATURE_COLUMNS,
-                  *windowing.ENERGY_FEATURES, *windowing.INTENSITY_FEATURES):
-            if c in frame.columns:
-                frame[c] = pd.to_numeric(frame[c], errors='coerce')
-
         from data import build_station_attributes as bsa
         station_attrs = art.get('station_attributes') or {}
         flow_units = cfg_tc.get('flow_units', 'cfs')
@@ -518,25 +530,35 @@ def prepare_inputs(site_id: str, art: dict, today=None, tz: Optional[str] = None
             area_km2 = float(cfg_tc['station_areas_km2'][site_id])
         if not area_km2:
             area_km2 = bsa.station_area_km2(site_id, station_attrs)
-        if flow_units == 'mm_day':
-            if not area_km2 or area_km2 <= 0.0:
-                raise InferenceError(f"Model expects specific discharge (mm/day) but area_km2 missing for {site_id}")
-            for col in normalize_data.SPECIFIC_DISCHARGE_COLUMNS:
-                if col in frame.columns:
-                    frame[col] = normalize_data.cfs_to_specific(
-                        pd.to_numeric(frame[col], errors='coerce').to_numpy(dtype=float), area_km2)
+        if flow_units == 'mm_day' and (not area_km2 or area_km2 <= 0.0):
+            raise InferenceError(f"Model expects specific discharge (mm/day) but area_km2 missing for {site_id}")
 
-        frame = normalize_data.apply_scalers(frame, scalers)
-        # Any optional Phase 1-3 column absent from scalers stays neutral 0.0.
-        for col in windowing.OPTIONAL_DATASET_FEATURES:
-            if col in frame.columns and col not in scalers and not col.endswith('_observed'):
-                frame[col] = 0.0
-                ind = normalize_data.SCALER_FIT_MASKS.get(col)
-                if ind and ind in frame.columns:
-                    frame[ind] = 0
-        for col, ind in normalize_data.SCALER_FIT_MASKS.items():
-            if col in frame and ind in frame:
-                frame.loc[frame[ind].fillna(0) == 0, col] = 0.0
+        def _scale_frame(df_in: pd.DataFrame) -> pd.DataFrame:
+            f = normalize_data.add_day_of_year_features(df_in.copy())
+            for c in ('upstream_flow', 'prior_flow', *get_basin_precip.FEATURE_COLUMNS,
+                      *windowing.ENERGY_FEATURES, *windowing.INTENSITY_FEATURES):
+                if c in f.columns:
+                    f[c] = pd.to_numeric(f[c], errors='coerce')
+            if flow_units == 'mm_day':
+                for col in normalize_data.SPECIFIC_DISCHARGE_COLUMNS:
+                    if col in f.columns:
+                        f[col] = normalize_data.cfs_to_specific(
+                            pd.to_numeric(f[col], errors='coerce').to_numpy(dtype=float), area_km2)
+            f = normalize_data.apply_scalers(f, scalers)
+            # Any optional Phase 1-7 column absent from scalers stays neutral 0.0.
+            for col in windowing.OPTIONAL_DATASET_FEATURES:
+                if col in f.columns and col not in scalers and not col.endswith('_observed'):
+                    f[col] = 0.0
+                    ind = normalize_data.SCALER_FIT_MASKS.get(col)
+                    if ind and ind in f.columns:
+                        f[ind] = 0
+            for col, ind in normalize_data.SCALER_FIT_MASKS.items():
+                if col in f and ind in f:
+                    f.loc[f[ind].fillna(0) == 0, col] = 0.0
+            return f
+
+        # Scale exactly like training.
+        frame = _scale_frame(pd.concat([tail, dec], ignore_index=True))
         enc = frame.iloc[:enc_days]
         decf = frame.iloc[enc_days:].reset_index(drop=True)
 
@@ -652,6 +674,15 @@ def prepare_inputs(site_id: str, art: dict, today=None, tz: Optional[str] = None
             svec = bsa.station_static_vector(
                 site_id, station_attrs, cfg_tc.get('static_scalers'), static_feats)
             inputs['static_input'] = svec[None].astype('float32')
+        if seasonal_feats:
+            hist_full = pd.concat([merged.iloc[:-enc_days], tail], ignore_index=True)
+            hist_scaled = _scale_frame(hist_full)
+            seas_mat = hist_scaled.reindex(columns=seasonal_feats, fill_value=0.0).to_numpy(dtype=float)
+            seas_X = windowing.build_seasonal_blocks(
+                seas_mat, len(seas_mat) - 1, steps=seas_steps, block_days=seas_block)
+            if not np.isfinite(seas_X).all():
+                raise InferenceError(f"non-finite seasonal_input for {site_id}")
+            inputs['seasonal_input'] = seas_X[None].astype('float32')
         info = {'anchor': str(anchor.date()), 'today': str(today.date()),
                 'station_idx': station_idx, 'basin_idx': basin_idx,
                 'trained_station': station_idx > 0, 'bridged_weather_days': bridged,

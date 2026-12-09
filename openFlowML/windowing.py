@@ -52,9 +52,25 @@ BASIN_PRECIP_FEATURES = ['rain_local', 'rain_mid', 'rain_far',
 ENERGY_FEATURES = ['srad', 'pet', 'vpd']
 INTENSITY_FEATURES = ['precip_max1h', 'precip_max3h', 'precip_wet_hours']
 HYDRO_SM_FEATURES = ['sm_surface', 'sm_rootzone']
+DEEP_SOIL_FEATURES = ['sm_deep', 'soil_temp_surf', 'soil_frozen_frac']
 GRIDDED_SWE_FEATURES = ['swe_low', 'swe_mid', 'swe_high',
                         'delta_swe_mid', 'delta_swe_high']
+HYDRO_STATE_FEATURES = [
+    'baseflow_q', 'quickflow_frac', 'recession_7d', 'recession_30d',
+    'api_30', 'wb_90d', 'wb_365d', 'sm_effective_sat', 'sm_sat_deficit_mm',
+    'burn_severity_index',
+]
+GROUNDWATER_FEATURES = ['gw_storage_index']
 ENSEMBLE_SPREAD_FEATURES = ['precip_ens_std', 'precip_ens_p90', 'temp_ens_std']
+
+# Phase 8 Dual-Clock Seasonal Encoder: 36 x 10-day causal block means (~360 days)
+# giving the encoder full water-year snowpack, aquifer, and soil carryover context.
+SEASONAL_STEPS = 36
+SEASONAL_BLOCK_DAYS = 10
+SEASONAL_FEATURES = [
+    'Min Flow', 'Max Flow', 'TMIN', 'TMAX', 'precipitation',
+    'SWE', 'sm_rootzone', 'sm_deep', 'baseflow_q', 'wb_90d',
+]
 
 ENCODER_FEATURES = ['Min Flow', 'Max Flow', 'TMIN', 'TMAX', 'precipitation',
                     'SWE', 'soil_moisture', 'sm_observed',
@@ -65,7 +81,10 @@ ENCODER_FEATURES = ['Min Flow', 'Max Flow', 'TMIN', 'TMAX', 'precipitation',
                     *ENERGY_FEATURES, 'energy_observed',
                     *INTENSITY_FEATURES, 'precip_intensity_observed',
                     *HYDRO_SM_FEATURES, 'hydro_sm_observed',
+                    *DEEP_SOIL_FEATURES, 'deep_soil_observed',
                     *GRIDDED_SWE_FEATURES, 'gridded_swe_observed',
+                    *HYDRO_STATE_FEATURES,
+                    *GROUNDWATER_FEATURES, 'gw_observed',
                     'prior_flow', 'prior_observed',
                     'doy_sin', 'doy_cos']
 # Decoder window: ONLY features available at forecast time. No flow (that's
@@ -115,14 +134,17 @@ WINDOW_BUILT_DECODER_FEATURES = [
     'forcing_is_forecast', 'lead_day_norm',
     'prior_known', 'prior_change',
 ]
-# Phase 1-3 auxiliary dataset columns that default cleanly to 0.0 when absent
+# Phase 1-7 auxiliary dataset columns that default cleanly to 0.0 when absent
 # from legacy datasets or minimal synthetic fixtures (Phase 0 columns remain
 # strictly required).
 OPTIONAL_DATASET_FEATURES = [
     *ENERGY_FEATURES, 'energy_observed',
     *INTENSITY_FEATURES, 'precip_intensity_observed',
     *HYDRO_SM_FEATURES, 'hydro_sm_observed',
+    *DEEP_SOIL_FEATURES, 'deep_soil_observed',
     *GRIDDED_SWE_FEATURES, 'gridded_swe_observed',
+    *HYDRO_STATE_FEATURES,
+    *GROUNDWATER_FEATURES, 'gw_observed',
     'prior_flow', 'prior_observed',
 ]
 BASIN_PRECIP_KNOWN_DAYS = 7
@@ -155,7 +177,8 @@ class WindowedSample:
     basin_idx: int
     site_id: str
     anchor_date: pd.Timestamp       # first day of the encoder window
-    static_X: Optional[np.ndarray] = None  # optional (|static_features|,) Phase 5 attributes
+    static_X: Optional[np.ndarray] = None    # optional (|static_features|,) Phase 5 attributes
+    seasonal_X: Optional[np.ndarray] = None  # optional (seasonal_steps, |seasonal_features|) Phase 8 Dual-Clock
 
 
 def upstream_decoder_window(future_values: np.ndarray,
@@ -375,6 +398,113 @@ def apply_reforecast_to_window(dec: np.ndarray, issue_date: pd.Timestamp,
     return dec
 
 
+# Core columns that dead-channel pruning never removes.
+_PRUNE_PROTECTED = {
+    'Min Flow', 'Max Flow', 'TMIN', 'TMAX', 'precipitation',
+    'doy_sin', 'doy_cos', 'lead_day_norm',
+}
+
+# Mapping from OPENFLOW_DISABLE_<SOURCE> tokens to the columns owned by that source.
+_SOURCE_COLUMN_GROUPS = {
+    'SMAP': ('soil_moisture', 'sm_observed'),
+    'DROUGHT': ('drought_index',),
+    'RESERVOIR': ('reservoir_storage', 'reservoir_release', 'reservoir_observed'),
+    'UPSTREAM': ('upstream_flow', 'upstream_observed', 'upstream_known', 'upstream_change'),
+    'BASIN_PRECIP': (*BASIN_PRECIP_FEATURES, 'basin_precip_observed', 'basin_precip_known'),
+    'ENERGY': (*ENERGY_FEATURES, 'energy_observed', 'energy_known'),
+    'HYDRO_FORCING': (*INTENSITY_FEATURES, 'precip_intensity_observed', 'precip_intensity_known',
+                      *HYDRO_SM_FEATURES, 'hydro_sm_observed',
+                      *DEEP_SOIL_FEATURES, 'deep_soil_observed'),
+    'GRIDDED_SWE': (*GRIDDED_SWE_FEATURES, 'gridded_swe_observed'),
+    'GROUNDWATER': (*GROUNDWATER_FEATURES, 'gw_observed'),
+    'PRIOR': ('prior_flow', 'prior_observed', 'prior_known', 'prior_change'),
+}
+
+# Paired indicators/window flags dropped whenever ALL numeric columns in a group are dead.
+_NUMERIC_GROUP_AUX = (
+    (('soil_moisture',), ('sm_observed',)),
+    (('reservoir_storage', 'reservoir_release'), ('reservoir_observed',)),
+    (('upstream_flow',), ('upstream_observed', 'upstream_known', 'upstream_change')),
+    (tuple(BASIN_PRECIP_FEATURES), ('basin_precip_observed', 'basin_precip_known')),
+    (tuple(ENERGY_FEATURES), ('energy_observed', 'energy_known')),
+    (tuple(INTENSITY_FEATURES), ('precip_intensity_observed', 'precip_intensity_known')),
+    (tuple(HYDRO_SM_FEATURES), ('hydro_sm_observed',)),
+    (tuple(DEEP_SOIL_FEATURES), ('deep_soil_observed',)),
+    (tuple(GRIDDED_SWE_FEATURES), ('gridded_swe_observed',)),
+    (tuple(GROUNDWATER_FEATURES), ('gw_observed',)),
+    (('prior_flow',), ('prior_observed', 'prior_known', 'prior_change')),
+)
+
+
+def prune_dead_features(encoder_features: List[str],
+                        decoder_features: List[str],
+                        scalers: Optional[dict] = None,
+                        disabled_sources: Optional[List[str]] = None,
+                        real_forecast_training: bool = True) -> Tuple[List[str], List[str], List[str]]:
+    """
+    Phase 6 dead-channel pruning: remove constant-zero (mean == 0.0, scale == 1.0)
+    or explicitly disabled feature groups from encoder & decoder feature lists
+    before building windows / compiling the model so LSTMs never waste weights
+    or risk train/inference drift on dead channels.
+
+    Returns `(pruned_encoder_features, pruned_decoder_features, dropped_features)`.
+    """
+    drop = set()
+    for src in (disabled_sources or ()):
+        drop.update(_SOURCE_COLUMN_GROUPS.get(str(src).upper(), ()))
+
+    if not real_forecast_training:
+        drop.update(ENSEMBLE_SPREAD_FEATURES)
+        drop.update(('ens_spread_known', 'forcing_is_forecast'))
+
+    if scalers:
+        def _dead(col: str) -> bool:
+            if col in _PRUNE_PROTECTED:
+                return False
+            p = scalers.get(col)
+            if not isinstance(p, dict):
+                return False
+            return float(p.get('mean', 1.0)) == 0.0 and float(p.get('scale', 0.0)) == 1.0
+
+        for col in set(encoder_features) | set(decoder_features):
+            if _dead(col):
+                drop.add(col)
+
+        for num_cols, aux_cols in _NUMERIC_GROUP_AUX:
+            if all(c in drop for c in num_cols):
+                drop.update(aux_cols)
+
+    drop -= _PRUNE_PROTECTED
+    pruned_enc = [c for c in encoder_features if c not in drop]
+    pruned_dec = [c for c in decoder_features if c not in drop]
+    dropped = sorted((set(encoder_features) | set(decoder_features)) - (set(pruned_enc) | set(pruned_dec)))
+    return pruned_enc, pruned_dec, dropped
+
+
+def build_seasonal_blocks(mat: np.ndarray, end_idx: int,
+                          steps: int = SEASONAL_STEPS,
+                          block_days: int = SEASONAL_BLOCK_DAYS) -> np.ndarray:
+    """
+    Phase 8 Dual-Clock causal seasonal summary: pool `mat` `(N_days, F_s)` into
+    `steps` contiguous `block_days`-day mean blocks ending at `end_idx`
+    (inclusive, covering `steps * block_days` days = ~1 water year).
+
+    Early windows near the start of a station's record are causally edge-padded
+    from available leading rows (zero future leakage, zero dropped windows).
+    """
+    n_cols = mat.shape[1]
+    out = np.empty((steps, n_cols), dtype='float32')
+    for b in range(steps):
+        hi = end_idx - (steps - 1 - b) * block_days
+        lo = hi - block_days + 1
+        if hi < 0:
+            out[b] = mat[0]
+        else:
+            seg = mat[max(0, lo):hi + 1]
+            out[b] = np.nanmean(seg, axis=0)
+    return out
+
+
 @dataclass
 class SplitWindows:
     train: List[WindowedSample]
@@ -388,7 +518,12 @@ def _build_windows_for_station(station_df: pd.DataFrame,
                                scalers: Optional[dict] = None,
                                hold_upstream_beyond_known: bool = True,
                                forecast_table: Optional[pd.DataFrame] = None,
-                               static_vector: Optional[np.ndarray] = None) -> List[WindowedSample]:
+                               static_vector: Optional[np.ndarray] = None,
+                               encoder_features: Optional[List[str]] = None,
+                               decoder_features: Optional[List[str]] = None,
+                               seasonal_features: Optional[List[str]] = None,
+                               seasonal_steps: int = SEASONAL_STEPS,
+                               seasonal_block_days: int = SEASONAL_BLOCK_DAYS) -> List[WindowedSample]:
     """
     Slide windows over a single station's contiguous daily series.
 
@@ -401,7 +536,11 @@ def _build_windows_for_station(station_df: pd.DataFrame,
     if len(df) < total:
         return samples
 
-    # Default absent Phase 1-3 optional dataset columns to 0.0 (unobserved).
+    enc_features = list(encoder_features) if encoder_features is not None else list(ENCODER_FEATURES)
+    dec_features = list(decoder_features) if decoder_features is not None else list(DECODER_FEATURES)
+    seas_features = list(seasonal_features) if seasonal_features else None
+
+    # Default absent Phase 1-7 optional dataset columns to 0.0 (unobserved).
     for col in OPTIONAL_DATASET_FEATURES:
         if col not in df.columns:
             df[col] = 0.0
@@ -411,43 +550,64 @@ def _build_windows_for_station(station_df: pd.DataFrame,
     # hole; we use this to reject any window straddling that hole.
     day_gaps = np.diff(dates).astype('timedelta64[D]').astype(int)
 
-    enc_matrix = df[ENCODER_FEATURES].to_numpy(dtype=float)
-    dec_frame = df.reindex(columns=DECODER_FEATURES)
+    enc_matrix = df[enc_features].to_numpy(dtype=float)
+    dec_frame = df.reindex(columns=dec_features)
     for col in WINDOW_BUILT_DECODER_FEATURES:
-        dec_frame[col] = 0.0
+        if col in dec_frame.columns:
+            dec_frame[col] = 0.0
     dec_matrix = dec_frame.to_numpy(dtype=float)
-    up_values = df['upstream_flow'].to_numpy(dtype=float)
-    up_observed = df['upstream_observed'].to_numpy(dtype=float)
-    known_days = (int(df[UPSTREAM_KNOWN_DAYS_COLUMN].iloc[0])
-                  if UPSTREAM_KNOWN_DAYS_COLUMN in df.columns else 0)
-    dec_up_col = DECODER_FEATURES.index('upstream_flow')
-    dec_known_col = DECODER_FEATURES.index('upstream_known')
-    dec_change_col = DECODER_FEATURES.index('upstream_change')
-    bp_cols = [DECODER_FEATURES.index(c) for c in BASIN_PRECIP_FEATURES]
-    bp_known_col = DECODER_FEATURES.index('basin_precip_known')
-    bp_observed = df['basin_precip_observed'].to_numpy(dtype=float)
 
-    en_cols = [DECODER_FEATURES.index(c) for c in ENERGY_FEATURES]
-    en_known_col = DECODER_FEATURES.index('energy_known')
-    en_observed = df['energy_observed'].to_numpy(dtype=float)
+    seas_matrix = None
+    if seas_features:
+        seas_frame = df.reindex(columns=seas_features, fill_value=0.0)
+        seas_matrix = seas_frame.to_numpy(dtype=float)
 
-    int_cols = [DECODER_FEATURES.index(c) for c in INTENSITY_FEATURES]
-    int_known_col = DECODER_FEATURES.index('precip_intensity_known')
-    int_observed = df['precip_intensity_observed'].to_numpy(dtype=float)
+    has_up = ('upstream_flow' in dec_features and 'upstream_known' in dec_features)
+    if has_up:
+        up_values = df['upstream_flow'].to_numpy(dtype=float)
+        up_observed = df['upstream_observed'].to_numpy(dtype=float)
+        known_days = (int(df[UPSTREAM_KNOWN_DAYS_COLUMN].iloc[0])
+                      if UPSTREAM_KNOWN_DAYS_COLUMN in df.columns else 0)
+        dec_up_col = dec_features.index('upstream_flow')
+        dec_known_col = dec_features.index('upstream_known')
+        dec_change_col = dec_features.index('upstream_change') if 'upstream_change' in dec_features else None
 
-    pr_col = DECODER_FEATURES.index('prior_flow')
-    pr_known_col = DECODER_FEATURES.index('prior_known')
-    pr_change_col = DECODER_FEATURES.index('prior_change')
-    pr_values = df['prior_flow'].to_numpy(dtype=float)
-    pr_observed = df['prior_observed'].to_numpy(dtype=float)
+    has_bp = (all(c in dec_features for c in BASIN_PRECIP_FEATURES)
+              and 'basin_precip_known' in dec_features)
+    if has_bp:
+        bp_cols = [dec_features.index(c) for c in BASIN_PRECIP_FEATURES]
+        bp_known_col = dec_features.index('basin_precip_known')
+        bp_observed = df['basin_precip_observed'].to_numpy(dtype=float)
 
-    lead_col = DECODER_FEATURES.index('lead_day_norm')
+    has_en = (all(c in dec_features for c in ENERGY_FEATURES)
+              and 'energy_known' in dec_features)
+    if has_en:
+        en_cols = [dec_features.index(c) for c in ENERGY_FEATURES]
+        en_known_col = dec_features.index('energy_known')
+        en_observed = df['energy_observed'].to_numpy(dtype=float)
+
+    has_int = (all(c in dec_features for c in INTENSITY_FEATURES)
+               and 'precip_intensity_known' in dec_features)
+    if has_int:
+        int_cols = [dec_features.index(c) for c in INTENSITY_FEATURES]
+        int_known_col = dec_features.index('precip_intensity_known')
+        int_observed = df['precip_intensity_observed'].to_numpy(dtype=float)
+
+    has_pr = all(c in dec_features for c in ('prior_flow', 'prior_known', 'prior_change'))
+    if has_pr:
+        pr_col = dec_features.index('prior_flow')
+        pr_known_col = dec_features.index('prior_known')
+        pr_change_col = dec_features.index('prior_change')
+        pr_values = df['prior_flow'].to_numpy(dtype=float)
+        pr_observed = df['prior_observed'].to_numpy(dtype=float)
+
+    lead_col = dec_features.index('lead_day_norm') if 'lead_day_norm' in dec_features else None
     lead_norm = np.arange(1, decoder_days + 1, dtype=float) / float(decoder_days)
 
     tgt_matrix = df[TARGET_FEATURES].to_numpy(dtype=float)
-    # Indices within ENCODER_FEATURES of the columns that match TARGET_FEATURES,
+    # Indices within enc_features of the columns that match TARGET_FEATURES,
     # so we can lift the persistence anchor straight from the encoder slice.
-    target_indices_in_encoder = [ENCODER_FEATURES.index(c) for c in TARGET_FEATURES]
+    target_indices_in_encoder = [enc_features.index(c) for c in TARGET_FEATURES]
 
     station_idx = int(df['station_idx'].iloc[0])
     basin_idx = int(df['basin_idx'].iloc[0]) if 'basin_idx' in df.columns else 0
@@ -465,27 +625,41 @@ def _build_windows_for_station(station_df: pd.DataFrame,
         tgt = tgt_matrix[start + encoder_days:start + total]
         last = start + encoder_days - 1
         persistence_anchor = enc[-1, target_indices_in_encoder].astype(float)
-        dec[:, dec_up_col], dec[:, dec_known_col] = upstream_decoder_window(
-            up_values[start + encoder_days:start + total],
-            up_observed[start + encoder_days:start + total],
-            known_days, up_values[last], up_observed[last])
-        dec[:, dec_change_col] = upstream_change(
-            dec[:, dec_up_col], dec[:, dec_known_col], up_values[last], up_observed[last],
-            hold_beyond_known=hold_upstream_beyond_known,
-            scalers=scalers, anchor_flow_scaled=persistence_anchor)
-        dec[:, bp_cols], dec[:, bp_known_col] = basin_precip_decoder_window(
-            dec[:, bp_cols], bp_observed[start + encoder_days:start + total])
-        dec[:, en_cols], dec[:, en_known_col] = masked_decoder_window(
-            dec[:, en_cols], en_observed[start + encoder_days:start + total], ENERGY_KNOWN_DAYS)
-        dec[:, int_cols], dec[:, int_known_col] = masked_decoder_window(
-            dec[:, int_cols], int_observed[start + encoder_days:start + total], PRECIP_INTENSITY_KNOWN_DAYS)
-        dec[:, pr_col], dec[:, pr_known_col], dec[:, pr_change_col] = prior_decoder_window(
-            pr_values[start + encoder_days:start + total],
-            pr_observed[start + encoder_days:start + total],
-            pr_values[last], pr_observed[last], known_days=PRIOR_KNOWN_DAYS)
-        dec[:, lead_col] = lead_norm
+        if has_up:
+            dec[:, dec_up_col], dec[:, dec_known_col] = upstream_decoder_window(
+                up_values[start + encoder_days:start + total],
+                up_observed[start + encoder_days:start + total],
+                known_days, up_values[last], up_observed[last])
+            if dec_change_col is not None:
+                dec[:, dec_change_col] = upstream_change(
+                    dec[:, dec_up_col], dec[:, dec_known_col], up_values[last], up_observed[last],
+                    hold_beyond_known=hold_upstream_beyond_known,
+                    scalers=scalers, anchor_flow_scaled=persistence_anchor)
+        if has_bp:
+            dec[:, bp_cols], dec[:, bp_known_col] = basin_precip_decoder_window(
+                dec[:, bp_cols], bp_observed[start + encoder_days:start + total])
+        if has_en:
+            dec[:, en_cols], dec[:, en_known_col] = masked_decoder_window(
+                dec[:, en_cols], en_observed[start + encoder_days:start + total], ENERGY_KNOWN_DAYS)
+        if has_int:
+            dec[:, int_cols], dec[:, int_known_col] = masked_decoder_window(
+                dec[:, int_cols], int_observed[start + encoder_days:start + total], PRECIP_INTENSITY_KNOWN_DAYS)
+        if has_pr:
+            dec[:, pr_col], dec[:, pr_known_col], dec[:, pr_change_col] = prior_decoder_window(
+                pr_values[start + encoder_days:start + total],
+                pr_observed[start + encoder_days:start + total],
+                pr_values[last], pr_observed[last], known_days=PRIOR_KNOWN_DAYS)
+        if lead_col is not None:
+            dec[:, lead_col] = lead_norm
         if site_fc_lookup:
-            dec = apply_reforecast_to_window(dec, pd.Timestamp(dates[last]), site_fc_lookup, scalers)
+            dec = apply_reforecast_to_window(
+                dec, pd.Timestamp(dates[last]), site_fc_lookup, scalers, dec_features=dec_features)
+        seas_arr = None
+        if seas_matrix is not None:
+            seas_arr = build_seasonal_blocks(
+                seas_matrix, last, steps=int(seasonal_steps), block_days=int(seasonal_block_days))
+            if not np.isfinite(seas_arr).all():
+                continue
         if not (np.isfinite(enc).all() and np.isfinite(dec).all() and np.isfinite(tgt).all()):
             continue
         samples.append(WindowedSample(
@@ -498,6 +672,7 @@ def _build_windows_for_station(station_df: pd.DataFrame,
             site_id=site_id,
             anchor_date=pd.Timestamp(dates[start]),
             static_X=static_arr,
+            seasonal_X=seas_arr,
         ))
     return samples
 
@@ -508,7 +683,12 @@ def build_windows(df: pd.DataFrame,
                   scalers: Optional[dict] = None,
                   hold_upstream_beyond_known: bool = True,
                   forecast_table: Optional[pd.DataFrame] = None,
-                  static_vectors: Optional[Dict[str, np.ndarray]] = None) -> List[WindowedSample]:
+                  static_vectors: Optional[Dict[str, np.ndarray]] = None,
+                  encoder_features: Optional[List[str]] = None,
+                  decoder_features: Optional[List[str]] = None,
+                  seasonal_features: Optional[List[str]] = None,
+                  seasonal_steps: int = SEASONAL_STEPS,
+                  seasonal_block_days: int = SEASONAL_BLOCK_DAYS) -> List[WindowedSample]:
     """
     Build station-aware (encoder, decoder, target) windows from the normalized
     dataset. The caller is expected to pass the output of normalize_data
@@ -518,9 +698,12 @@ def build_windows(df: pd.DataFrame,
     `forecast_table` (GEFS / Open-Meteo archived forecasts) injects real
     weather forecasts + ensemble spread into the decoder window; passing
     `static_vectors` ({site_id: float32 (S,)}) attaches Phase 5 static
-    catchment attributes to each sample.
+    catchment attributes to each sample; passing `seasonal_features` builds
+    Phase 8 Dual-Clock 10-day seasonal water-year blocks.
     """
-    required = ((set(ENCODER_FEATURES) | set(DECODER_FEATURES) | set(TARGET_FEATURES) | {
+    enc_features = list(encoder_features) if encoder_features is not None else list(ENCODER_FEATURES)
+    dec_features = list(decoder_features) if decoder_features is not None else list(DECODER_FEATURES)
+    required = ((set(enc_features) | set(dec_features) | set(TARGET_FEATURES) | {
         'Date', 'site_id', 'station_idx'})
         - set(WINDOW_BUILT_DECODER_FEATURES)
         - set(OPTIONAL_DATASET_FEATURES))
@@ -544,7 +727,10 @@ def build_windows(df: pd.DataFrame,
         station_samples = _build_windows_for_station(
             station_df, encoder_days, decoder_days,
             scalers=scalers, hold_upstream_beyond_known=hold_upstream_beyond_known,
-            forecast_table=forecast_table, static_vector=svec)
+            forecast_table=forecast_table, static_vector=svec,
+            encoder_features=enc_features, decoder_features=dec_features,
+            seasonal_features=seasonal_features,
+            seasonal_steps=seasonal_steps, seasonal_block_days=seasonal_block_days)
         logger.info("Site %s: %d windows", site_id, len(station_samples))
         samples.extend(station_samples)
     return samples
@@ -559,18 +745,32 @@ def build_windows_for_config(df: pd.DataFrame,
     cfg = config or {}
     enc_days = int(cfg.get('encoder_days', ENCODER_DAYS))
     dec_days = int(cfg.get('decoder_days', DECODER_DAYS))
+    enc_feats = cfg.get('encoder_features')
+    dec_feats = cfg.get('decoder_features')
+    seas_feats = cfg.get('seasonal_features')
+    seas_steps = int(cfg.get('seasonal_steps', SEASONAL_STEPS))
+    seas_block = int(cfg.get('seasonal_block_days', SEASONAL_BLOCK_DAYS))
     mode = cfg.get('upstream_change_mode', 'legacy')
     if mode == 'mass_balance_hold':
         return build_windows(df, enc_days, dec_days, scalers=scalers,
                              hold_upstream_beyond_known=True, forecast_table=forecast_table,
-                             static_vectors=static_vectors)
+                             static_vectors=static_vectors,
+                             encoder_features=enc_feats, decoder_features=dec_feats,
+                             seasonal_features=seas_feats,
+                             seasonal_steps=seas_steps, seasonal_block_days=seas_block)
     if mode == 'scaled_hold':
         return build_windows(df, enc_days, dec_days, scalers=None,
                              hold_upstream_beyond_known=True, forecast_table=forecast_table,
-                             static_vectors=static_vectors)
+                             static_vectors=static_vectors,
+                             encoder_features=enc_feats, decoder_features=dec_feats,
+                             seasonal_features=seas_feats,
+                             seasonal_steps=seas_steps, seasonal_block_days=seas_block)
     return build_windows(df, enc_days, dec_days, scalers=None,
                          hold_upstream_beyond_known=False, forecast_table=forecast_table,
-                         static_vectors=static_vectors)
+                         static_vectors=static_vectors,
+                         encoder_features=enc_feats, decoder_features=dec_feats,
+                         seasonal_features=seas_feats,
+                         seasonal_steps=seas_steps, seasonal_block_days=seas_block)
 
 
 def chronological_split(samples: List[WindowedSample],
@@ -759,5 +959,7 @@ def stack(samples: List[WindowedSample]) -> Tuple[dict, np.ndarray]:
     }
     if samples[0].static_X is not None:
         inputs['static_input'] = np.stack([s.static_X for s in samples]).astype('float32')
+    if samples[0].seasonal_X is not None:
+        inputs['seasonal_input'] = np.stack([s.seasonal_X for s in samples]).astype('float32')
     targets = np.stack([s.target_Y for s in samples]).astype('float32')
     return inputs, targets

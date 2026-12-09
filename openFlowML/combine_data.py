@@ -9,6 +9,8 @@ import data.get_basin_precip as get_basin_precip
 import data.get_hydro_forcing as get_hydro_forcing
 import data.get_gridded_swe as get_gridded_swe
 import data.get_nwm_prior as get_nwm_prior
+import data.hydro_state as hydro_state
+import data.get_groundwater as get_groundwater
 import normalize_data
 import windowing
 import pandas as pd
@@ -104,12 +106,16 @@ def merge_dataframes(noaa_data, flow_data, site_id, start_date, end_date,
                      huc8=None, upstream_data=None, upstream_known_days=0,
                      basin_precip_data=None,
                      energy_data=None, hydro_data=None,
-                     gridded_swe_data=None, prior_data=None):
+                     gridded_swe_data=None, prior_data=None,
+                     gw_data=None):
     """
     Merge a site's flow, weather, SWE, soil moisture, USDM drought, USBR
     reservoir, upstream gauges, basin zone precip, radiation/PET/VPD energy,
-    continuous soil moisture + sub-daily rainfall intensity, elevation-band
-    SWE, and NWM/RFC forecast prior series onto one regular daily index.
+    continuous soil moisture (surface/root-zone/deep + frozen ground) +
+    sub-daily rainfall intensity, elevation-band SWE, NWM/RFC forecast prior,
+    USGS groundwater monitoring well anomaly, and Phase 7 causal hydrologic
+    state (baseflow, recession, API, rolling water balance, effective soil
+    saturation, post-wildfire recovery) onto one regular daily index.
 
     Short interior flow/temp gaps (<= MAX_GAP_DAYS) are interpolated time-aware;
     rows still missing a core value afterwards are dropped (no pooled-mean
@@ -238,19 +244,20 @@ def merge_dataframes(noaa_data, flow_data, site_id, start_date, end_date,
             for col in en_cols:
                 combined[col] = float('nan')
 
-        # Phase 1: Sub-daily rainfall intensity (no interpolation) + continuous
-        # surface/root-zone soil moisture (slow-varying, long gap interp).
+        # Phase 1 + Phase 7: Sub-daily rainfall intensity (no interpolation) +
+        # continuous surface/root-zone/deep soil moisture & frozen ground.
         int_cols = get_hydro_forcing.INTENSITY_COLUMNS
         hsm_cols = get_hydro_forcing.SOIL_COLUMNS
+        deep_cols = get_hydro_forcing.DEEP_SOIL_COLUMNS
         if hydro_data is not None and not hydro_data.empty:
-            hy_daily = _to_daily_series(hydro_data, [*int_cols, *hsm_cols], daily_index)
+            hy_daily = _to_daily_series(hydro_data, [*int_cols, *hsm_cols, *deep_cols], daily_index)
             for col in int_cols:
                 combined[col] = pd.to_numeric(hy_daily[col], errors='coerce')
-            for col in hsm_cols:
+            for col in [*hsm_cols, *deep_cols]:
                 s = pd.to_numeric(hy_daily[col], errors='coerce')
                 combined[col] = s.interpolate(method='time', limit=MAX_SM_GAP_DAYS, limit_area='inside')
         else:
-            for col in [*int_cols, *hsm_cols]:
+            for col in [*int_cols, *hsm_cols, *deep_cols]:
                 combined[col] = float('nan')
 
         # Phase 3: Elevation-band gridded SWE (slow-varying).
@@ -271,6 +278,15 @@ def merge_dataframes(noaa_data, flow_data, site_id, start_date, end_date,
                 pd.to_numeric(pr_daily['prior_flow'], errors='coerce'), MAX_GAP_DAYS)
         else:
             combined['prior_flow'] = float('nan')
+
+        # Phase 7: USGS groundwater monitoring well standardized anomaly.
+        if gw_data is not None and not gw_data.empty:
+            gw_daily = _to_daily_series(gw_data, ['gw_storage_index'], daily_index)
+            s = pd.to_numeric(gw_daily['gw_storage_index'], errors='coerce')
+            combined['gw_storage_index'] = s.interpolate(
+                method='time', limit=MAX_SM_GAP_DAYS, limit_area='inside')
+        else:
+            combined['gw_storage_index'] = float('nan')
 
         # Drop rows still missing any core flow/temp value. Auxiliary columns
         # are NOT in CORE_COLUMNS, so a missing one never drops a row.
@@ -312,7 +328,7 @@ def merge_dataframes(noaa_data, flow_data, site_id, start_date, end_date,
             combined[bp_cols].notna().all(axis=1).astype('int64'))
         combined[bp_cols] = combined[bp_cols].fillna(0.0)
 
-        # Phase 1-3 indicators & post-dropna imputation.
+        # Phase 1-3 & 7 indicators & post-dropna imputation.
         combined['energy_observed'] = combined[en_cols].notna().all(axis=1).astype('int64')
         combined[en_cols] = combined[en_cols].fillna(0.0)
 
@@ -325,6 +341,12 @@ def merge_dataframes(noaa_data, flow_data, site_id, start_date, end_date,
             med = s.median(skipna=True) if s.notna().any() else 0.0
             combined[col] = s.fillna(med)
 
+        combined['deep_soil_observed'] = combined[deep_cols].notna().all(axis=1).astype('int64')
+        for col in deep_cols:
+            s = combined[col].ffill().bfill()
+            med = s.median(skipna=True) if s.notna().any() else 0.0
+            combined[col] = s.fillna(med)
+
         combined['gridded_swe_observed'] = combined[gswe_cols].notna().all(axis=1).astype('int64')
         combined[gswe_cols] = combined[gswe_cols].fillna(0.0)
 
@@ -332,12 +354,23 @@ def merge_dataframes(noaa_data, flow_data, site_id, start_date, end_date,
         combined['prior_observed'] = pr_series.notna().astype('int64')
         combined['prior_flow'] = pr_series.fillna(0.0)
 
+        gw_series = combined['gw_storage_index']
+        combined['gw_observed'] = gw_series.notna().astype('int64')
+        combined['gw_storage_index'] = gw_series.ffill().bfill().fillna(0.0)
+
         logger.info(
             "Site %s: %d/%d daily rows usable after gap handling",
             site_id, len(combined), before,
         )
 
         combined = combined.reset_index()
+        # Phase 7: Pure causal hydrologic state features (baseflow separation,
+        # recession slopes, API-30, 90/365d water balance, texture-normalized
+        # soil saturation, and dynamic post-wildfire recovery index).
+        hs_df = hydro_state.compute_hydro_state(combined, site_id=site_id)
+        for col in hydro_state.HYDRO_STATE_FEATURES:
+            combined[col] = hs_df[col].to_numpy(dtype='float64')
+
         combined['site_id'] = site_id
         # Basin identity (HUC8) is constant per station and is what the Phase 3
         # basin embedding looks up. Empty string when the lookup failed; the
@@ -515,9 +548,11 @@ def fetch_and_process_data(prefix, site_id, start_date, end_date, flow_data, noa
     if not huc8:
         logger.warning("No HUC8 resolved for %s -- basin embedding will fall back", site_id)
 
-    # SWE: graceful failure -> empty.
+    full_id = f"{prefix}:{site_id}"
+
+    # SWE: contributing headwater HUC8 SNOTEL aggregation (falls back to gauge HUC8/HUC6).
     try:
-        swe_data = get_swe.get_swe(latitude, longitude, start_date, end_date)
+        swe_data = get_swe.get_basin_swe(full_id, latitude, longitude, start_date, end_date)
     except Exception as e:
         logger.warning("SWE fetch failed for %s: %s", site_id, e)
         swe_data = pd.DataFrame(columns=['Date', 'SWE'])
@@ -557,13 +592,12 @@ def fetch_and_process_data(prefix, site_id, start_date, end_date, flow_data, noa
         try:
             from data import get_reservoir
             reservoir_data = get_reservoir.get_reservoir(
-                f"{prefix}:{site_id}", start_date, end_date)
+                full_id, start_date, end_date)
         except Exception as e:
             logger.warning("USBR reservoir fetch failed for %s: %s", site_id, e)
 
     # Upstream gauges (data/upstream_gauges.json): routed daily inflow. Empty
     # when the station has none; graceful on failure.
-    full_id = f"{prefix}:{site_id}"
     upstream_data = pd.DataFrame(columns=['Date', 'upstream_flow'])
     upstream_known_days = 0
     try:
@@ -582,22 +616,26 @@ def fetch_and_process_data(prefix, site_id, start_date, end_date, flow_data, noa
         logger.warning("Basin precip fetch failed for %s: %s", site_id, e)
         basin_precip_data = pd.DataFrame(columns=['Date'] + get_basin_precip.FEATURE_COLUMNS)
 
-    # Phase 1: gridMET solar radiation / PET / VPD energy forcing.
+    # Phase 1 + Phase 7: Watershed-averaged gridMET solar radiation / PET / VPD
+    # (falls back to gauge-point energy for unmapped stations).
     energy_data = pd.DataFrame(columns=['Date', *get_basin_precip.ENERGY_COLUMNS])
     if not _disabled('OPENFLOW_DISABLE_ENERGY'):
         try:
-            energy_data = get_basin_precip.gridmet_point_energy(
-                latitude, longitude, start_date, end_date)
+            energy_data = get_basin_precip.gridmet_basin_energy(
+                full_id, latitude, longitude, start_date, end_date)
         except Exception as e:
             logger.warning("gridMET energy fetch failed for %s: %s", site_id, e)
 
-    # Phase 1: Continuous surface/root-zone soil moisture + sub-daily rainfall intensity.
+    # Phase 1 + Phase 7: Continuous surface/root-zone/deep soil moisture,
+    # frozen-ground fraction, and sub-daily rainfall intensity across watershed
+    # elevation bands when mapped in basin_zones.json.
     hydro_data = pd.DataFrame(columns=['Date', *get_hydro_forcing.ALL_COLUMNS])
     if not _disabled('OPENFLOW_DISABLE_HYDRO_FORCING'):
         try:
             hydro_data = get_hydro_forcing.get_hydro_forcing(
                 latitude, longitude, start_date, end_date,
-                source_override=hydro_source_override)
+                source_override=hydro_source_override,
+                site_id=full_id)
         except Exception as e:
             logger.warning("Hydro forcing fetch failed for %s: %s", site_id, e)
 
@@ -620,6 +658,15 @@ def fetch_and_process_data(prefix, site_id, start_date, end_date, flow_data, noa
         except Exception as e:
             logger.warning("Historical prior fetch failed for %s: %s", site_id, e)
 
+    # Phase 7: Zero-auth USGS NWIS groundwater monitoring well anomaly (HUC8 + bBox fallback).
+    gw_data = pd.DataFrame(columns=['Date', 'gw_storage_index'])
+    if (huc8 or (latitude is not None and longitude is not None)) and not _disabled('OPENFLOW_DISABLE_GROUNDWATER'):
+        try:
+            gw_data = get_groundwater.get_groundwater_anomaly(
+                huc8, start_date, end_date, lat=latitude, lon=longitude)
+        except Exception as e:
+            logger.warning("USGS groundwater fetch failed for %s: %s", site_id, e)
+
     return {
         'noaa_data': noaa_data,
         'swe_data': swe_data,
@@ -633,6 +680,7 @@ def fetch_and_process_data(prefix, site_id, start_date, end_date, flow_data, noa
         'hydro_data': hydro_data,
         'gridded_swe_data': gridded_swe_data,
         'prior_data': prior_data,
+        'gw_data': gw_data,
         'huc8': huc8,
     }
 
@@ -716,7 +764,8 @@ def fetch_station_merged(site_id, start_date, end_date):
         energy_data=fetched.get('energy_data'),
         hydro_data=fetched.get('hydro_data'),
         gridded_swe_data=fetched.get('gridded_swe_data'),
-        prior_data=fetched.get('prior_data'))
+        prior_data=fetched.get('prior_data'),
+        gw_data=fetched.get('gw_data'))
 
 
 def _resolve_cache_dir(cache_dir=None):

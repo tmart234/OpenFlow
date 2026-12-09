@@ -1,5 +1,10 @@
 name: Weekly ML Training
 
+# Reads defaults (runner, site roster, training years, LSTM width, batch size,
+# Dual-Clock, loss) from `openflow_config.json` (`active_profile`). Switching
+# from GitHub Actions' 4-hour hosted CPU runner (`github_cpu`) to your NVIDIA
+# RTX 6000 (`rtx6000_core` or `rtx6000_regional`) is a one-line change to
+# `"active_profile"` in `openflow_config.json` (or pick `profile` below).
 on:
   schedule:
     - cron: '0 0 * * 1' # Run weekly at midnight on Monday
@@ -12,6 +17,55 @@ on:
     branches: ['train/**']
   workflow_dispatch:
     inputs:
+      profile:
+        description: 'Config profile from openflow_config.json (active_config uses active_profile)'
+        type: choice
+        options: ['active_config', 'github_cpu', 'rtx6000_core', 'rtx6000_regional']
+        default: 'active_config'
+      runner:
+        description: 'Optional runner override (profile_default inherits openflow_config.json)'
+        type: choice
+        options: ['profile_default', 'ubuntu-latest', 'self-hosted-gpu']
+        default: 'profile_default'
+      site_ids_file:
+        description: 'Optional site list override (blank = profile default in openflow_config.json)'
+        type: string
+        default: ''
+      training_years:
+        description: 'Optional training years override (blank = profile default)'
+        type: string
+        default: ''
+      lstm_units:
+        description: 'Optional LSTM width override (blank = profile default)'
+        type: string
+        default: ''
+      batch_size:
+        description: 'Optional batch size override (blank = profile default)'
+        type: string
+        default: ''
+      station_dropout:
+        description: 'Optional StationDropout override (blank = profile default)'
+        type: string
+        default: ''
+      use_seasonal_encoder:
+        description: 'Optional Dual-Clock seasonal encoder override'
+        type: choice
+        options: ['profile_default', 'true', 'false']
+        default: 'profile_default'
+      loss_type:
+        description: 'Optional point loss override'
+        type: choice
+        options: ['profile_default', 'huber', 'asymmetric_huber', 'nse']
+        default: 'profile_default'
+      forget_gate_bias:
+        description: 'Optional forget-gate bias override (blank = profile default)'
+        type: string
+        default: ''
+      hydro_source:
+        description: 'Optional continuous SM + hourly rain source override'
+        type: choice
+        options: ['profile_default', 'era5', 'nldas']
+        default: 'profile_default'
       enable_smap:
         description: 'Also fetch NASA SMAP L3 HDF5 soil moisture (opt-in; continuous ERA5-Land SM is already enabled)'
         type: boolean
@@ -48,51 +102,73 @@ on:
         description: 'Skip NWM/RFC forecast prior inputs (ablation)'
         type: boolean
         default: false
-      hydro_source:
-        description: 'Continuous SM + hourly rain source (era5 or nldas)'
-        type: choice
-        options: ['era5', 'nldas']
-        default: 'era5'
-      train_real_forecasts:
-        description: 'Inject cached real archived weather forecasts into decoder training'
+      disable_groundwater:
+        description: 'Skip USGS groundwater monitoring well anomaly (ablation)'
         type: boolean
-        default: true
+        default: false
       live_forcing:
         description: 'Also score the held-out model on archived real forecasts (Open-Meteo, 2024 on)'
         type: boolean
         default: false
-      training_years:
-        description: 'Years of historical data to train on'
-        type: string
-        default: '25'
-      use_static_attributes:
-        description: 'Enable Phase 5 static catchment attribute MLP (static_input; opt-in)'
-        type: boolean
-        default: false
-      specific_discharge:
-        description: 'Normalize flow as specific discharge (mm/day) before log1p (Phase 5; opt-in)'
-        type: boolean
-        default: false
-      lstm_units:
-        description: 'LSTM hidden width (64 default; 128-256 for 50-100+ river regional runs)'
-        type: string
-        default: '64'
-      station_dropout:
-        description: 'StationDropout rate (0.1 default; 0.3 for regional zero-shot transfer)'
-        type: string
-        default: '0.1'
-      site_ids_file:
-        description: 'Site list file (default .github/site_ids.txt; e.g. .github/site_ids_regional.txt)'
-        type: string
-        default: '.github/site_ids.txt'
 
 concurrency:
   group: ml-training-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  train:
+  resolve-config:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      profile: ${{ steps.cfg.outputs.profile }}
+      runner: ${{ steps.cfg.outputs.runner }}
+      runs_on_json: ${{ steps.cfg.outputs.runs_on_json }}
+      site_ids_file: ${{ steps.cfg.outputs.site_ids_file }}
+      training_years: ${{ steps.cfg.outputs.training_years }}
+      hydro_source: ${{ steps.cfg.outputs.hydro_source }}
+      hydro_multicoord: ${{ steps.cfg.outputs.hydro_multicoord }}
+      seasonal_snow_density: ${{ steps.cfg.outputs.seasonal_snow_density }}
+      lstm_units: ${{ steps.cfg.outputs.lstm_units }}
+      batch_size: ${{ steps.cfg.outputs.batch_size }}
+      ensemble_size: ${{ steps.cfg.outputs.ensemble_size }}
+      station_dropout: ${{ steps.cfg.outputs.station_dropout }}
+      use_static_attributes: ${{ steps.cfg.outputs.use_static_attributes }}
+      specific_discharge: ${{ steps.cfg.outputs.specific_discharge }}
+      prune_dead_features: ${{ steps.cfg.outputs.prune_dead_features }}
+      use_seasonal_encoder: ${{ steps.cfg.outputs.use_seasonal_encoder }}
+      train_real_forecasts: ${{ steps.cfg.outputs.train_real_forecasts }}
+      loss_type: ${{ steps.cfg.outputs.loss_type }}
+      forget_gate_bias: ${{ steps.cfg.outputs.forget_gate_bias }}
+      disable_groundwater: ${{ steps.cfg.outputs.disable_groundwater }}
+      disable_prior: ${{ steps.cfg.outputs.disable_prior }}
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v4
+      with:
+        fetch-depth: 1
+    - name: Resolve active profile from openflow_config.json
+      id: cfg
+      run: |
+        python3 openFlowML/config.py \
+          --profile "${{ inputs.profile || 'active_config' }}" \
+          --override "runner=${{ inputs.runner || '' }}" \
+          --override "site_ids_file=${{ inputs.site_ids_file || '' }}" \
+          --override "training_years=${{ inputs.training_years || '' }}" \
+          --override "lstm_units=${{ inputs.lstm_units || '' }}" \
+          --override "batch_size=${{ inputs.batch_size || '' }}" \
+          --override "station_dropout=${{ inputs.station_dropout || '' }}" \
+          --override "use_seasonal_encoder=${{ inputs.use_seasonal_encoder || '' }}" \
+          --override "loss_type=${{ inputs.loss_type || '' }}" \
+          --override "forget_gate_bias=${{ inputs.forget_gate_bias || '' }}" \
+          --override "hydro_source=${{ inputs.hydro_source || '' }}" \
+          --github-output "$GITHUB_OUTPUT" \
+          --print
+
+  train:
+    needs: resolve-config
+    runs-on: ${{ fromJSON(needs.resolve-config.outputs.runs_on_json) }}
     timeout-minutes: 240
     # Publishing is the Release Model workflow's job; training only reads.
     permissions:
@@ -104,13 +180,32 @@ jobs:
       with:
         fetch-depth: 1
 
-    - name: Set up Python
+    - name: Check GitHub Actions 4-hour CPU budget guardrail
+      if: needs.resolve-config.outputs.runner != 'self-hosted-gpu'
+      env:
+        PROFILE: ${{ needs.resolve-config.outputs.profile }}
+        SITE_FILE: ${{ needs.resolve-config.outputs.site_ids_file }}
+        TRAINING_YEARS: ${{ needs.resolve-config.outputs.training_years }}
+        LSTM_UNITS: ${{ needs.resolve-config.outputs.lstm_units }}
+      run: |
+        SITE_COUNT=$(grep -cve '^\s*$\|^\s*#' "$SITE_FILE")
+        RIVER_YEARS=$((SITE_COUNT * TRAINING_YEARS))
+        echo "Hosted CPU profile=$PROFILE: $SITE_COUNT sites x $TRAINING_YEARS yrs = $RIVER_YEARS river-years, lstm_units=$LSTM_UNITS (4-hour cap)"
+        if [ "$RIVER_YEARS" -gt 400 ] || { [ "$SITE_COUNT" -gt 40 ] && [ "$LSTM_UNITS" -ge 128 ]; }; then
+          echo "::error::$SITE_COUNT sites x $TRAINING_YEARS yrs ($RIVER_YEARS river-years, $LSTM_UNITS units) exceeds GitHub Actions' 4-hour CPU limit. Switch active_profile in openflow_config.json to 'rtx6000_core' or 'rtx6000_regional' (or run ./scripts/train_rtx6000.sh)."
+          exit 1
+        fi
+
+    - name: Set up Python (hosted CPU)
+      if: needs.resolve-config.outputs.runner != 'self-hosted-gpu'
       uses: actions/setup-python@v5
       with:
         python-version: '3.11'
 
-    - name: Install dependencies
+    - name: Install dependencies (hosted CPU)
+      if: needs.resolve-config.outputs.runner != 'self-hosted-gpu'
       # earthaccess + h5py + shapely are needed when SMAP / NLDAS is opted in,
+      # xarray + zarr<3 + s3fs + fsspec read NOAA NWM v3 retrospective Zarr priors,
       # and h5py + pyarrow are used for Stage IV / Feature Store Parquet files.
       # constraints-train.txt keeps numpy 1.x / typing-extensions <4.6 for
       # tensorflow 2.13 across both installs (an unpinned earthaccess pulls
@@ -118,16 +213,36 @@ jobs:
       run: |
         python -m pip install --upgrade pip
         pip install -r openFlowML/requirements.txt -c openFlowML/constraints-train.txt
-        pip install earthaccess h5py shapely pyarrow -c openFlowML/constraints-train.txt
+        pip install earthaccess h5py shapely pyarrow xarray "zarr<3" s3fs fsspec -c openFlowML/constraints-train.txt
         python -c "import numpy, tensorflow as tf; print('numpy', numpy.__version__, 'tensorflow', tf.__version__)"
+
+    - name: Configure Python + CUDA environment (self-hosted RTX 6000 GPU)
+      if: needs.resolve-config.outputs.runner == 'self-hosted-gpu'
+      run: |
+        VENV="${OPENFLOW_GPU_VENV:-$HOME/.venv_openflow_gpu}"
+        if [ ! -x "$VENV/bin/python" ]; then
+          PY_BIN=$(command -v python3.11 || command -v python3.10 || command -v python3)
+          echo "Creating GPU virtualenv at $VENV with $PY_BIN"
+          "$PY_BIN" -m venv "$VENV"
+          "$VENV/bin/pip" install --upgrade pip
+          "$VENV/bin/pip" install -r openFlowML/requirements-gpu.txt -c openFlowML/constraints-train.txt
+        fi
+        echo "$VENV/bin" >> "$GITHUB_PATH"
+        NV_LIBS=$("$VENV/bin/python" -c "import glob, os, site; dirs = []; [dirs.extend(glob.glob(os.path.join(sp, 'nvidia', '*', 'lib'))) for sp in site.getsitepackages()]; print(':'.join(sorted(set(d for d in dirs if os.path.isdir(d)))))")
+        if [ -n "$NV_LIBS" ]; then
+          echo "LD_LIBRARY_PATH=$NV_LIBS${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" >> "$GITHUB_ENV"
+        fi
+        echo "CUDA_CACHE_PATH=${HOME}/.cache/openflow_cuda_jit" >> "$GITHUB_ENV"
+        echo "CUDA_CACHE_MAXSIZE=2147483648" >> "$GITHUB_ENV"
+        LD_LIBRARY_PATH="$NV_LIBS${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" "$VENV/bin/python" -c "import numpy, tensorflow as tf; print('numpy', numpy.__version__, 'tf', tf.__version__, 'GPUs:', tf.config.list_physical_devices('GPU'))"
 
     - name: Restore feature store Actions cache (fallback)
       uses: actions/cache/restore@v4
       with:
         path: ${{ runner.temp }}/openflow_dataset_cache
-        key: openflow-feature-store-v3-${{ inputs.site_ids_file || '.github/site_ids.txt' }}-${{ inputs.hydro_source || 'era5' }}-${{ github.run_id }}
+        key: openflow-feature-store-v4-${{ needs.resolve-config.outputs.profile }}-${{ needs.resolve-config.outputs.site_ids_file }}-${{ needs.resolve-config.outputs.hydro_source }}-${{ github.run_id }}
         restore-keys: |
-          openflow-feature-store-v3-${{ inputs.site_ids_file || '.github/site_ids.txt' }}-${{ inputs.hydro_source || 'era5' }}-
+          openflow-feature-store-v4-${{ needs.resolve-config.outputs.profile }}-${{ needs.resolve-config.outputs.site_ids_file }}-${{ needs.resolve-config.outputs.hydro_source }}-
 
     - name: Restore feature store cache (if available)
       env:
@@ -151,9 +266,8 @@ jobs:
         EARTHDATA_PASSWORD: ${{ secrets.EARTHDATA_PASSWORD }}
         # SMAP L3 global HDF5 downloads (~100 MB/day, ~420 GB over 2015+) are
         # opt-in because continuous ERA5-Land soil moisture (sm_surface /
-        # sm_rootzone) already covers all 25 years with zero auth. Using
-        # !inputs.enable_smap keeps SMAP off on schedule, push, and default
-        # manual runs even when Earthdata secrets are configured.
+        # sm_rootzone / sm_deep) already covers all years with zero auth.
+        OPENFLOW_PROFILE: ${{ needs.resolve-config.outputs.profile }}
         OPENFLOW_DISABLE_SMAP: ${{ (!inputs.enable_smap || secrets.EARTHDATA_USERNAME == '') && '1' || '' }}
         OPENFLOW_DISABLE_DROUGHT: ${{ inputs.disable_drought && '1' || '' }}
         OPENFLOW_DISABLE_RESERVOIR: ${{ inputs.disable_reservoir && '1' || '' }}
@@ -162,16 +276,25 @@ jobs:
         OPENFLOW_DISABLE_ENERGY: ${{ inputs.disable_energy && '1' || '' }}
         OPENFLOW_DISABLE_HYDRO_FORCING: ${{ inputs.disable_hydro_forcing && '1' || '' }}
         OPENFLOW_DISABLE_GRIDDED_SWE: ${{ inputs.disable_gridded_swe && '1' || '' }}
-        OPENFLOW_DISABLE_PRIOR: ${{ inputs.disable_prior && '1' || '' }}
-        OPENFLOW_HYDRO_SOURCE: ${{ inputs.hydro_source || 'era5' }}
-        OPENFLOW_TRAIN_REAL_FORECASTS: ${{ (github.event_name != 'workflow_dispatch' || inputs.train_real_forecasts) && '1' || '0' }}
+        OPENFLOW_DISABLE_GROUNDWATER: ${{ (inputs.disable_groundwater || needs.resolve-config.outputs.disable_groundwater == 'true') && '1' || '' }}
+        OPENFLOW_DISABLE_PRIOR: ${{ (inputs.disable_prior || needs.resolve-config.outputs.disable_prior == 'true') && '1' || '' }}
+        OPENFLOW_HYDRO_SOURCE: ${{ needs.resolve-config.outputs.hydro_source }}
+        OPENFLOW_HYDRO_MULTICOORD: ${{ needs.resolve-config.outputs.hydro_multicoord == 'true' && '1' || '0' }}
+        OPENFLOW_SEASONAL_SNOW_DENSITY: ${{ needs.resolve-config.outputs.seasonal_snow_density == 'true' && '1' || '0' }}
+        OPENFLOW_TRAIN_REAL_FORECASTS: ${{ needs.resolve-config.outputs.train_real_forecasts == 'true' && '1' || '0' }}
         OPENFLOW_LIVE_FORCING: ${{ inputs.live_forcing && '1' || '' }}
-        OPENFLOW_TRAINING_YEARS: ${{ inputs.training_years || '25' }}
-        OPENFLOW_STATIC_ATTRIBUTES: ${{ inputs.use_static_attributes && '1' || '0' }}
-        OPENFLOW_SPECIFIC_DISCHARGE: ${{ inputs.specific_discharge && '1' || '0' }}
-        OPENFLOW_LSTM_UNITS: ${{ inputs.lstm_units || '64' }}
-        OPENFLOW_STATION_DROPOUT: ${{ inputs.station_dropout || '0.1' }}
-        OPENFLOW_SITE_IDS_FILE: ${{ inputs.site_ids_file || '.github/site_ids.txt' }}
+        OPENFLOW_TRAINING_YEARS: ${{ needs.resolve-config.outputs.training_years }}
+        OPENFLOW_STATIC_ATTRIBUTES: ${{ needs.resolve-config.outputs.use_static_attributes == 'true' && '1' || '0' }}
+        OPENFLOW_SPECIFIC_DISCHARGE: ${{ needs.resolve-config.outputs.specific_discharge == 'true' && '1' || '0' }}
+        OPENFLOW_PRUNE_DEAD_FEATURES: ${{ needs.resolve-config.outputs.prune_dead_features == 'true' && '1' || '0' }}
+        OPENFLOW_SEASONAL_ENCODER: ${{ needs.resolve-config.outputs.use_seasonal_encoder == 'true' && '1' || '0' }}
+        OPENFLOW_LOSS: ${{ needs.resolve-config.outputs.loss_type }}
+        OPENFLOW_FORGET_GATE_BIAS: ${{ needs.resolve-config.outputs.forget_gate_bias }}
+        OPENFLOW_LSTM_UNITS: ${{ needs.resolve-config.outputs.lstm_units }}
+        OPENFLOW_ENSEMBLE_SIZE: ${{ needs.resolve-config.outputs.ensemble_size }}
+        OPENFLOW_STATION_DROPOUT: ${{ needs.resolve-config.outputs.station_dropout }}
+        OPENFLOW_BATCH_SIZE: ${{ needs.resolve-config.outputs.batch_size }}
+        OPENFLOW_SITE_IDS_FILE: ${{ needs.resolve-config.outputs.site_ids_file }}
         OPENFLOW_CACHE_DIR: ${{ runner.temp }}/openflow_dataset_cache
         OPENFLOW_MODEL_VERSION: model-${{ github.run_number }}
       run: |
@@ -183,7 +306,7 @@ jobs:
       uses: actions/cache/save@v4
       with:
         path: ${{ runner.temp }}/openflow_dataset_cache
-        key: openflow-feature-store-v3-${{ inputs.site_ids_file || '.github/site_ids.txt' }}-${{ inputs.hydro_source || 'era5' }}-${{ github.run_id }}
+        key: openflow-feature-store-v4-${{ needs.resolve-config.outputs.profile }}-${{ needs.resolve-config.outputs.site_ids_file }}-${{ needs.resolve-config.outputs.hydro_source }}-${{ github.run_id }}
 
     # train.py scores the model on held-out test windows in cfs, per station
     # and lead day, against persistence and the upstream-change reference
@@ -205,6 +328,7 @@ jobs:
       # the Release Model workflow does not publish it.
       continue-on-error: true
       env:
+        CUDA_VISIBLE_DEVICES: ''
         OPENFLOW_MODEL_VERSION: model-${{ github.run_number }}
       working-directory: openFlowML
       run: python -m export_mobile --base-path "$GITHUB_WORKSPACE"
@@ -229,6 +353,7 @@ jobs:
           ./upstream_gauges.json
           ./basin_zones.json
           ./station_attributes.json
+          ./wildfire_burns.json
           ./manifest.json
           ./quality_report.json
           ./quality_report.md
