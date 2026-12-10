@@ -1,0 +1,355 @@
+{
+  "site_id": "USGS:09180500",
+  "name": "Colorado River near Cisco, UT",
+  "reach": "Colorado River below Dewey Bridge through Fisher Towers / Moab Daily",
+  "nws_lid": "CLRU1",
+  "usgs_id": "09180500",
+  "timezone": "America/Denver",
+  "mode": "routing",
+  "generated_utc": "2026-12-10T05:02:38Z",
+  "latest_observation": {
+    "time_utc": "2026-12-10T04:00:00+00:00",
+    "time_local": "2026-12-09T21:00:00-07:00",
+    "cfs": 2310.0
+  },
+  "peak": {
+    "time_utc": "2026-12-10T12:00:00+00:00",
+    "time_local": "2026-12-10T05:00:00-07:00",
+    "cfs": 2328,
+    "ahead": false,
+    "end_cfs": 2131,
+    "band_low_cfs": 2174,
+    "band_high_cfs": 2498
+  },
+  "daily": [
+    {
+      "date": "2026-12-09",
+      "min_cfs": 2308,
+      "mean_cfs": 2309,
+      "max_cfs": 2310,
+      "band_low_cfs": 2277,
+      "band_high_cfs": 2330
+    },
+    {
+      "date": "2026-12-10",
+      "min_cfs": 2237,
+      "mean_cfs": 2282,
+      "max_cfs": 2328,
+      "band_low_cfs": 1971,
+      "band_high_cfs": 2498
+    },
+    {
+      "date": "2026-12-11",
+      "min_cfs": 2200,
+      "mean_cfs": 2212,
+      "max_cfs": 2235,
+      "band_low_cfs": 1908,
+      "band_high_cfs": 2485
+    },
+    {
+      "date": "2026-12-12",
+      "min_cfs": 2184,
+      "mean_cfs": 2191,
+      "max_cfs": 2199,
+      "band_low_cfs": 1885,
+      "band_high_cfs": 2471
+    },
+    {
+      "date": "2026-12-13",
+      "min_cfs": 2182,
+      "mean_cfs": 2184,
+      "max_cfs": 2188,
+      "band_low_cfs": 1877,
+      "band_high_cfs": 2474
+    },
+    {
+      "date": "2026-12-14",
+      "min_cfs": 2155,
+      "mean_cfs": 2175,
+      "max_cfs": 2188,
+      "band_low_cfs": 1870,
+      "band_high_cfs": 2468
+    },
+    {
+      "date": "2026-12-15",
+      "min_cfs": 2132,
+      "mean_cfs": 2142,
+      "max_cfs": 2153,
+      "band_low_cfs": 1831,
+      "band_high_cfs": 2443
+    }
+  ],
+  "routing": {
+    "mode": "registry-default",
+    "calibration_days": 28,
+    "fits": [
+      {
+        "lags_hours": [
+          8,
+          4,
+          12
+        ],
+        "k_hours": [
+          6.0,
+          6.0,
+          48.0
+        ],
+        "coefs": [
+          1.0,
+          1.0,
+          0.03
+        ],
+        "intercept": 21.92018066794305,
+        "rmse": 201.681080184371,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          8,
+          4,
+          12
+        ],
+        "k_hours": [
+          6.0,
+          6.0,
+          48.0
+        ],
+        "coefs": [
+          0.8,
+          0.8,
+          0.03
+        ],
+        "intercept": 529.0963239870654,
+        "rmse": 228.53896627463467,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          8,
+          4,
+          12
+        ],
+        "k_hours": [
+          6.0,
+          6.0,
+          48.0
+        ],
+        "coefs": [
+          1.2,
+          1.2,
+          0.03
+        ],
+        "intercept": -485.25596265117923,
+        "rmse": 207.83883638677048,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          0,
+          0,
+          12
+        ],
+        "k_hours": [
+          6.0,
+          6.0,
+          48.0
+        ],
+        "coefs": [
+          1.0,
+          1.0,
+          0.03
+        ],
+        "intercept": 36.74547178623033,
+        "rmse": 194.26540161131666,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          0,
+          0,
+          12
+        ],
+        "k_hours": [
+          6.0,
+          6.0,
+          48.0
+        ],
+        "coefs": [
+          0.8,
+          0.8,
+          0.03
+        ],
+        "intercept": 540.9565568816952,
+        "rmse": 223.56316909298116,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          0,
+          0,
+          12
+        ],
+        "k_hours": [
+          6.0,
+          6.0,
+          48.0
+        ],
+        "coefs": [
+          1.2,
+          1.2,
+          0.03
+        ],
+        "intercept": -467.4656133092344,
+        "rmse": 198.8075106437653,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          20,
+          16,
+          12
+        ],
+        "k_hours": [
+          6.0,
+          6.0,
+          48.0
+        ],
+        "coefs": [
+          1.0,
+          1.0,
+          0.03
+        ],
+        "intercept": -1.0203458541459343,
+        "rmse": 241.33792523736201,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          20,
+          16,
+          12
+        ],
+        "k_hours": [
+          6.0,
+          6.0,
+          48.0
+        ],
+        "coefs": [
+          0.8,
+          0.8,
+          0.03
+        ],
+        "intercept": 510.7439027693941,
+        "rmse": 257.8388105454943,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          20,
+          16,
+          12
+        ],
+        "k_hours": [
+          6.0,
+          6.0,
+          48.0
+        ],
+        "coefs": [
+          1.2,
+          1.2,
+          0.03
+        ],
+        "intercept": -512.784594477686,
+        "rmse": 252.95406453079048,
+        "source": "default",
+        "timing_mae_hours": null
+      }
+    ],
+    "routed_from": "upstream"
+  },
+  "anchor": null,
+  "routing_anchor": null,
+  "tributaries": [],
+  "nws_forecast_end_utc": null,
+  "upstream": [
+    {
+      "name": "Colorado River near Colorado-Utah State Line",
+      "nws_lid": "CCUC2",
+      "latest_time_utc": "2026-12-10T03:00:00+00:00",
+      "latest_cfs": 2085.0,
+      "forecast_issued_utc": "2026-12-09T16:29:00+00:00",
+      "latest_stage_ft": 2.9275,
+      "forecast_peak_cfs": 2110.0,
+      "forecast_peak_time_utc": "2026-12-10T01:00:00+00:00",
+      "forecast_end_utc": "2026-12-16T12:00:00+00:00"
+    },
+    {
+      "name": "Dolores River near Cisco, UT",
+      "nws_lid": "DOLU1",
+      "latest_time_utc": "2026-12-10T03:00:00+00:00",
+      "latest_cfs": 214.5,
+      "forecast_issued_utc": "2026-12-09T15:57:00+00:00",
+      "latest_stage_ft": 7.475,
+      "forecast_peak_cfs": 229.0,
+      "forecast_peak_time_utc": "2026-12-09T13:00:00+00:00",
+      "forecast_end_utc": "2026-12-16T12:00:00+00:00"
+    }
+  ],
+  "context_gauges": [],
+  "nws_official_forecast_issued_utc": "2026-12-09T16:29:00+00:00",
+  "flood_thresholds_cfs": {},
+  "basin_rain": {
+    "zone_totals_mm": {
+      "past": {
+        "rain_local": 2.9,
+        "rain_mid": 3.7,
+        "rain_far": 4.5,
+        "snow_local": 0.0,
+        "snow_mid": 0.0,
+        "snow_far": 0.0
+      },
+      "next": {
+        "rain_local": 0.1,
+        "rain_mid": 0.1,
+        "rain_far": 0.1,
+        "snow_local": 0.0,
+        "snow_mid": 0.6,
+        "snow_far": 2.8
+      },
+      "past_through": "2026-12-08"
+    },
+    "ungauged_area_km2": 3994.5,
+    "ungauged_rain_mm": {
+      "calibration_window": 4.9,
+      "past_7_days": 3.6,
+      "forecast": 0.0
+    },
+    "sources": [
+      "stage4",
+      "hourly-disagg",
+      "nws"
+    ],
+    "missing_hours": 497,
+    "rain_term": "default",
+    "abstraction_mm": 2.4,
+    "soil_moisture": 0.2682,
+    "runoff_ratio": 0.03
+  },
+  "ml": {
+    "error": "no recent flow for USGS:09180500"
+  },
+  "fused": null,
+  "files": {
+    "csv": "forecast_out/cisco_forecast.csv",
+    "json": "forecast_out/cisco_forecast.json",
+    "png": "forecast_out/cisco_forecast.png"
+  }
+}

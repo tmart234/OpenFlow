@@ -1,0 +1,357 @@
+{
+  "site_id": "USGS:09260050",
+  "name": "Yampa River near Deerlodge Park, CO",
+  "reach": "Yampa Canyon through Dinosaur National Monument (Deerlodge Park to Echo Park)",
+  "nws_lid": "YDLC2",
+  "usgs_id": "09260050",
+  "timezone": "America/Denver",
+  "mode": "routing",
+  "generated_utc": "2026-12-10T04:44:33Z",
+  "latest_observation": {
+    "time_utc": "2026-12-10T03:00:00+00:00",
+    "time_local": "2026-12-09T20:00:00-07:00",
+    "cfs": 258.0
+  },
+  "peak": {
+    "time_utc": "2026-12-12T03:00:00+00:00",
+    "time_local": "2026-12-11T20:00:00-07:00",
+    "cfs": 291,
+    "ahead": true,
+    "end_cfs": 284,
+    "band_low_cfs": 243,
+    "band_high_cfs": 330
+  },
+  "daily": [
+    {
+      "date": "2026-12-09",
+      "min_cfs": 258,
+      "mean_cfs": 264,
+      "max_cfs": 268,
+      "band_low_cfs": 248,
+      "band_high_cfs": 272
+    },
+    {
+      "date": "2026-12-10",
+      "min_cfs": 261,
+      "mean_cfs": 273,
+      "max_cfs": 287,
+      "band_low_cfs": 215,
+      "band_high_cfs": 327
+    },
+    {
+      "date": "2026-12-11",
+      "min_cfs": 288,
+      "mean_cfs": 290,
+      "max_cfs": 291,
+      "band_low_cfs": 224,
+      "band_high_cfs": 330
+    },
+    {
+      "date": "2026-12-12",
+      "min_cfs": 286,
+      "mean_cfs": 288,
+      "max_cfs": 290,
+      "band_low_cfs": 239,
+      "band_high_cfs": 329
+    },
+    {
+      "date": "2026-12-13",
+      "min_cfs": 284,
+      "mean_cfs": 285,
+      "max_cfs": 286,
+      "band_low_cfs": 233,
+      "band_high_cfs": 328
+    },
+    {
+      "date": "2026-12-14",
+      "min_cfs": 284,
+      "mean_cfs": 284,
+      "max_cfs": 284,
+      "band_low_cfs": 232,
+      "band_high_cfs": 328
+    },
+    {
+      "date": "2026-12-15",
+      "min_cfs": 284,
+      "mean_cfs": 284,
+      "max_cfs": 284,
+      "band_low_cfs": 232,
+      "band_high_cfs": 328
+    }
+  ],
+  "routing": {
+    "mode": "registry-default",
+    "calibration_days": 28,
+    "fits": [
+      {
+        "lags_hours": [
+          18,
+          6,
+          12
+        ],
+        "k_hours": [
+          12.0,
+          6.0,
+          48.0
+        ],
+        "coefs": [
+          1.0,
+          1.0,
+          0.03
+        ],
+        "intercept": 1.1850395782063243,
+        "rmse": 28.81030802357662,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          18,
+          6,
+          12
+        ],
+        "k_hours": [
+          12.0,
+          6.0,
+          48.0
+        ],
+        "coefs": [
+          0.8,
+          0.8,
+          0.03
+        ],
+        "intercept": 66.86306291262723,
+        "rmse": 28.03790250233816,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          18,
+          6,
+          12
+        ],
+        "k_hours": [
+          12.0,
+          6.0,
+          48.0
+        ],
+        "coefs": [
+          1.2,
+          1.2,
+          0.03
+        ],
+        "intercept": -64.49298375621458,
+        "rmse": 32.52405491502923,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          6,
+          0,
+          12
+        ],
+        "k_hours": [
+          12.0,
+          6.0,
+          48.0
+        ],
+        "coefs": [
+          1.0,
+          1.0,
+          0.03
+        ],
+        "intercept": 8.74134930171965,
+        "rmse": 34.782748001120645,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          6,
+          0,
+          12
+        ],
+        "k_hours": [
+          12.0,
+          6.0,
+          48.0
+        ],
+        "coefs": [
+          0.8,
+          0.8,
+          0.03
+        ],
+        "intercept": 72.9081106914379,
+        "rmse": 31.753183849186442,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          6,
+          0,
+          12
+        ],
+        "k_hours": [
+          12.0,
+          6.0,
+          48.0
+        ],
+        "coefs": [
+          1.2,
+          1.2,
+          0.03
+        ],
+        "intercept": -55.425412087998595,
+        "rmse": 40.449187761957006,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          30,
+          18,
+          12
+        ],
+        "k_hours": [
+          12.0,
+          6.0,
+          48.0
+        ],
+        "coefs": [
+          1.0,
+          1.0,
+          0.03
+        ],
+        "intercept": -10.391223423061705,
+        "rmse": 38.39866258955039,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          30,
+          18,
+          12
+        ],
+        "k_hours": [
+          12.0,
+          6.0,
+          48.0
+        ],
+        "coefs": [
+          0.8,
+          0.8,
+          0.03
+        ],
+        "intercept": 57.60205251161281,
+        "rmse": 37.300873675166535,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          30,
+          18,
+          12
+        ],
+        "k_hours": [
+          12.0,
+          6.0,
+          48.0
+        ],
+        "coefs": [
+          1.2,
+          1.2,
+          0.03
+        ],
+        "intercept": -78.38449935773622,
+        "rmse": 41.18960553856186,
+        "source": "default",
+        "timing_mae_hours": null
+      }
+    ],
+    "routed_from": "upstream"
+  },
+  "anchor": null,
+  "routing_anchor": null,
+  "tributaries": [],
+  "nws_forecast_end_utc": null,
+  "upstream": [
+    {
+      "name": "Yampa River near Maybell, CO",
+      "nws_lid": "MBLC2",
+      "latest_time_utc": "2026-12-10T03:00:00+00:00",
+      "latest_cfs": 221.0,
+      "forecast_issued_utc": "2026-12-09T15:59:00+00:00",
+      "latest_stage_ft": 1.86,
+      "forecast_peak_cfs": 204.0,
+      "forecast_peak_time_utc": "2026-12-09T13:00:00+00:00",
+      "forecast_end_utc": "2026-12-16T12:00:00+00:00"
+    },
+    {
+      "name": "Little Snake River near Lily, CO",
+      "nws_lid": "LILC2",
+      "latest_time_utc": "2026-12-10T03:00:00+00:00",
+      "latest_cfs": 84.3,
+      "forecast_issued_utc": "2026-12-09T15:59:00+00:00",
+      "latest_stage_ft": 1.11,
+      "forecast_peak_cfs": 91.0,
+      "forecast_peak_time_utc": "2026-12-09T13:00:00+00:00",
+      "forecast_end_utc": "2026-12-16T12:00:00+00:00"
+    }
+  ],
+  "context_gauges": [],
+  "nws_official_forecast_issued_utc": "2026-12-09T15:59:00+00:00",
+  "flood_thresholds_cfs": {
+    "action": 17200.0
+  },
+  "basin_rain": {
+    "zone_totals_mm": {
+      "past": {
+        "rain_local": 0.2,
+        "rain_mid": 2.3,
+        "rain_far": 4.3,
+        "snow_local": 0.0,
+        "snow_mid": 0.0,
+        "snow_far": 0.0
+      },
+      "next": {
+        "rain_local": 0.0,
+        "rain_mid": 0.0,
+        "rain_far": 0.0,
+        "snow_local": 0.4,
+        "snow_mid": 4.7,
+        "snow_far": 8.1
+      },
+      "past_through": "2026-12-08"
+    },
+    "ungauged_area_km2": 1338.5,
+    "ungauged_rain_mm": {
+      "calibration_window": 1.2,
+      "past_7_days": 0.5,
+      "forecast": 0.0
+    },
+    "sources": [
+      "stage4",
+      "hourly-disagg",
+      "nws"
+    ],
+    "missing_hours": 498,
+    "rain_term": "default",
+    "abstraction_mm": 3.38,
+    "soil_moisture": 0.2047,
+    "runoff_ratio": 0.03
+  },
+  "ml": {
+    "error": "no recent flow for USGS:09260050"
+  },
+  "fused": null,
+  "files": {
+    "csv": "forecast_out/yampa_forecast.csv",
+    "json": "forecast_out/yampa_forecast.json",
+    "png": "forecast_out/yampa_forecast.png"
+  }
+}
