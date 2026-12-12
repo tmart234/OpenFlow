@@ -1,0 +1,512 @@
+{
+  "site_id": "USGS:06719505",
+  "name": "Clear Creek at Golden, CO",
+  "reach": "Clear Creek Canyon (Lawson / Idaho Springs to Golden)",
+  "nws_lid": "GLDC2",
+  "usgs_id": "06719505",
+  "timezone": "America/Denver",
+  "mode": "routing",
+  "generated_utc": "2026-12-12T07:03:42Z",
+  "latest_observation": {
+    "time_utc": "2026-12-12T05:00:00+00:00",
+    "time_local": "2026-12-11T22:00:00-07:00",
+    "cfs": 38.3
+  },
+  "peak": {
+    "time_utc": "2026-12-12T06:00:00+00:00",
+    "time_local": "2026-12-11T23:00:00-07:00",
+    "cfs": 38,
+    "ahead": false,
+    "end_cfs": 21,
+    "band_low_cfs": 37,
+    "band_high_cfs": 42
+  },
+  "daily": [
+    {
+      "date": "2026-12-11",
+      "min_cfs": 38,
+      "mean_cfs": 38,
+      "max_cfs": 38,
+      "band_low_cfs": 37,
+      "band_high_cfs": 38
+    },
+    {
+      "date": "2026-12-12",
+      "min_cfs": 29,
+      "mean_cfs": 33,
+      "max_cfs": 38,
+      "band_low_cfs": 18,
+      "band_high_cfs": 42
+    },
+    {
+      "date": "2026-12-13",
+      "min_cfs": 26,
+      "mean_cfs": 27,
+      "max_cfs": 29,
+      "band_low_cfs": 14,
+      "band_high_cfs": 41
+    },
+    {
+      "date": "2026-12-14",
+      "min_cfs": 24,
+      "mean_cfs": 25,
+      "max_cfs": 26,
+      "band_low_cfs": 12,
+      "band_high_cfs": 38
+    },
+    {
+      "date": "2026-12-15",
+      "min_cfs": 23,
+      "mean_cfs": 23,
+      "max_cfs": 24,
+      "band_low_cfs": 10,
+      "band_high_cfs": 36
+    },
+    {
+      "date": "2026-12-16",
+      "min_cfs": 22,
+      "mean_cfs": 22,
+      "max_cfs": 23,
+      "band_low_cfs": 9,
+      "band_high_cfs": 35
+    },
+    {
+      "date": "2026-12-17",
+      "min_cfs": 21,
+      "mean_cfs": 22,
+      "max_cfs": 22,
+      "band_low_cfs": 9,
+      "band_high_cfs": 35
+    }
+  ],
+  "routing": {
+    "mode": "registry-default",
+    "calibration_days": 28,
+    "fits": [
+      {
+        "lags_hours": [
+          4,
+          3
+        ],
+        "k_hours": [
+          3.0,
+          12.0
+        ],
+        "coefs": [
+          1.0,
+          0.03
+        ],
+        "intercept": 1.0692119762927377,
+        "rmse": 10.998127627329032,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          4,
+          3
+        ],
+        "k_hours": [
+          3.0,
+          12.0
+        ],
+        "coefs": [
+          0.8,
+          0.03
+        ],
+        "intercept": 6.414648031789964,
+        "rmse": 10.329321785943826,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          4,
+          3
+        ],
+        "k_hours": [
+          3.0,
+          12.0
+        ],
+        "coefs": [
+          1.2,
+          0.03
+        ],
+        "intercept": -4.276224079204489,
+        "rmse": 11.687418425152869,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          0,
+          3
+        ],
+        "k_hours": [
+          3.0,
+          12.0
+        ],
+        "coefs": [
+          1.0,
+          0.03
+        ],
+        "intercept": 0.9172556869975448,
+        "rmse": 11.101994461260816,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          0,
+          3
+        ],
+        "k_hours": [
+          3.0,
+          12.0
+        ],
+        "coefs": [
+          0.8,
+          0.03
+        ],
+        "intercept": 6.2930830003538105,
+        "rmse": 10.416306679277213,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          0,
+          3
+        ],
+        "k_hours": [
+          3.0,
+          12.0
+        ],
+        "coefs": [
+          1.2,
+          0.03
+        ],
+        "intercept": -4.45857162635872,
+        "rmse": 11.806694809804535,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          16,
+          3
+        ],
+        "k_hours": [
+          3.0,
+          12.0
+        ],
+        "coefs": [
+          1.0,
+          0.03
+        ],
+        "intercept": 1.5626483299103373,
+        "rmse": 10.337365670812543,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          16,
+          3
+        ],
+        "k_hours": [
+          3.0,
+          12.0
+        ],
+        "coefs": [
+          0.8,
+          0.03
+        ],
+        "intercept": 6.809397114684044,
+        "rmse": 9.792698424050712,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          16,
+          3
+        ],
+        "k_hours": [
+          3.0,
+          12.0
+        ],
+        "coefs": [
+          1.2,
+          0.03
+        ],
+        "intercept": -3.684100454863369,
+        "rmse": 10.906797473893828,
+        "source": "default",
+        "timing_mae_hours": null
+      }
+    ],
+    "routed_from": "upstream"
+  },
+  "anchor": null,
+  "routing_anchor": null,
+  "tributaries": [],
+  "nws_forecast_end_utc": null,
+  "upstream": [
+    {
+      "name": "Clear Creek near Lawson, CO",
+      "nws_lid": "IDOC2",
+      "latest_time_utc": "2026-12-12T05:00:00+00:00",
+      "latest_cfs": 25.25,
+      "forecast_issued_utc": null,
+      "latest_stage_ft": 2.535,
+      "forecast_peak_cfs": null,
+      "forecast_peak_time_utc": null,
+      "forecast_end_utc": null
+    }
+  ],
+  "context_gauges": [
+    {
+      "name": "Clear Creek above West Fork near Empire, CO",
+      "nws_lid": "CWCC2",
+      "latest_time_utc": null,
+      "latest_cfs": null,
+      "forecast_issued_utc": null,
+      "latest_stage_ft": 3.52,
+      "forecast_peak_cfs": null,
+      "forecast_peak_time_utc": null
+    }
+  ],
+  "nws_official_forecast_issued_utc": null,
+  "flood_thresholds_cfs": {},
+  "basin_rain": {
+    "zone_totals_mm": {
+      "past": {
+        "rain_local": 0.0,
+        "rain_mid": 0.0,
+        "rain_far": 0.0,
+        "snow_local": 16.0,
+        "snow_mid": 0.0,
+        "snow_far": 0.0
+      },
+      "next": {
+        "rain_local": 0.0,
+        "rain_mid": 0.0,
+        "rain_far": 0.0,
+        "snow_local": 4.9,
+        "snow_mid": 0.0,
+        "snow_far": 0.0
+      },
+      "past_through": "2026-12-10"
+    },
+    "ungauged_area_km2": 593.4,
+    "ungauged_rain_mm": {
+      "calibration_window": 7.8,
+      "past_7_days": 0.0,
+      "forecast": 0.0
+    },
+    "sources": [
+      "gridmet",
+      "hourly-disagg",
+      "nws"
+    ],
+    "missing_hours": 14,
+    "rain_term": "default",
+    "abstraction_mm": 2.36,
+    "soil_moisture": 0.2512,
+    "runoff_ratio": 0.03
+  },
+  "ml": {
+    "version": "model-225",
+    "anchor": "2026-12-11",
+    "today": "2026-12-12",
+    "station_idx": 3,
+    "basin_idx": 1,
+    "trained_station": true,
+    "bridged_weather_days": [
+      "2026-12-11"
+    ],
+    "weather_forecast_days": 14,
+    "upstream_known_days": 0,
+    "flow_units": "cfs",
+    "area_km2": 1027.184,
+    "verified": {
+      "windows": 1331,
+      "issued": [
+        "2023-04-01",
+        "2026-11-21"
+      ],
+      "leads": [
+        1,
+        3,
+        7
+      ],
+      "model_error_pct": [
+        4.6,
+        7.77,
+        10.51
+      ],
+      "persistence_error_pct": [
+        5.53,
+        10.75,
+        16.94
+      ],
+      "rise_peak_ratio": 0.787
+    },
+    "daily": [
+      {
+        "date": "2026-12-12",
+        "min_cfs": 33,
+        "max_cfs": 37,
+        "min_q05_cfs": 27,
+        "min_q25_cfs": 31,
+        "min_q75_cfs": 34,
+        "min_q95_cfs": 40,
+        "max_q05_cfs": 30,
+        "max_q25_cfs": 35,
+        "max_q75_cfs": 40,
+        "max_q95_cfs": 46
+      },
+      {
+        "date": "2026-12-13",
+        "min_cfs": 31,
+        "max_cfs": 36,
+        "min_q05_cfs": 23,
+        "min_q25_cfs": 29,
+        "min_q75_cfs": 34,
+        "min_q95_cfs": 42,
+        "max_q05_cfs": 27,
+        "max_q25_cfs": 33,
+        "max_q75_cfs": 39,
+        "max_q95_cfs": 47
+      },
+      {
+        "date": "2026-12-14",
+        "min_cfs": 31,
+        "max_cfs": 36,
+        "min_q05_cfs": 22,
+        "min_q25_cfs": 28,
+        "min_q75_cfs": 34,
+        "min_q95_cfs": 43,
+        "max_q05_cfs": 25,
+        "max_q25_cfs": 32,
+        "max_q75_cfs": 39,
+        "max_q95_cfs": 48
+      },
+      {
+        "date": "2026-12-15",
+        "min_cfs": 32,
+        "max_cfs": 37,
+        "min_q05_cfs": 22,
+        "min_q25_cfs": 29,
+        "min_q75_cfs": 35,
+        "min_q95_cfs": 44,
+        "max_q05_cfs": 26,
+        "max_q25_cfs": 33,
+        "max_q75_cfs": 41,
+        "max_q95_cfs": 52
+      },
+      {
+        "date": "2026-12-16",
+        "min_cfs": 32,
+        "max_cfs": 36,
+        "min_q05_cfs": 21,
+        "min_q25_cfs": 28,
+        "min_q75_cfs": 35,
+        "min_q95_cfs": 44,
+        "max_q05_cfs": 25,
+        "max_q25_cfs": 32,
+        "max_q75_cfs": 41,
+        "max_q95_cfs": 51
+      },
+      {
+        "date": "2026-12-17",
+        "min_cfs": 32,
+        "max_cfs": 37,
+        "min_q05_cfs": 22,
+        "min_q25_cfs": 28,
+        "min_q75_cfs": 35,
+        "min_q95_cfs": 43,
+        "max_q05_cfs": 25,
+        "max_q25_cfs": 32,
+        "max_q75_cfs": 41,
+        "max_q95_cfs": 51
+      }
+    ]
+  },
+  "fused": {
+    "tau_hours": 18.0,
+    "peak": {
+      "time_utc": "2026-12-12T06:00:00+00:00",
+      "time_local": "2026-12-11T23:00:00-07:00",
+      "cfs": 38,
+      "ahead": false,
+      "end_cfs": 34,
+      "band_low_cfs": 37,
+      "band_high_cfs": 48
+    },
+    "daily": [
+      {
+        "date": "2026-12-11",
+        "min_cfs": 38,
+        "mean_cfs": 38,
+        "max_cfs": 38,
+        "band_low_cfs": 37,
+        "band_high_cfs": 38
+      },
+      {
+        "date": "2026-12-12",
+        "min_cfs": 33,
+        "mean_cfs": 34,
+        "max_cfs": 38,
+        "band_low_cfs": 23,
+        "band_high_cfs": 44
+      },
+      {
+        "date": "2026-12-13",
+        "min_cfs": 33,
+        "mean_cfs": 33,
+        "max_cfs": 33,
+        "band_low_cfs": 23,
+        "band_high_cfs": 45
+      },
+      {
+        "date": "2026-12-14",
+        "min_cfs": 33,
+        "mean_cfs": 33,
+        "max_cfs": 34,
+        "band_low_cfs": 23,
+        "band_high_cfs": 47
+      },
+      {
+        "date": "2026-12-15",
+        "min_cfs": 34,
+        "mean_cfs": 34,
+        "max_cfs": 34,
+        "band_low_cfs": 23,
+        "band_high_cfs": 48
+      },
+      {
+        "date": "2026-12-16",
+        "min_cfs": 34,
+        "mean_cfs": 34,
+        "max_cfs": 34,
+        "band_low_cfs": 23,
+        "band_high_cfs": 48
+      },
+      {
+        "date": "2026-12-17",
+        "min_cfs": 34,
+        "mean_cfs": 34,
+        "max_cfs": 34,
+        "band_low_cfs": 23,
+        "band_high_cfs": 47
+      }
+    ]
+  },
+  "files": {
+    "csv": "forecast_out/clear-creek_forecast.csv",
+    "json": "forecast_out/clear-creek_forecast.json",
+    "png": "forecast_out/clear-creek_forecast.png"
+  }
+}

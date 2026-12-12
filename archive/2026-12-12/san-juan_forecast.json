@@ -1,0 +1,299 @@
+{
+  "site_id": "USGS:09379500",
+  "name": "San Juan River near Bluff, UT",
+  "reach": "San Juan River (Sand Island / Bluff through Mexican Hat & Goosenecks)",
+  "nws_lid": "BFFU1",
+  "usgs_id": "09379500",
+  "timezone": "America/Denver",
+  "mode": "nws",
+  "generated_utc": "2026-12-12T07:41:15Z",
+  "latest_observation": {
+    "time_utc": "2026-12-12T06:00:00+00:00",
+    "time_local": "2026-12-11T23:00:00-07:00",
+    "cfs": 1236.6666666666667
+  },
+  "peak": {
+    "time_utc": "2026-12-15T15:00:00+00:00",
+    "time_local": "2026-12-15T08:00:00-07:00",
+    "cfs": 1750,
+    "ahead": true,
+    "end_cfs": 1720,
+    "band_low_cfs": null,
+    "band_high_cfs": null
+  },
+  "daily": [
+    {
+      "date": "2026-12-11",
+      "min_cfs": 1237,
+      "mean_cfs": 1237,
+      "max_cfs": 1237,
+      "band_low_cfs": null,
+      "band_high_cfs": null
+    },
+    {
+      "date": "2026-12-12",
+      "min_cfs": 1290,
+      "mean_cfs": 1349,
+      "max_cfs": 1380,
+      "band_low_cfs": null,
+      "band_high_cfs": null
+    },
+    {
+      "date": "2026-12-13",
+      "min_cfs": 1370,
+      "mean_cfs": 1530,
+      "max_cfs": 1590,
+      "band_low_cfs": null,
+      "band_high_cfs": null
+    },
+    {
+      "date": "2026-12-14",
+      "min_cfs": 1580,
+      "mean_cfs": 1587,
+      "max_cfs": 1590,
+      "band_low_cfs": null,
+      "band_high_cfs": null
+    },
+    {
+      "date": "2026-12-15",
+      "min_cfs": 1580,
+      "mean_cfs": 1718,
+      "max_cfs": 1750,
+      "band_low_cfs": null,
+      "band_high_cfs": null
+    },
+    {
+      "date": "2026-12-16",
+      "min_cfs": 1730,
+      "mean_cfs": 1735,
+      "max_cfs": 1740,
+      "band_low_cfs": null,
+      "band_high_cfs": null
+    },
+    {
+      "date": "2026-12-17",
+      "min_cfs": 1720,
+      "mean_cfs": 1722,
+      "max_cfs": 1730,
+      "band_low_cfs": null,
+      "band_high_cfs": null
+    }
+  ],
+  "routing": null,
+  "anchor": null,
+  "routing_anchor": null,
+  "tributaries": [],
+  "nws_forecast_end_utc": "2026-12-18T12:00:00+00:00",
+  "upstream": [],
+  "context_gauges": [],
+  "nws_official_forecast_issued_utc": "2026-12-11T15:27:00+00:00",
+  "flood_thresholds_cfs": {},
+  "basin_rain": {
+    "zone_totals_mm": {
+      "past": {
+        "rain_local": 0.0,
+        "rain_mid": 0.0,
+        "rain_far": 0.0,
+        "snow_local": 0.0,
+        "snow_mid": 0.2,
+        "snow_far": 0.8
+      },
+      "next": {
+        "rain_local": 0.0,
+        "rain_mid": 0.0,
+        "rain_far": 0.0,
+        "snow_local": 0.0,
+        "snow_mid": 0.0,
+        "snow_far": 0.0
+      },
+      "past_through": "2026-12-10"
+    },
+    "ungauged_area_km2": 58818.8,
+    "ungauged_rain_mm": {
+      "calibration_window": 17.1,
+      "past_7_days": 0.0,
+      "forecast": 0.0
+    },
+    "sources": [
+      "gridmet",
+      "hourly-disagg",
+      "nws"
+    ],
+    "missing_hours": 24,
+    "rain_term": "off",
+    "abstraction_mm": 4.34,
+    "soil_moisture": 0.2119,
+    "runoff_ratio": null
+  },
+  "ml": {
+    "version": "model-225",
+    "anchor": "2026-12-11",
+    "today": "2026-12-12",
+    "station_idx": 0,
+    "basin_idx": 0,
+    "trained_station": false,
+    "bridged_weather_days": [
+      "2026-12-11"
+    ],
+    "weather_forecast_days": 14,
+    "upstream_known_days": 0,
+    "flow_units": "cfs",
+    "area_km2": null,
+    "verified": null,
+    "daily": [
+      {
+        "date": "2026-12-12",
+        "min_cfs": 996,
+        "max_cfs": 1168,
+        "min_q05_cfs": 910,
+        "min_q25_cfs": 970,
+        "min_q75_cfs": 1022,
+        "min_q95_cfs": 1079,
+        "max_q05_cfs": 1073,
+        "max_q25_cfs": 1140,
+        "max_q75_cfs": 1194,
+        "max_q95_cfs": 1257
+      },
+      {
+        "date": "2026-12-13",
+        "min_cfs": 945,
+        "max_cfs": 1120,
+        "min_q05_cfs": 832,
+        "min_q25_cfs": 913,
+        "min_q75_cfs": 974,
+        "min_q95_cfs": 1037,
+        "max_q05_cfs": 1009,
+        "max_q25_cfs": 1089,
+        "max_q75_cfs": 1150,
+        "max_q95_cfs": 1217
+      },
+      {
+        "date": "2026-12-14",
+        "min_cfs": 939,
+        "max_cfs": 1105,
+        "min_q05_cfs": 810,
+        "min_q25_cfs": 903,
+        "min_q75_cfs": 974,
+        "min_q95_cfs": 1043,
+        "max_q05_cfs": 976,
+        "max_q25_cfs": 1068,
+        "max_q75_cfs": 1139,
+        "max_q95_cfs": 1215
+      },
+      {
+        "date": "2026-12-15",
+        "min_cfs": 927,
+        "max_cfs": 1085,
+        "min_q05_cfs": 791,
+        "min_q25_cfs": 888,
+        "min_q75_cfs": 963,
+        "min_q95_cfs": 1034,
+        "max_q05_cfs": 947,
+        "max_q25_cfs": 1045,
+        "max_q75_cfs": 1121,
+        "max_q95_cfs": 1198
+      },
+      {
+        "date": "2026-12-16",
+        "min_cfs": 911,
+        "max_cfs": 1062,
+        "min_q05_cfs": 768,
+        "min_q25_cfs": 871,
+        "min_q75_cfs": 950,
+        "min_q95_cfs": 1024,
+        "max_q05_cfs": 911,
+        "max_q25_cfs": 1018,
+        "max_q75_cfs": 1101,
+        "max_q95_cfs": 1181
+      },
+      {
+        "date": "2026-12-17",
+        "min_cfs": 893,
+        "max_cfs": 1033,
+        "min_q05_cfs": 743,
+        "min_q25_cfs": 849,
+        "min_q75_cfs": 935,
+        "min_q95_cfs": 1012,
+        "max_q05_cfs": 871,
+        "max_q25_cfs": 985,
+        "max_q75_cfs": 1076,
+        "max_q95_cfs": 1162
+      }
+    ]
+  },
+  "fused": {
+    "tau_hours": 48.0,
+    "peak": {
+      "time_utc": "2026-12-12T18:00:00+00:00",
+      "time_local": "2026-12-12T11:00:00-07:00",
+      "cfs": 1301,
+      "ahead": true,
+      "end_cfs": 990,
+      "band_low_cfs": 1173,
+      "band_high_cfs": 1575
+    },
+    "daily": [
+      {
+        "date": "2026-12-11",
+        "min_cfs": 1237,
+        "mean_cfs": 1237,
+        "max_cfs": 1237,
+        "band_low_cfs": 1237,
+        "band_high_cfs": 1237
+      },
+      {
+        "date": "2026-12-12",
+        "min_cfs": 1239,
+        "mean_cfs": 1280,
+        "max_cfs": 1301,
+        "band_low_cfs": 1068,
+        "band_high_cfs": 1453
+      },
+      {
+        "date": "2026-12-13",
+        "min_cfs": 1206,
+        "mean_cfs": 1239,
+        "max_cfs": 1265,
+        "band_low_cfs": 955,
+        "band_high_cfs": 1575
+      },
+      {
+        "date": "2026-12-14",
+        "min_cfs": 1120,
+        "mean_cfs": 1159,
+        "max_cfs": 1202,
+        "band_low_cfs": 897,
+        "band_high_cfs": 1502
+      },
+      {
+        "date": "2026-12-15",
+        "min_cfs": 1076,
+        "mean_cfs": 1103,
+        "max_cfs": 1123,
+        "band_low_cfs": 848,
+        "band_high_cfs": 1414
+      },
+      {
+        "date": "2026-12-16",
+        "min_cfs": 1023,
+        "mean_cfs": 1047,
+        "max_cfs": 1073,
+        "band_low_cfs": 817,
+        "band_high_cfs": 1329
+      },
+      {
+        "date": "2026-12-17",
+        "min_cfs": 991,
+        "mean_cfs": 1002,
+        "max_cfs": 1021,
+        "band_low_cfs": 800,
+        "band_high_cfs": 1237
+      }
+    ]
+  },
+  "files": {
+    "csv": "forecast_out/san-juan_forecast.csv",
+    "json": "forecast_out/san-juan_forecast.json",
+    "png": "forecast_out/san-juan_forecast.png"
+  }
+}

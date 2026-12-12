@@ -1,0 +1,505 @@
+{
+  "site_id": "DWR:CLAFTCCO",
+  "name": "Cache la Poudre River at Canyon Mouth near Fort Collins, CO",
+  "reach": "Poudre Canyon (Mishawaka / Gateway to Canyon Mouth above Fort Collins)",
+  "nws_lid": "FTDC2",
+  "usgs_id": "CLAFTCCO",
+  "timezone": "America/Denver",
+  "mode": "routing",
+  "generated_utc": "2026-12-12T07:09:16Z",
+  "latest_observation": {
+    "time_utc": "2026-12-12T06:00:00+00:00",
+    "time_local": "2026-12-11T23:00:00-07:00",
+    "cfs": 56.85
+  },
+  "peak": {
+    "time_utc": "2026-12-12T07:00:00+00:00",
+    "time_local": "2026-12-12T00:00:00-07:00",
+    "cfs": 56,
+    "ahead": false,
+    "end_cfs": 34,
+    "band_low_cfs": 55,
+    "band_high_cfs": 61
+  },
+  "daily": [
+    {
+      "date": "2026-12-11",
+      "min_cfs": 57,
+      "mean_cfs": 57,
+      "max_cfs": 57,
+      "band_low_cfs": 57,
+      "band_high_cfs": 57
+    },
+    {
+      "date": "2026-12-12",
+      "min_cfs": 43,
+      "mean_cfs": 48,
+      "max_cfs": 56,
+      "band_low_cfs": 24,
+      "band_high_cfs": 61
+    },
+    {
+      "date": "2026-12-13",
+      "min_cfs": 37,
+      "mean_cfs": 39,
+      "max_cfs": 42,
+      "band_low_cfs": 19,
+      "band_high_cfs": 60
+    },
+    {
+      "date": "2026-12-14",
+      "min_cfs": 35,
+      "mean_cfs": 36,
+      "max_cfs": 37,
+      "band_low_cfs": 17,
+      "band_high_cfs": 55
+    },
+    {
+      "date": "2026-12-15",
+      "min_cfs": 35,
+      "mean_cfs": 35,
+      "max_cfs": 35,
+      "band_low_cfs": 16,
+      "band_high_cfs": 53
+    },
+    {
+      "date": "2026-12-16",
+      "min_cfs": 34,
+      "mean_cfs": 34,
+      "max_cfs": 35,
+      "band_low_cfs": 16,
+      "band_high_cfs": 53
+    },
+    {
+      "date": "2026-12-17",
+      "min_cfs": 34,
+      "mean_cfs": 34,
+      "max_cfs": 34,
+      "band_low_cfs": 16,
+      "band_high_cfs": 53
+    }
+  ],
+  "routing": {
+    "mode": "registry-default",
+    "calibration_days": 28,
+    "fits": [
+      {
+        "lags_hours": [
+          6,
+          4
+        ],
+        "k_hours": [
+          6.0,
+          12.0
+        ],
+        "coefs": [
+          1.0,
+          0.05
+        ],
+        "intercept": 34.21754612502449,
+        "rmse": 18.165771789617263,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          6,
+          4
+        ],
+        "k_hours": [
+          6.0,
+          12.0
+        ],
+        "coefs": [
+          0.8,
+          0.05
+        ],
+        "intercept": 34.217630683186805,
+        "rmse": 18.165936223803634,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          6,
+          4
+        ],
+        "k_hours": [
+          6.0,
+          12.0
+        ],
+        "coefs": [
+          1.2,
+          0.05
+        ],
+        "intercept": 34.21746156686217,
+        "rmse": 18.165607700538743,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          0,
+          4
+        ],
+        "k_hours": [
+          6.0,
+          12.0
+        ],
+        "coefs": [
+          1.0,
+          0.05
+        ],
+        "intercept": 34.21757747629016,
+        "rmse": 18.165747809452128,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          0,
+          4
+        ],
+        "k_hours": [
+          6.0,
+          12.0
+        ],
+        "coefs": [
+          0.8,
+          0.05
+        ],
+        "intercept": 34.21765576419935,
+        "rmse": 18.165917084646548,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          0,
+          4
+        ],
+        "k_hours": [
+          6.0,
+          12.0
+        ],
+        "coefs": [
+          1.2,
+          0.05
+        ],
+        "intercept": 34.21749918838098,
+        "rmse": 18.165578856877335,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          18,
+          4
+        ],
+        "k_hours": [
+          6.0,
+          12.0
+        ],
+        "coefs": [
+          1.0,
+          0.05
+        ],
+        "intercept": 34.217495016247376,
+        "rmse": 18.166075888862675,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          18,
+          4
+        ],
+        "k_hours": [
+          6.0,
+          12.0
+        ],
+        "coefs": [
+          0.8,
+          0.05
+        ],
+        "intercept": 34.21758979616512,
+        "rmse": 18.166179487725735,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          18,
+          4
+        ],
+        "k_hours": [
+          6.0,
+          12.0
+        ],
+        "coefs": [
+          1.2,
+          0.05
+        ],
+        "intercept": 34.21740023632963,
+        "rmse": 18.165972642837907,
+        "source": "default",
+        "timing_mae_hours": null
+      }
+    ],
+    "routed_from": "upstream"
+  },
+  "anchor": null,
+  "routing_anchor": null,
+  "tributaries": [],
+  "nws_forecast_end_utc": null,
+  "upstream": [
+    {
+      "name": "North Fork Cache la Poudre River below Halligan Reservoir, CO",
+      "nws_lid": "NCHC2",
+      "latest_time_utc": "2026-12-12T06:00:00+00:00",
+      "latest_cfs": 0.0,
+      "forecast_issued_utc": null,
+      "latest_stage_ft": 1.23,
+      "forecast_peak_cfs": null,
+      "forecast_peak_time_utc": null,
+      "forecast_end_utc": null
+    }
+  ],
+  "context_gauges": [
+    {
+      "name": "Cache la Poudre River at Fort Collins, CO",
+      "nws_lid": "POUC2",
+      "latest_time_utc": null,
+      "latest_cfs": null,
+      "forecast_issued_utc": null,
+      "latest_stage_ft": 0.9875,
+      "forecast_peak_cfs": null,
+      "forecast_peak_time_utc": null
+    }
+  ],
+  "nws_official_forecast_issued_utc": null,
+  "flood_thresholds_cfs": {
+    "action": 3540.0,
+    "minor": 4980.0,
+    "moderate": 7490.0
+  },
+  "basin_rain": {
+    "zone_totals_mm": {
+      "past": {
+        "rain_local": 0.0,
+        "rain_mid": 0.0,
+        "rain_far": 0.0,
+        "snow_local": 6.2,
+        "snow_mid": 0.0,
+        "snow_far": 0.0
+      },
+      "next": {
+        "rain_local": 0.0,
+        "rain_mid": 0.0,
+        "rain_far": 0.0,
+        "snow_local": 2.4,
+        "snow_mid": 0.0,
+        "snow_far": 0.0
+      },
+      "past_through": "2026-12-10"
+    },
+    "ungauged_area_km2": 1804.6,
+    "ungauged_rain_mm": {
+      "calibration_window": 9.4,
+      "past_7_days": 0.1,
+      "forecast": 0.0
+    },
+    "sources": [
+      "gridmet",
+      "hourly-disagg",
+      "nws"
+    ],
+    "missing_hours": 24,
+    "rain_term": "default",
+    "abstraction_mm": 2.46,
+    "soil_moisture": 0.2533,
+    "runoff_ratio": 0.05
+  },
+  "ml": {
+    "version": "model-225",
+    "anchor": "2026-12-10",
+    "today": "2026-12-12",
+    "station_idx": 0,
+    "basin_idx": 0,
+    "trained_station": false,
+    "bridged_weather_days": [],
+    "weather_forecast_days": 13,
+    "upstream_known_days": 0,
+    "flow_units": "cfs",
+    "area_km2": null,
+    "verified": null,
+    "daily": [
+      {
+        "date": "2026-12-11",
+        "min_cfs": 16,
+        "max_cfs": 16,
+        "min_q05_cfs": 13,
+        "min_q25_cfs": 15,
+        "min_q75_cfs": 17,
+        "min_q95_cfs": 21,
+        "max_q05_cfs": 14,
+        "max_q25_cfs": 15,
+        "max_q75_cfs": 17,
+        "max_q95_cfs": 21
+      },
+      {
+        "date": "2026-12-12",
+        "min_cfs": 17,
+        "max_cfs": 17,
+        "min_q05_cfs": 13,
+        "min_q25_cfs": 15,
+        "min_q75_cfs": 19,
+        "min_q95_cfs": 24,
+        "max_q05_cfs": 12,
+        "max_q25_cfs": 15,
+        "max_q75_cfs": 19,
+        "max_q95_cfs": 25
+      },
+      {
+        "date": "2026-12-13",
+        "min_cfs": 17,
+        "max_cfs": 17,
+        "min_q05_cfs": 13,
+        "min_q25_cfs": 16,
+        "min_q75_cfs": 19,
+        "min_q95_cfs": 25,
+        "max_q05_cfs": 12,
+        "max_q25_cfs": 15,
+        "max_q75_cfs": 19,
+        "max_q95_cfs": 26
+      },
+      {
+        "date": "2026-12-14",
+        "min_cfs": 18,
+        "max_cfs": 18,
+        "min_q05_cfs": 13,
+        "min_q25_cfs": 16,
+        "min_q75_cfs": 20,
+        "min_q95_cfs": 27,
+        "max_q05_cfs": 13,
+        "max_q25_cfs": 16,
+        "max_q75_cfs": 20,
+        "max_q95_cfs": 28
+      },
+      {
+        "date": "2026-12-15",
+        "min_cfs": 19,
+        "max_cfs": 19,
+        "min_q05_cfs": 14,
+        "min_q25_cfs": 17,
+        "min_q75_cfs": 22,
+        "min_q95_cfs": 29,
+        "max_q05_cfs": 14,
+        "max_q25_cfs": 17,
+        "max_q75_cfs": 22,
+        "max_q95_cfs": 30
+      },
+      {
+        "date": "2026-12-16",
+        "min_cfs": 19,
+        "max_cfs": 19,
+        "min_q05_cfs": 14,
+        "min_q25_cfs": 17,
+        "min_q75_cfs": 22,
+        "min_q95_cfs": 30,
+        "max_q05_cfs": 14,
+        "max_q25_cfs": 17,
+        "max_q75_cfs": 22,
+        "max_q95_cfs": 31
+      },
+      {
+        "date": "2026-12-17",
+        "min_cfs": 20,
+        "max_cfs": 20,
+        "min_q05_cfs": 14,
+        "min_q25_cfs": 17,
+        "min_q75_cfs": 22,
+        "min_q95_cfs": 31,
+        "max_q05_cfs": 14,
+        "max_q25_cfs": 17,
+        "max_q75_cfs": 23,
+        "max_q95_cfs": 31
+      }
+    ]
+  },
+  "fused": {
+    "tau_hours": 18.0,
+    "peak": {
+      "time_utc": "2026-12-12T07:00:00+00:00",
+      "time_local": "2026-12-12T00:00:00-07:00",
+      "cfs": 52,
+      "ahead": false,
+      "end_cfs": 20,
+      "band_low_cfs": 40,
+      "band_high_cfs": 71
+    },
+    "daily": [
+      {
+        "date": "2026-12-11",
+        "min_cfs": 57,
+        "mean_cfs": 57,
+        "max_cfs": 57,
+        "band_low_cfs": 57,
+        "band_high_cfs": 57
+      },
+      {
+        "date": "2026-12-12",
+        "min_cfs": 22,
+        "mean_cfs": 31,
+        "max_cfs": 52,
+        "band_low_cfs": 12,
+        "band_high_cfs": 71
+      },
+      {
+        "date": "2026-12-13",
+        "min_cfs": 18,
+        "mean_cfs": 19,
+        "max_cfs": 21,
+        "band_low_cfs": 12,
+        "band_high_cfs": 37
+      },
+      {
+        "date": "2026-12-14",
+        "min_cfs": 18,
+        "mean_cfs": 18,
+        "max_cfs": 19,
+        "band_low_cfs": 12,
+        "band_high_cfs": 29
+      },
+      {
+        "date": "2026-12-15",
+        "min_cfs": 19,
+        "mean_cfs": 19,
+        "max_cfs": 19,
+        "band_low_cfs": 13,
+        "band_high_cfs": 30
+      },
+      {
+        "date": "2026-12-16",
+        "min_cfs": 19,
+        "mean_cfs": 19,
+        "max_cfs": 19,
+        "band_low_cfs": 14,
+        "band_high_cfs": 30
+      },
+      {
+        "date": "2026-12-17",
+        "min_cfs": 19,
+        "mean_cfs": 20,
+        "max_cfs": 20,
+        "band_low_cfs": 14,
+        "band_high_cfs": 31
+      }
+    ]
+  },
+  "files": {
+    "csv": "forecast_out/poudre_forecast.csv",
+    "json": "forecast_out/poudre_forecast.json",
+    "png": "forecast_out/poudre_forecast.png"
+  }
+}
