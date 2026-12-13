@@ -1,0 +1,355 @@
+{
+  "site_id": "USGS:06627000",
+  "name": "North Platte River at Saratoga, WY",
+  "reach": "North Platte River (Northgate Canyon, CO through Saratoga, WY)",
+  "nws_lid": "SRAW4",
+  "usgs_id": "06627000",
+  "timezone": "America/Denver",
+  "mode": "routing",
+  "generated_utc": "2026-12-13T06:21:08Z",
+  "latest_observation": {
+    "time_utc": "2026-12-13T05:00:00+00:00",
+    "time_local": "2026-12-12T22:00:00-07:00",
+    "cfs": 236.5
+  },
+  "peak": {
+    "time_utc": "2026-12-13T18:00:00+00:00",
+    "time_local": "2026-12-13T11:00:00-07:00",
+    "cfs": 251,
+    "ahead": true,
+    "end_cfs": 202,
+    "band_low_cfs": 178,
+    "band_high_cfs": 372
+  },
+  "daily": [
+    {
+      "date": "2026-12-12",
+      "min_cfs": 234,
+      "mean_cfs": 235,
+      "max_cfs": 236,
+      "band_low_cfs": 229,
+      "band_high_cfs": 243
+    },
+    {
+      "date": "2026-12-13",
+      "min_cfs": 235,
+      "mean_cfs": 247,
+      "max_cfs": 251,
+      "band_low_cfs": 125,
+      "band_high_cfs": 372
+    },
+    {
+      "date": "2026-12-14",
+      "min_cfs": 234,
+      "mean_cfs": 240,
+      "max_cfs": 245,
+      "band_low_cfs": 115,
+      "band_high_cfs": 372
+    },
+    {
+      "date": "2026-12-15",
+      "min_cfs": 225,
+      "mean_cfs": 229,
+      "max_cfs": 234,
+      "band_low_cfs": 108,
+      "band_high_cfs": 358
+    },
+    {
+      "date": "2026-12-16",
+      "min_cfs": 217,
+      "mean_cfs": 221,
+      "max_cfs": 225,
+      "band_low_cfs": 102,
+      "band_high_cfs": 346
+    },
+    {
+      "date": "2026-12-17",
+      "min_cfs": 210,
+      "mean_cfs": 213,
+      "max_cfs": 217,
+      "band_low_cfs": 96,
+      "band_high_cfs": 336
+    },
+    {
+      "date": "2026-12-18",
+      "min_cfs": 202,
+      "mean_cfs": 206,
+      "max_cfs": 209,
+      "band_low_cfs": 90,
+      "band_high_cfs": 327
+    }
+  ],
+  "routing": {
+    "mode": "registry-default",
+    "calibration_days": 28,
+    "fits": [
+      {
+        "lags_hours": [
+          14,
+          6,
+          12
+        ],
+        "k_hours": [
+          12.0,
+          6.0,
+          48.0
+        ],
+        "coefs": [
+          1.0,
+          1.0,
+          0.03
+        ],
+        "intercept": -95.45977953897925,
+        "rmse": 102.39311383243158,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          14,
+          6,
+          12
+        ],
+        "k_hours": [
+          12.0,
+          6.0,
+          48.0
+        ],
+        "coefs": [
+          0.8,
+          0.8,
+          0.03
+        ],
+        "intercept": -40.56807419165836,
+        "rmse": 85.70921693168424,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          14,
+          6,
+          12
+        ],
+        "k_hours": [
+          12.0,
+          6.0,
+          48.0
+        ],
+        "coefs": [
+          1.2,
+          1.2,
+          0.03
+        ],
+        "intercept": -150.3514848863001,
+        "rmse": 119.62270589318794,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          2,
+          0,
+          12
+        ],
+        "k_hours": [
+          12.0,
+          6.0,
+          48.0
+        ],
+        "coefs": [
+          1.0,
+          1.0,
+          0.03
+        ],
+        "intercept": -99.34866429571116,
+        "rmse": 102.75712644856476,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          2,
+          0,
+          12
+        ],
+        "k_hours": [
+          12.0,
+          6.0,
+          48.0
+        ],
+        "coefs": [
+          0.8,
+          0.8,
+          0.03
+        ],
+        "intercept": -43.679181997043884,
+        "rmse": 86.03045325579623,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          2,
+          0,
+          12
+        ],
+        "k_hours": [
+          12.0,
+          6.0,
+          48.0
+        ],
+        "coefs": [
+          1.2,
+          1.2,
+          0.03
+        ],
+        "intercept": -155.0181465943784,
+        "rmse": 120.0252627419385,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          26,
+          18,
+          12
+        ],
+        "k_hours": [
+          12.0,
+          6.0,
+          48.0
+        ],
+        "coefs": [
+          1.0,
+          1.0,
+          0.03
+        ],
+        "intercept": -91.77490993858665,
+        "rmse": 100.20019193742856,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          26,
+          18,
+          12
+        ],
+        "k_hours": [
+          12.0,
+          6.0,
+          48.0
+        ],
+        "coefs": [
+          0.8,
+          0.8,
+          0.03
+        ],
+        "intercept": -37.620178511344285,
+        "rmse": 83.6599272732631,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          26,
+          18,
+          12
+        ],
+        "k_hours": [
+          12.0,
+          6.0,
+          48.0
+        ],
+        "coefs": [
+          1.2,
+          1.2,
+          0.03
+        ],
+        "intercept": -145.92964136582907,
+        "rmse": 117.3199484670504,
+        "source": "default",
+        "timing_mae_hours": null
+      }
+    ],
+    "routed_from": "upstream"
+  },
+  "anchor": null,
+  "routing_anchor": null,
+  "tributaries": [],
+  "nws_forecast_end_utc": null,
+  "upstream": [
+    {
+      "name": "North Platte River near Northgate, CO",
+      "nws_lid": "NGTC2",
+      "latest_time_utc": "2026-12-13T05:00:00+00:00",
+      "latest_cfs": 201.25,
+      "forecast_issued_utc": null,
+      "latest_stage_ft": 2.6925,
+      "forecast_peak_cfs": null,
+      "forecast_peak_time_utc": null,
+      "forecast_end_utc": null
+    },
+    {
+      "name": "Encampment River at Mouth near Encampment, WY",
+      "nws_lid": "ECRW4",
+      "latest_time_utc": "2026-12-13T05:00:00+00:00",
+      "latest_cfs": 136.0,
+      "forecast_issued_utc": null,
+      "latest_stage_ft": 2.22,
+      "forecast_peak_cfs": null,
+      "forecast_peak_time_utc": null,
+      "forecast_end_utc": null
+    }
+  ],
+  "context_gauges": [],
+  "nws_official_forecast_issued_utc": null,
+  "flood_thresholds_cfs": {},
+  "basin_rain": {
+    "zone_totals_mm": {
+      "past": {
+        "rain_local": 0.0,
+        "rain_mid": 0.0,
+        "rain_far": 0.0,
+        "snow_local": 10.6,
+        "snow_mid": 9.4,
+        "snow_far": 0.0
+      },
+      "next": {
+        "rain_local": 0.0,
+        "rain_mid": 0.0,
+        "rain_far": 0.0,
+        "snow_local": 3.8,
+        "snow_mid": 6.3,
+        "snow_far": 0.0
+      },
+      "past_through": "2026-12-11"
+    },
+    "ungauged_area_km2": 2326.6,
+    "ungauged_rain_mm": {
+      "calibration_window": 9.1,
+      "past_7_days": 0.0,
+      "forecast": 0.0
+    },
+    "sources": [
+      "gridmet",
+      "hourly-disagg",
+      "nws"
+    ],
+    "missing_hours": 12,
+    "rain_term": "default",
+    "abstraction_mm": 2.51,
+    "soil_moisture": 0.2417,
+    "runoff_ratio": 0.03
+  },
+  "ml": {
+    "error": "no recent flow for USGS:06627000"
+  },
+  "fused": null,
+  "files": {
+    "csv": "forecast_out/north-platte_forecast.csv",
+    "json": "forecast_out/north-platte_forecast.json",
+    "png": "forecast_out/north-platte_forecast.png"
+  }
+}

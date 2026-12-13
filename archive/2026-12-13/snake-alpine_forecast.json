@@ -1,0 +1,490 @@
+{
+  "site_id": "USGS:13022500",
+  "name": "Snake River above Reservoir near Alpine, WY",
+  "reach": "Snake River Canyon (Hoback Junction to Alpine, WY)",
+  "nws_lid": "ALPW4",
+  "usgs_id": "13022500",
+  "timezone": "America/Denver",
+  "mode": "routing",
+  "generated_utc": "2026-12-13T06:15:31Z",
+  "latest_observation": {
+    "time_utc": "2026-12-13T05:00:00+00:00",
+    "time_local": "2026-12-12T22:00:00-07:00",
+    "cfs": 1520.0
+  },
+  "peak": {
+    "time_utc": "2026-12-13T22:00:00+00:00",
+    "time_local": "2026-12-13T15:00:00-07:00",
+    "cfs": 1543,
+    "ahead": false,
+    "end_cfs": 1496,
+    "band_low_cfs": 1463,
+    "band_high_cfs": 1596
+  },
+  "daily": [
+    {
+      "date": "2026-12-12",
+      "min_cfs": 1516,
+      "mean_cfs": 1518,
+      "max_cfs": 1520,
+      "band_low_cfs": 1513,
+      "band_high_cfs": 1537
+    },
+    {
+      "date": "2026-12-13",
+      "min_cfs": 1508,
+      "mean_cfs": 1535,
+      "max_cfs": 1543,
+      "band_low_cfs": 1449,
+      "band_high_cfs": 1594
+    },
+    {
+      "date": "2026-12-14",
+      "min_cfs": 1530,
+      "mean_cfs": 1534,
+      "max_cfs": 1538,
+      "band_low_cfs": 1469,
+      "band_high_cfs": 1596
+    },
+    {
+      "date": "2026-12-15",
+      "min_cfs": 1520,
+      "mean_cfs": 1525,
+      "max_cfs": 1530,
+      "band_low_cfs": 1452,
+      "band_high_cfs": 1591
+    },
+    {
+      "date": "2026-12-16",
+      "min_cfs": 1512,
+      "mean_cfs": 1513,
+      "max_cfs": 1519,
+      "band_low_cfs": 1440,
+      "band_high_cfs": 1581
+    },
+    {
+      "date": "2026-12-17",
+      "min_cfs": 1503,
+      "mean_cfs": 1506,
+      "max_cfs": 1512,
+      "band_low_cfs": 1429,
+      "band_high_cfs": 1578
+    },
+    {
+      "date": "2026-12-18",
+      "min_cfs": 1497,
+      "mean_cfs": 1500,
+      "max_cfs": 1503,
+      "band_low_cfs": 1425,
+      "band_high_cfs": 1571
+    }
+  ],
+  "routing": {
+    "mode": "registry-default",
+    "calibration_days": 28,
+    "fits": [
+      {
+        "lags_hours": [
+          4,
+          12
+        ],
+        "k_hours": [
+          3.0,
+          48.0
+        ],
+        "coefs": [
+          1.0,
+          0.03
+        ],
+        "intercept": 352.6300882174103,
+        "rmse": 42.506254458400825,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          4,
+          12
+        ],
+        "k_hours": [
+          3.0,
+          48.0
+        ],
+        "coefs": [
+          0.8,
+          0.03
+        ],
+        "intercept": 605.9361590240663,
+        "rmse": 61.2758557001195,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          4,
+          12
+        ],
+        "k_hours": [
+          3.0,
+          48.0
+        ],
+        "coefs": [
+          1.2,
+          0.03
+        ],
+        "intercept": 99.32401741075415,
+        "rmse": 30.16383680237887,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          0,
+          12
+        ],
+        "k_hours": [
+          3.0,
+          48.0
+        ],
+        "coefs": [
+          1.0,
+          0.03
+        ],
+        "intercept": 355.5952947061276,
+        "rmse": 38.45879535230521,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          0,
+          12
+        ],
+        "k_hours": [
+          3.0,
+          48.0
+        ],
+        "coefs": [
+          0.8,
+          0.03
+        ],
+        "intercept": 608.3083242150402,
+        "rmse": 58.563542718686925,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          0,
+          12
+        ],
+        "k_hours": [
+          3.0,
+          48.0
+        ],
+        "coefs": [
+          1.2,
+          0.03
+        ],
+        "intercept": 102.88226519721493,
+        "rmse": 24.71706772964299,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          16,
+          12
+        ],
+        "k_hours": [
+          3.0,
+          48.0
+        ],
+        "coefs": [
+          1.0,
+          0.03
+        ],
+        "intercept": 345.3592843304219,
+        "rmse": 85.59390260009427,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          16,
+          12
+        ],
+        "k_hours": [
+          3.0,
+          48.0
+        ],
+        "coefs": [
+          0.8,
+          0.03
+        ],
+        "intercept": 600.1195159144756,
+        "rmse": 91.20911879627502,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          16,
+          12
+        ],
+        "k_hours": [
+          3.0,
+          48.0
+        ],
+        "coefs": [
+          1.2,
+          0.03
+        ],
+        "intercept": 90.59905274636816,
+        "rmse": 85.49959384161356,
+        "source": "default",
+        "timing_mae_hours": null
+      }
+    ],
+    "routed_from": "upstream"
+  },
+  "anchor": null,
+  "routing_anchor": null,
+  "tributaries": [],
+  "nws_forecast_end_utc": null,
+  "upstream": [
+    {
+      "name": "Snake River below Flat Creek near Jackson, WY",
+      "nws_lid": "JKSW4",
+      "latest_time_utc": "2026-12-13T05:00:00+00:00",
+      "latest_cfs": 1163.3333333333333,
+      "forecast_issued_utc": "2026-12-12T16:39:00+00:00",
+      "latest_stage_ft": 0.8933333333333334,
+      "forecast_peak_cfs": 1210.0,
+      "forecast_peak_time_utc": "2026-12-12T18:00:00+00:00",
+      "forecast_end_utc": "2026-12-18T06:00:00+00:00"
+    }
+  ],
+  "context_gauges": [
+    {
+      "name": "Snake River near Moran, WY (below Jackson Lake Dam)",
+      "nws_lid": "JLKW4",
+      "latest_time_utc": "2026-12-13T04:00:00+00:00",
+      "latest_cfs": 180.75,
+      "forecast_issued_utc": null,
+      "latest_stage_ft": 2.1925,
+      "forecast_peak_cfs": null,
+      "forecast_peak_time_utc": null
+    }
+  ],
+  "nws_official_forecast_issued_utc": "2026-12-12T16:39:00+00:00",
+  "flood_thresholds_cfs": {},
+  "basin_rain": {
+    "zone_totals_mm": {
+      "past": {
+        "rain_local": 0.0,
+        "rain_mid": 0.0,
+        "rain_far": 0.0,
+        "snow_local": 12.3,
+        "snow_mid": 14.3,
+        "snow_far": 0.0
+      },
+      "next": {
+        "rain_local": 0.0,
+        "rain_mid": 0.0,
+        "rain_far": 0.0,
+        "snow_local": 15.5,
+        "snow_mid": 16.8,
+        "snow_far": 0.0
+      },
+      "past_through": "2026-12-11"
+    },
+    "ungauged_area_km2": 1647.7,
+    "ungauged_rain_mm": {
+      "calibration_window": 8.1,
+      "past_7_days": 0.0,
+      "forecast": 0.0
+    },
+    "sources": [
+      "gridmet",
+      "hourly-disagg",
+      "nws"
+    ],
+    "missing_hours": 23,
+    "rain_term": "default",
+    "abstraction_mm": 2.76,
+    "soil_moisture": 0.2266,
+    "runoff_ratio": 0.03
+  },
+  "ml": {
+    "version": "model-225",
+    "anchor": "2026-12-12",
+    "today": "2026-12-12",
+    "station_idx": 0,
+    "basin_idx": 0,
+    "trained_station": false,
+    "bridged_weather_days": [
+      "2026-12-12"
+    ],
+    "weather_forecast_days": 14,
+    "upstream_known_days": 0,
+    "flow_units": "cfs",
+    "area_km2": null,
+    "verified": null,
+    "daily": [
+      {
+        "date": "2026-12-13",
+        "min_cfs": 1316,
+        "max_cfs": 1437,
+        "min_q05_cfs": 1189,
+        "min_q25_cfs": 1277,
+        "min_q75_cfs": 1357,
+        "min_q95_cfs": 1444,
+        "max_q05_cfs": 1312,
+        "max_q25_cfs": 1397,
+        "max_q75_cfs": 1478,
+        "max_q95_cfs": 1568
+      },
+      {
+        "date": "2026-12-14",
+        "min_cfs": 1304,
+        "max_cfs": 1429,
+        "min_q05_cfs": 1126,
+        "min_q25_cfs": 1252,
+        "min_q75_cfs": 1358,
+        "min_q95_cfs": 1472,
+        "max_q05_cfs": 1258,
+        "max_q25_cfs": 1375,
+        "max_q75_cfs": 1484,
+        "max_q95_cfs": 1621
+      },
+      {
+        "date": "2026-12-15",
+        "min_cfs": 1353,
+        "max_cfs": 1466,
+        "min_q05_cfs": 1130,
+        "min_q25_cfs": 1284,
+        "min_q75_cfs": 1425,
+        "min_q95_cfs": 1583,
+        "max_q05_cfs": 1242,
+        "max_q25_cfs": 1392,
+        "max_q75_cfs": 1544,
+        "max_q95_cfs": 1742
+      },
+      {
+        "date": "2026-12-16",
+        "min_cfs": 1192,
+        "max_cfs": 1303,
+        "min_q05_cfs": 971,
+        "min_q25_cfs": 1126,
+        "min_q75_cfs": 1255,
+        "min_q95_cfs": 1381,
+        "max_q05_cfs": 1097,
+        "max_q25_cfs": 1238,
+        "max_q75_cfs": 1366,
+        "max_q95_cfs": 1519
+      },
+      {
+        "date": "2026-12-17",
+        "min_cfs": 1180,
+        "max_cfs": 1309,
+        "min_q05_cfs": 948,
+        "min_q25_cfs": 1112,
+        "min_q75_cfs": 1244,
+        "min_q95_cfs": 1376,
+        "max_q05_cfs": 1087,
+        "max_q25_cfs": 1239,
+        "max_q75_cfs": 1376,
+        "max_q95_cfs": 1539
+      },
+      {
+        "date": "2026-12-18",
+        "min_cfs": 1151,
+        "max_cfs": 1271,
+        "min_q05_cfs": 924,
+        "min_q25_cfs": 1083,
+        "min_q75_cfs": 1215,
+        "min_q95_cfs": 1341,
+        "max_q05_cfs": 1055,
+        "max_q25_cfs": 1204,
+        "max_q75_cfs": 1338,
+        "max_q95_cfs": 1491
+      }
+    ]
+  },
+  "fused": {
+    "tau_hours": 36.0,
+    "peak": {
+      "time_utc": "2026-12-13T06:00:00+00:00",
+      "time_local": "2026-12-12T23:00:00-07:00",
+      "cfs": 1516,
+      "ahead": false,
+      "end_cfs": 1216,
+      "band_low_cfs": 1511,
+      "band_high_cfs": 1666
+    },
+    "daily": [
+      {
+        "date": "2026-12-12",
+        "min_cfs": 1516,
+        "mean_cfs": 1518,
+        "max_cfs": 1520,
+        "band_low_cfs": 1511,
+        "band_high_cfs": 1536
+      },
+      {
+        "date": "2026-12-13",
+        "min_cfs": 1451,
+        "mean_cfs": 1487,
+        "max_cfs": 1515,
+        "band_low_cfs": 1302,
+        "band_high_cfs": 1604
+      },
+      {
+        "date": "2026-12-14",
+        "min_cfs": 1418,
+        "mean_cfs": 1428,
+        "max_cfs": 1448,
+        "band_low_cfs": 1235,
+        "band_high_cfs": 1628
+      },
+      {
+        "date": "2026-12-15",
+        "min_cfs": 1362,
+        "mean_cfs": 1415,
+        "max_cfs": 1430,
+        "band_low_cfs": 1147,
+        "band_high_cfs": 1666
+      },
+      {
+        "date": "2026-12-16",
+        "min_cfs": 1262,
+        "mean_cfs": 1286,
+        "max_cfs": 1352,
+        "band_low_cfs": 1039,
+        "band_high_cfs": 1578
+      },
+      {
+        "date": "2026-12-17",
+        "min_cfs": 1243,
+        "mean_cfs": 1254,
+        "max_cfs": 1262,
+        "band_low_cfs": 1013,
+        "band_high_cfs": 1477
+      },
+      {
+        "date": "2026-12-18",
+        "min_cfs": 1216,
+        "mean_cfs": 1224,
+        "max_cfs": 1241,
+        "band_low_cfs": 993,
+        "band_high_cfs": 1457
+      }
+    ]
+  },
+  "files": {
+    "csv": "forecast_out/snake-alpine_forecast.csv",
+    "json": "forecast_out/snake-alpine_forecast.json",
+    "png": "forecast_out/snake-alpine_forecast.png"
+  }
+}
