@@ -337,15 +337,13 @@ def merge_dataframes(noaa_data, flow_data, site_id, start_date, end_date,
 
         combined['hydro_sm_observed'] = combined[hsm_cols].notna().all(axis=1).astype('int64')
         for col in hsm_cols:
-            s = combined[col].ffill().bfill()
-            med = s.median(skipna=True) if s.notna().any() else 0.0
-            combined[col] = s.fillna(med)
+            # Causal forward-fill only (no bfill() future leakage); unobserved
+            # rows are zeroed after scaling by normalize_data.SCALER_FIT_MASKS.
+            combined[col] = combined[col].ffill().fillna(0.0)
 
         combined['deep_soil_observed'] = combined[deep_cols].notna().all(axis=1).astype('int64')
         for col in deep_cols:
-            s = combined[col].ffill().bfill()
-            med = s.median(skipna=True) if s.notna().any() else 0.0
-            combined[col] = s.fillna(med)
+            combined[col] = combined[col].ffill().fillna(0.0)
 
         combined['gridded_swe_observed'] = combined[gswe_cols].notna().all(axis=1).astype('int64')
         combined[gswe_cols] = combined[gswe_cols].fillna(0.0)
@@ -356,7 +354,7 @@ def merge_dataframes(noaa_data, flow_data, site_id, start_date, end_date,
 
         gw_series = combined['gw_storage_index']
         combined['gw_observed'] = gw_series.notna().astype('int64')
-        combined['gw_storage_index'] = gw_series.ffill().bfill().fillna(0.0)
+        combined['gw_storage_index'] = gw_series.ffill().fillna(0.0)
 
         logger.info(
             "Site %s: %d/%d daily rows usable after gap handling",
@@ -454,7 +452,8 @@ def weather_source(override=None) -> str:
 
 def fetch_and_process_data(prefix, site_id, start_date, end_date, flow_data, noaa_fallback=None,
                            coords=None, weather_source_override=None,
-                           hydro_source_override=None, include_historical_prior=True):
+                           hydro_source_override=None, include_historical_prior=True,
+                           gw_baselines=None, fetch_long_gw_baseline=False):
     """
     Resolve a site's coordinates and fetch all its auxiliary timeseries:
     gauge-collocated weather (gridMET by default, or NOAA GHCND), NRCS SWE,
@@ -497,18 +496,38 @@ def fetch_and_process_data(prefix, site_id, start_date, end_date, flow_data, noa
     start_str = start_date.strftime('%Y-%m-%d')
     end_str = end_date.strftime('%Y-%m-%d')
     wx_source = weather_source(weather_source_override)
+    full_id = f"{prefix}:{site_id}"
     noaa_data = pd.DataFrame()
+    precomputed_basin_precip = None
 
     if wx_source == 'gridmet' and not _disabled('OPENFLOW_DISABLE_WEATHER_FILL'):
         # Collocated 4-km gridMET at the gauge coordinates eliminates elevation
         # offsets between distant GHCND stations and live gauge-point forecasts
-        # (Open-Meteo / NWS gridpoints).
-        try:
-            grid = get_basin_precip.gridmet_point_weather(latitude, longitude, start_date, end_date)
-            if grid is not None and not grid.empty:
-                noaa_data = grid
-        except Exception as e:
-            logger.warning("gridMET primary weather failed for %s (%s); falling back to NOAA", site_id, e)
+        # (Open-Meteo / NWS gridpoints). For mapped basins where basin precip is
+        # enabled, pull pr/tmmn/tmmx ONCE over the union bbox to populate both
+        # gauge-point weather and travel-time zone rain/snow (halving THREDDS calls).
+        zone_cfg = (
+            get_basin_precip.basin_zones.station_zones(full_id)
+            if not _disabled('OPENFLOW_DISABLE_BASIN_PRECIP') else None
+        )
+        if zone_cfg is not None:
+            try:
+                z_daily, pt_daily = get_basin_precip.gridmet_zone_and_point_daily(
+                    zone_cfg, latitude, longitude, start_date, end_date)
+                if pt_daily is not None and not pt_daily.empty:
+                    noaa_data = pt_daily
+                if z_daily is not None and not z_daily.empty:
+                    precomputed_basin_precip = z_daily[get_basin_precip.FEATURE_COLUMNS].reset_index()
+            except Exception as e:
+                logger.warning("Combined gridMET zone+point fetch failed for %s (%s); falling back",
+                               site_id, e)
+        if noaa_data is None or noaa_data.empty:
+            try:
+                grid = get_basin_precip.gridmet_point_weather(latitude, longitude, start_date, end_date)
+                if grid is not None and not grid.empty:
+                    noaa_data = grid
+            except Exception as e:
+                logger.warning("gridMET primary weather failed for %s (%s); falling back to NOAA", site_id, e)
 
     if noaa_data is None or noaa_data.empty:
         _, noaa_data = get_noaa.main(latitude, longitude, start_str, end_str)
@@ -547,8 +566,6 @@ def fetch_and_process_data(prefix, site_id, start_date, end_date, flow_data, noa
         huc8 = None
     if not huc8:
         logger.warning("No HUC8 resolved for %s -- basin embedding will fall back", site_id)
-
-    full_id = f"{prefix}:{site_id}"
 
     # SWE: contributing headwater HUC8 SNOTEL aggregation (falls back to gauge HUC8/HUC6).
     try:
@@ -609,12 +626,15 @@ def fetch_and_process_data(prefix, site_id, start_date, end_date, flow_data, noa
         logger.warning("Upstream fetch failed for %s: %s", site_id, e)
 
     # Basin precipitation by travel-time zone (gridMET over basin_zones.json).
-    try:
-        basin_precip_data = get_basin_precip.get_zone_precip_daily(
-            full_id, start_date, end_date)
-    except Exception as e:
-        logger.warning("Basin precip fetch failed for %s: %s", site_id, e)
-        basin_precip_data = pd.DataFrame(columns=['Date'] + get_basin_precip.FEATURE_COLUMNS)
+    if precomputed_basin_precip is not None:
+        basin_precip_data = precomputed_basin_precip
+    else:
+        try:
+            basin_precip_data = get_basin_precip.get_zone_precip_daily(
+                full_id, start_date, end_date)
+        except Exception as e:
+            logger.warning("Basin precip fetch failed for %s: %s", site_id, e)
+            basin_precip_data = pd.DataFrame(columns=['Date'] + get_basin_precip.FEATURE_COLUMNS)
 
     # Phase 1 + Phase 7: Watershed-averaged gridMET solar radiation / PET / VPD
     # (falls back to gauge-point energy for unmapped stations).
@@ -628,14 +648,22 @@ def fetch_and_process_data(prefix, site_id, start_date, end_date, flow_data, noa
 
     # Phase 1 + Phase 7: Continuous surface/root-zone/deep soil moisture,
     # frozen-ground fraction, and sub-daily rainfall intensity across watershed
-    # elevation bands when mapped in basin_zones.json.
+    # elevation bands when mapped in basin_zones.json. When elevation-band SWE
+    # is also enabled and ERA5-Seamless is active, piggyback `snow_depth` on the
+    # same Open-Meteo requests so `get_gridded_swe` skips duplicate round-trips.
     hydro_data = pd.DataFrame(columns=['Date', *get_hydro_forcing.ALL_COLUMNS])
+    shared_swe_by_coord = (
+        {} if (not _disabled('OPENFLOW_DISABLE_GRIDDED_SWE')
+               and get_hydro_forcing.hydro_source(hydro_source_override) == 'era5')
+        else None
+    )
     if not _disabled('OPENFLOW_DISABLE_HYDRO_FORCING'):
         try:
+            hydro_kwargs = {'source_override': hydro_source_override, 'site_id': full_id}
+            if shared_swe_by_coord is not None:
+                hydro_kwargs['snow_depth_out'] = shared_swe_by_coord
             hydro_data = get_hydro_forcing.get_hydro_forcing(
-                latitude, longitude, start_date, end_date,
-                source_override=hydro_source_override,
-                site_id=full_id)
+                latitude, longitude, start_date, end_date, **hydro_kwargs)
         except Exception as e:
             logger.warning("Hydro forcing fetch failed for %s: %s", site_id, e)
 
@@ -644,7 +672,8 @@ def fetch_and_process_data(prefix, site_id, start_date, end_date, flow_data, noa
     if not _disabled('OPENFLOW_DISABLE_GRIDDED_SWE'):
         try:
             gridded_swe_data = get_gridded_swe.get_gridded_swe(
-                full_id, latitude, longitude, start_date, end_date)
+                full_id, latitude, longitude, start_date, end_date,
+                precomputed_by_coord=(shared_swe_by_coord or None))
         except Exception as e:
             logger.warning("Gridded SWE fetch failed for %s: %s", site_id, e)
 
@@ -663,7 +692,9 @@ def fetch_and_process_data(prefix, site_id, start_date, end_date, flow_data, noa
     if (huc8 or (latitude is not None and longitude is not None)) and not _disabled('OPENFLOW_DISABLE_GROUNDWATER'):
         try:
             gw_data = get_groundwater.get_groundwater_anomaly(
-                huc8, start_date, end_date, lat=latitude, lon=longitude)
+                huc8, start_date, end_date, lat=latitude, lon=longitude,
+                baseline_stats=gw_baselines,
+                fetch_long_baseline=fetch_long_gw_baseline)
         except Exception as e:
             logger.warning("USGS groundwater fetch failed for %s: %s", site_id, e)
 
@@ -704,6 +735,10 @@ def save_combined_data(all_data, base_path):
 
     combined_data_file_path = os.path.join(base_path, 'openFlowML', 'combined_data_all_sites.csv')
     final_data.to_csv(combined_data_file_path, index=False)
+
+    if _disabled('OPENFLOW_SKIP_COMBINE_NORMALIZE'):
+        logger.info("OPENFLOW_SKIP_COMBINE_NORMALIZE set -- skipping full-data normalize/write (caller will normalize)")
+        return final_data
 
     # Normalization persists scalers.json + station_index.json to base_path so
     # inference can reproduce the transform and invert flow predictions.

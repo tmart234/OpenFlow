@@ -42,7 +42,9 @@ def pick_peak_windows(samples: Sequence) -> Dict[str, int]:
 
 def hindcast_series(sample, prediction: np.ndarray, scalers: dict,
                     history_days: int = HISTORY_DAYS, band: Optional[np.ndarray] = None,
-                    area_km2: Optional[float] = None) -> dict:
+                    area_km2: Optional[float] = None,
+                    encoder_features: Optional[Sequence[str]] = None,
+                    target_features: Optional[Sequence[str]] = None) -> dict:
     """
     Unscaled dates + flows (cfs) for one sample: encoder history and the
     forecast window. With `band` (H, T, Q) the series also carries the outer
@@ -53,10 +55,12 @@ def hindcast_series(sample, prediction: np.ndarray, scalers: dict,
     enc_days = sample.encoder_X.shape[0]
     dec_days = sample.target_Y.shape[0]
     dates = pd.date_range(sample.anchor_date, periods=enc_days + dec_days, freq='D')
-    i_min = windowing.ENCODER_FEATURES.index('Min Flow')
-    i_max = windowing.ENCODER_FEATURES.index('Max Flow')
-    t_min = windowing.TARGET_FEATURES.index('Min Flow')
-    t_max = windowing.TARGET_FEATURES.index('Max Flow')
+    enc_feats = list(encoder_features) if encoder_features is not None else list(windowing.ENCODER_FEATURES)
+    tgt_feats = list(target_features) if target_features is not None else list(windowing.TARGET_FEATURES)
+    i_min = enc_feats.index('Min Flow')
+    i_max = enc_feats.index('Max Flow')
+    t_min = tgt_feats.index('Min Flow')
+    t_max = tgt_feats.index('Max Flow')
     hist = slice(enc_days - history_days, enc_days)
 
     scale = 1.0
@@ -85,7 +89,9 @@ def write_hindcast_charts(samples: Sequence, predictions: np.ndarray, scalers: d
                           model_version: Optional[str] = None,
                           band: Optional[np.ndarray] = None,
                           quantiles: Optional[Sequence[float]] = None,
-                          station_areas_km2: Optional[Dict[str, float]] = None) -> List[str]:
+                          station_areas_km2: Optional[Dict[str, float]] = None,
+                          encoder_features: Optional[Sequence[str]] = None,
+                          target_features: Optional[Sequence[str]] = None) -> List[str]:
     """
     Write <out_dir>/<site>_hindcast.png per station; returns the paths written.
     With `band` (N, H, T, Q) at `quantiles` the shaded range is the model's
@@ -94,13 +100,16 @@ def write_hindcast_charts(samples: Sequence, predictions: np.ndarray, scalers: d
     import charts
     os.makedirs(out_dir, exist_ok=True)
     names = names or {}
+    enc_feats = list(encoder_features) if encoder_features is not None else list(windowing.ENCODER_FEATURES)
     paths = []
     for site, i in sorted(pick_peak_windows(samples).items()):
         s = samples[i]
         area = (station_areas_km2 or {}).get(site)
         series = hindcast_series(s, predictions[i], scalers,
                                  band=None if band is None else band[i],
-                                 area_km2=area)
+                                 area_km2=area,
+                                 encoder_features=enc_feats,
+                                 target_features=target_features)
         if band is not None and quantiles:
             pct = round((max(quantiles) - min(quantiles)) * 100)
             series['band_label'] = f'Model {pct}% forecast range'
@@ -108,8 +117,10 @@ def write_hindcast_charts(samples: Sequence, predictions: np.ndarray, scalers: d
                           f"to {max(quantiles):g} of the daily max)")
         else:
             range_note = "daily min–max flow"
-        has_upstream = ('upstream_observed' in windowing.ENCODER_FEATURES and
-                        s.encoder_X[-1, windowing.ENCODER_FEATURES.index('upstream_observed')] >= 0.5)
+        up_obs_idx = enc_feats.index('upstream_observed') if 'upstream_observed' in enc_feats else None
+        has_upstream = (up_obs_idx is not None
+                        and len(enc_feats) == s.encoder_X.shape[-1]
+                        and s.encoder_X[-1, up_obs_idx] >= 0.5)
         issued = series['history_dates'][-1]
         path = os.path.join(out_dir, f"{site.replace(':', '_')}_hindcast.png")
         charts.plot_hindcast(

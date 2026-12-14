@@ -69,7 +69,6 @@ _FEATURE_TOGGLE_VARS = (
     'OPENFLOW_DISABLE_GRIDDED_SWE',
     'OPENFLOW_DISABLE_PRIOR',
     'OPENFLOW_DISABLE_GROUNDWATER',
-    'OPENFLOW_SEASONAL_SNOW_DENSITY',
 )
 
 
@@ -127,12 +126,15 @@ def station_fingerprint(site_id: str,
             'ungauged_gauges': (z_cfg.get('ungauged') or {}).get('gauges'),
         }
     hydro_multicoord = os.getenv('OPENFLOW_HYDRO_MULTICOORD', '1').strip() not in ('0', 'false', 'False')
+    from data import get_gridded_swe
+    seasonal_snow_density = get_gridded_swe._seasonal_density_enabled()
     payload = {
         'schema_version': SCHEMA_VERSION,
         'site_id': site_id,
         'weather_source': weather_source,
         'hydro_source': hydro_source,
         'hydro_multicoord': hydro_multicoord,
+        'seasonal_snow_density': seasonal_snow_density,
         'disabled': disabled,
         'upstream': up_cfg,
         'basin_zones': z_meta,
@@ -284,6 +286,25 @@ def _splice_backfill(backfill: pd.DataFrame, existing: pd.DataFrame,
     return _clean_frame(pd.concat([older, existing], ignore_index=True))
 
 
+def _recompute_hydro_state_if_present(df: pd.DataFrame, site_id: str) -> pd.DataFrame:
+    """
+    Recompute stateful hydrologic memory columns (`baseflow_q`, `recession_*`,
+    `api_30`, `wb_90d`, `wb_365d`, etc.) across the full stitched station frame
+    after an incremental refresh or historical backfill so trailing rows never
+    carry truncated 14-day filter state.
+    """
+    from data import hydro_state
+    if df.empty or not {'Date', 'Min Flow', 'Max Flow'}.issubset(df.columns):
+        return df
+    if not any(c in df.columns for c in hydro_state.HYDRO_STATE_FEATURES):
+        return df
+    hs = hydro_state.compute_hydro_state(df, site_id=site_id)
+    out = df.copy()
+    for col in hydro_state.HYDRO_STATE_FEATURES:
+        out[col] = hs[col].to_numpy(dtype='float64')
+    return out
+
+
 def load_or_update_station(
     site_id: str,
     start_date,
@@ -316,58 +337,71 @@ def load_or_update_station(
             and entry.get('schema_version') == SCHEMA_VERSION):
         cached_df = _read_station_frame(cache_dir, site_id, fmt=entry.get('format'))
 
-    if cached_df is None or cached_df.empty:
-        logger.info("Feature store [%s]: cold fetch %s..%s", site_id, req_start.date(), req_end.date())
-        fresh = _clean_frame(fetch_fn(site_id, req_start.to_pydatetime(), req_end.to_pydatetime()))
-        if fresh.empty:
-            return fresh, 'empty'
-        _, fmt = _write_station_frame(cache_dir, site_id, fresh)
-        _update_manifest(cache_dir, manifest, site_id, fp, req_start, req_end, fresh, fmt)
-        return _slice_window(fresh, req_start, req_end), 'rebuilt'
+    # Expose cache-scoped GW baselines path during fetches so incremental 14-day
+    # refreshes standardize against the station's fixed multi-year well baseline.
+    gw_bpath = os.path.join(cache_dir, 'gw_baselines.json')
+    prev_gw_bpath = os.environ.get('OPENFLOW_GW_BASELINES_PATH')
+    if prev_gw_bpath is None:
+        os.environ['OPENFLOW_GW_BASELINES_PATH'] = gw_bpath
+    try:
+        if cached_df is None or cached_df.empty:
+            logger.info("Feature store [%s]: cold fetch %s..%s", site_id, req_start.date(), req_end.date())
+            fresh = _clean_frame(fetch_fn(site_id, req_start.to_pydatetime(), req_end.to_pydatetime()))
+            if fresh.empty:
+                return fresh, 'empty'
+            _, fmt = _write_station_frame(cache_dir, site_id, fresh)
+            _update_manifest(cache_dir, manifest, site_id, fp, req_start, req_end, fresh, fmt)
+            return _slice_window(fresh, req_start, req_end), 'rebuilt'
 
-    cached_df = _clean_frame(cached_df)
-    cached_req_start = _norm_day(entry.get('requested_start') or cached_df['Date'].min())
-    cached_req_end = _norm_day(entry.get('requested_end') or cached_df['Date'].max())
-    actions = []
-    updated = cached_df
-    new_req_start = cached_req_start
-    new_req_end = cached_req_end
+        cached_df = _clean_frame(cached_df)
+        cached_req_start = _norm_day(entry.get('requested_start') or cached_df['Date'].min())
+        cached_req_end = _norm_day(entry.get('requested_end') or cached_df['Date'].max())
+        actions = []
+        updated = cached_df
+        new_req_start = cached_req_start
+        new_req_end = cached_req_end
 
-    # 1. Backfill older years if caller asks for an earlier start date.
-    if req_start < cached_req_start - pd.Timedelta(days=1):
-        bf_end = min(req_end, cached_req_start + pd.Timedelta(days=refresh_days))
-        logger.info("Feature store [%s]: backfilling %s..%s", site_id, req_start.date(), bf_end.date())
-        bf = _clean_frame(fetch_fn(site_id, req_start.to_pydatetime(), bf_end.to_pydatetime()))
-        if not bf.empty:
-            updated = _splice_backfill(bf, updated, cached_req_start)
-            new_req_start = req_start
-            actions.append('backfill')
+        # 1. Backfill older years if caller asks for an earlier start date.
+        if req_start < cached_req_start - pd.Timedelta(days=1):
+            bf_end = min(req_end, cached_req_start + pd.Timedelta(days=refresh_days))
+            logger.info("Feature store [%s]: backfilling %s..%s", site_id, req_start.date(), bf_end.date())
+            bf = _clean_frame(fetch_fn(site_id, req_start.to_pydatetime(), bf_end.to_pydatetime()))
+            if not bf.empty:
+                updated = _splice_backfill(bf, updated, cached_req_start)
+                new_req_start = req_start
+                actions.append('backfill')
 
-    # 2. Refresh trailing window if caller asks for newer dates.
-    if req_end > cached_req_end:
-        anchor = min(updated['Date'].max(), cached_req_end)
-        tail_start = max(req_start, anchor - pd.Timedelta(days=refresh_days))
-        logger.info("Feature store [%s]: incremental refresh %s..%s",
-                    site_id, tail_start.date(), req_end.date())
-        tail = _clean_frame(fetch_fn(site_id, tail_start.to_pydatetime(), req_end.to_pydatetime()))
-        if not tail.empty:
-            updated = _splice_tail(updated, tail, tail_start, refresh_days)
-            new_req_end = max(cached_req_end, req_end)
-            actions.append('incremental')
+        # 2. Refresh trailing window if caller asks for newer dates.
+        if req_end > cached_req_end:
+            anchor = min(updated['Date'].max(), cached_req_end)
+            tail_start = max(req_start, anchor - pd.Timedelta(days=refresh_days))
+            logger.info("Feature store [%s]: incremental refresh %s..%s",
+                        site_id, tail_start.date(), req_end.date())
+            tail = _clean_frame(fetch_fn(site_id, tail_start.to_pydatetime(), req_end.to_pydatetime()))
+            if not tail.empty:
+                updated = _splice_tail(updated, tail, tail_start, refresh_days)
+                new_req_end = max(cached_req_end, req_end)
+                actions.append('incremental')
+            else:
+                logger.warning("Feature store [%s]: incremental refresh returned empty; keeping cached rows",
+                               site_id)
+
+        if actions:
+            updated = _recompute_hydro_state_if_present(updated, site_id)
+            _, fmt = _write_station_frame(cache_dir, site_id, updated)
+            _update_manifest(cache_dir, manifest, site_id, fp, new_req_start, new_req_end, updated, fmt)
+            status = '+'.join(actions)
         else:
-            logger.warning("Feature store [%s]: incremental refresh returned empty; keeping cached rows",
-                           site_id)
+            logger.info("Feature store [%s]: cache hit (%d rows, %s..%s)",
+                        site_id, len(updated), updated['Date'].min().date(), updated['Date'].max().date())
+            status = 'hit'
 
-    if actions:
-        _, fmt = _write_station_frame(cache_dir, site_id, updated)
-        _update_manifest(cache_dir, manifest, site_id, fp, new_req_start, new_req_end, updated, fmt)
-        status = '+'.join(actions)
-    else:
-        logger.info("Feature store [%s]: cache hit (%d rows, %s..%s)",
-                    site_id, len(updated), updated['Date'].min().date(), updated['Date'].max().date())
-        status = 'hit'
-
-    return _slice_window(updated, req_start, req_end), status
+        return _slice_window(updated, req_start, req_end), status
+    finally:
+        if prev_gw_bpath is None:
+            os.environ.pop('OPENFLOW_GW_BASELINES_PATH', None)
+        else:
+            os.environ['OPENFLOW_GW_BASELINES_PATH'] = prev_gw_bpath
 
 
 def _slice_window(df: pd.DataFrame, start: pd.Timestamp, end: pd.Timestamp) -> pd.DataFrame:

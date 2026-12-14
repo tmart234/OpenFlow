@@ -104,9 +104,12 @@ def eckhardt_baseflow(flow, alpha: float = DEFAULT_ECKHARDT_ALPHA,
     constrained to 0 <= b_t <= Q_t.
 
     Returns `(baseflow_q, quickflow_frac)` where `quickflow_frac = (Q - b) / max(Q, eps)`
-    lies in [0, 1].
+    lies in [0, 1]. Non-finite gap days decay exponentially by `alpha` so outage
+    spans follow true calendar recession.
     """
-    q = np.maximum(np.asarray(flow, dtype='float64'), 0.0)
+    raw = np.asarray(flow, dtype='float64')
+    finite = np.isfinite(raw)
+    q = np.where(finite, np.maximum(raw, 0.0), np.nan)
     n = len(q)
     if n == 0:
         return np.zeros(0, dtype='float64'), np.zeros(0, dtype='float64')
@@ -123,12 +126,13 @@ def eckhardt_baseflow(flow, alpha: float = DEFAULT_ECKHARDT_ALPHA,
     for t in range(1, n):
         qt = q[t]
         if not np.isfinite(qt):
-            bf[t] = bf[t - 1]
+            bf[t] = a * bf[t - 1]
             continue
         bt = c1 * bf[t - 1] + c2 * qt
         bf[t] = min(max(bt, 0.0), qt)
 
-    qf_frac = np.where(q > 1e-6, np.clip((q - bf) / np.maximum(q, 1e-6), 0.0, 1.0), 0.0)
+    q_safe = np.where(np.isfinite(q), q, 0.0)
+    qf_frac = np.where(q_safe > 1e-6, np.clip((q_safe - bf) / np.maximum(q_safe, 1e-6), 0.0, 1.0), 0.0)
     return bf, qf_frac
 
 
@@ -137,18 +141,31 @@ def recession_slopes(flow) -> Tuple[np.ndarray, np.ndarray]:
     Causal 7-day and 30-day log-flow slopes (1/day):
         slope_k(t) = (log1p(Q_t) - log1p(Q_{t-k})) / k.
     Positive during rising limbs / spring melt; negative during recession.
+    Missing (NaN) gap days are skipped rather than treated as zero flow.
     """
-    q = np.maximum(np.asarray(flow, dtype='float64'), 0.0)
-    n = len(q)
+    raw = np.asarray(flow, dtype='float64')
+    n = len(raw)
     if n == 0:
         return np.zeros(0, dtype='float64'), np.zeros(0, dtype='float64')
-    log_q = np.log1p(np.where(np.isfinite(q), q, 0.0))
+    finite = np.isfinite(raw)
+    log_q = np.where(finite, np.log1p(np.maximum(raw, 0.0)), np.nan)
 
     def _slope(lag: int) -> np.ndarray:
         out = np.zeros(n, dtype='float64')
         for t in range(1, n):
+            if not finite[t]:
+                continue
             k = min(t, lag)
-            out[t] = (log_q[t] - log_q[t - k]) / float(k)
+            if finite[t - k]:
+                out[t] = (log_q[t] - log_q[t - k]) / float(k)
+            else:
+                # Look for the furthest valid day inside [t - lag, t - 1] so
+                # outages never synthesize a false jump from 0 cfs.
+                lo = max(0, t - lag)
+                prev = np.flatnonzero(finite[lo:t])
+                if len(prev):
+                    j = lo + int(prev[0])
+                    out[t] = (log_q[t] - log_q[j]) / float(t - j)
         return out
 
     return _slope(7), _slope(30)
@@ -182,6 +199,30 @@ def rolling_water_balance(precip_mm, pet_mm, window: int) -> np.ndarray:
     e = pd.Series(np.where(np.isfinite(pet_mm), np.maximum(pet_mm, 0.0), 0.0), dtype='float64')
     net = p - e
     return net.rolling(int(max(window, 1)), min_periods=1).sum().to_numpy(dtype='float64')
+
+
+def basin_precip_weights(site_id: Optional[str],
+                         zones: Optional[dict] = None) -> Optional[Dict[str, float]]:
+    """
+    Area-normalized zone weights `{local, mid, far}` from `basin_zones.json`.
+    Returns None when the station is unmapped or has zero zone area.
+    """
+    if not site_id:
+        return None
+    try:
+        from data import basin_zones
+        cfg = basin_zones.station_zones(site_id, zones)
+        if not cfg:
+            return None
+        zmap = cfg.get('zones') or {}
+        areas = {z: max(float((zmap.get(z) or {}).get('area_km2') or 0.0), 0.0)
+                 for z in ('local', 'mid', 'far')}
+        tot = sum(areas.values())
+        if tot <= 0.0:
+            return None
+        return {z: areas[z] / tot for z in ('local', 'mid', 'far')}
+    except Exception:
+        return None
 
 
 def burn_severity_index(dates, site_id: Optional[str],
@@ -238,11 +279,20 @@ def latest_burn_severity(site_id: Optional[str], as_of=None,
 
 def compute_hydro_state(df: pd.DataFrame, site_id: Optional[str],
                         attrs: Optional[dict] = None,
-                        burns: Optional[dict] = None) -> pd.DataFrame:
+                        burns: Optional[dict] = None,
+                        zones: Optional[dict] = None) -> pd.DataFrame:
     """
     Compute all 10 Phase 7 causal hydrological state columns onto a copy of `df`
-    (expected sorted daily frame with Date, Min Flow, Max Flow, precipitation,
-    and optional pet, sm_rootzone, soil_moisture).
+    (expected daily frame with Date, Min Flow, Max Flow, precipitation, and
+    optional pet, sm_rootzone, soil_moisture).
+
+    Stateful temporal filters (Eckhardt baseflow, 7/30d recession slopes,
+    API-30, and 90/365d rolling water balance) automatically reindex onto a
+    contiguous daily calendar grid when `Date` contains multi-day outages so
+    recession and rolling sums reflect true calendar days rather than row
+    counts. Basin zone precipitation is area-weighted using `basin_zones.json`
+    (or averaged across active non-empty zones when unmapped) rather than
+    dividing by a hardcoded 3.0.
     """
     out = pd.DataFrame(index=df.index)
     if df.empty:
@@ -259,24 +309,29 @@ def compute_hydro_state(df: pd.DataFrame, site_id: Optional[str],
                      np.where(np.isfinite(q_max), q_max, q_min))
 
     bfi_max = bfi_max_from_attributes(site_id, attrs)
-    bf, qf_frac = eckhardt_baseflow(q_mid, bfi_max=bfi_max)
-    rec7, rec30 = recession_slopes(q_mid)
 
-    # Prefer basin-mean total precip (rain + snow across local/mid/far) when observed,
-    # falling back cleanly to point precipitation.
+    # Prefer area-weighted basin-mean total precip (rain + snow across local/mid/far)
+    # when observed, falling back cleanly to point precipitation.
     precip = pd.to_numeric(df.get('precipitation', 0.0), errors='coerce').fillna(0.0).to_numpy(dtype='float64')
     if ('basin_precip_observed' in df.columns
             and all(c in df.columns for c in ('rain_local', 'rain_mid', 'rain_far',
                                               'snow_local', 'snow_mid', 'snow_far'))):
         bp_obs = pd.to_numeric(df['basin_precip_observed'], errors='coerce').fillna(0.0).to_numpy() > 0.5
-        bp_tot = (
-            pd.to_numeric(df['rain_local'], errors='coerce').fillna(0.0)
-            + pd.to_numeric(df['rain_mid'], errors='coerce').fillna(0.0)
-            + pd.to_numeric(df['rain_far'], errors='coerce').fillna(0.0)
-            + pd.to_numeric(df['snow_local'], errors='coerce').fillna(0.0)
-            + pd.to_numeric(df['snow_mid'], errors='coerce').fillna(0.0)
-            + pd.to_numeric(df['snow_far'], errors='coerce').fillna(0.0)
-        ).to_numpy(dtype='float64') / 3.0
+        zone_tot = {
+            z: (pd.to_numeric(df[f'rain_{z}'], errors='coerce').fillna(0.0)
+                + pd.to_numeric(df[f'snow_{z}'], errors='coerce').fillna(0.0)).to_numpy(dtype='float64')
+            for z in ('local', 'mid', 'far')
+        }
+        w_map = basin_precip_weights(site_id, zones=zones)
+        if w_map is not None:
+            bp_tot = (w_map['local'] * zone_tot['local']
+                      + w_map['mid'] * zone_tot['mid']
+                      + w_map['far'] * zone_tot['far'])
+        else:
+            active_zones = [z for z in ('local', 'mid', 'far')
+                            if bp_obs.any() and (zone_tot[z][bp_obs] > 0.0).any()]
+            denom = float(max(len(active_zones), 1))
+            bp_tot = (zone_tot['local'] + zone_tot['mid'] + zone_tot['far']) / denom
         precip = np.where(bp_obs, bp_tot, precip)
 
     if 'pet' in df.columns and 'energy_observed' in df.columns:
@@ -288,19 +343,71 @@ def compute_hydro_state(df: pd.DataFrame, site_id: Optional[str],
     else:
         pet = np.zeros(len(df), dtype='float64')
 
-    api30 = antecedent_precip_index(precip)
-    wb90 = rolling_water_balance(precip, pet, 90)
-    wb365 = rolling_water_balance(precip, pet, 365)
+    # Reindex temporal stateful series onto a contiguous daily calendar grid
+    # when Date has gaps (e.g. winter ice outages dropped before hydro_state).
+    dates_raw = pd.to_datetime(df['Date'], errors='coerce').dt.normalize() if 'Date' in df.columns else None
+    use_cal_grid = False
+    if dates_raw is not None and dates_raw.notna().all() and len(dates_raw) > 1:
+        d_min, d_max = dates_raw.min(), dates_raw.max()
+        cal_len = int((d_max - d_min).days) + 1
+        is_contig = (cal_len == len(dates_raw)
+                     and dates_raw.is_monotonic_increasing
+                     and dates_raw.is_unique)
+        if not is_contig and 1 < cal_len <= 50000:
+            use_cal_grid = True
 
-    # Soil saturation & storage deficit from continuous root-zone SM (or SMAP fallback).
-    hyd = bsa.station_soil_hydraulics(site_id or '', attrs)
-    if 'sm_rootzone' in df.columns and ('hydro_sm_observed' not in df.columns
-                                        or (pd.to_numeric(df['hydro_sm_observed'], errors='coerce').fillna(0) > 0.5).any()):
-        theta = pd.to_numeric(df['sm_rootzone'], errors='coerce').to_numpy(dtype='float64')
-    elif 'soil_moisture' in df.columns:
-        theta = pd.to_numeric(df['soil_moisture'], errors='coerce').to_numpy(dtype='float64')
+    if use_cal_grid:
+        full_dates = pd.date_range(d_min, d_max, freq='D')
+        tmp_in = pd.DataFrame({'_q': q_mid, '_p': precip, '_e': pet}, index=dates_raw)
+        tmp_in = tmp_in.groupby(level=0).mean().reindex(full_dates)
+        bf_c, qf_c = eckhardt_baseflow(tmp_in['_q'].to_numpy(dtype='float64'), bfi_max=bfi_max)
+        rec7_c, rec30_c = recession_slopes(tmp_in['_q'].to_numpy(dtype='float64'))
+        p_c = tmp_in['_p'].fillna(0.0).to_numpy(dtype='float64')
+        e_c = tmp_in['_e'].fillna(0.0).to_numpy(dtype='float64')
+        api30_c = antecedent_precip_index(p_c)
+        wb90_c = rolling_water_balance(p_c, e_c, 90)
+        wb365_c = rolling_water_balance(p_c, e_c, 365)
+        res_cal = pd.DataFrame({
+            'baseflow_q': bf_c,
+            'quickflow_frac': qf_c,
+            'recession_7d': rec7_c,
+            'recession_30d': rec30_c,
+            'api_30': api30_c,
+            'wb_90d': wb90_c,
+            'wb_365d': wb365_c,
+        }, index=full_dates).reindex(dates_raw)
+        bf = res_cal['baseflow_q'].to_numpy(dtype='float64')
+        qf_frac = res_cal['quickflow_frac'].to_numpy(dtype='float64')
+        rec7 = res_cal['recession_7d'].to_numpy(dtype='float64')
+        rec30 = res_cal['recession_30d'].to_numpy(dtype='float64')
+        api30 = res_cal['api_30'].to_numpy(dtype='float64')
+        wb90 = res_cal['wb_90d'].to_numpy(dtype='float64')
+        wb365 = res_cal['wb_365d'].to_numpy(dtype='float64')
     else:
-        theta = np.full(len(df), hyd['theta_fc'], dtype='float64')
+        bf, qf_frac = eckhardt_baseflow(q_mid, bfi_max=bfi_max)
+        rec7, rec30 = recession_slopes(q_mid)
+        api30 = antecedent_precip_index(precip)
+        wb90 = rolling_water_balance(precip, pet, 90)
+        wb365 = rolling_water_balance(precip, pet, 365)
+
+    # Soil saturation & storage deficit from observed root-zone SM (or observed SMAP fallback).
+    # Masking by *_observed row-by-row ensures unobserved/imputed rows never leak into saturation.
+    hyd = bsa.station_soil_hydraulics(site_id or '', attrs)
+    theta = np.full(len(df), np.nan, dtype='float64')
+    if 'sm_rootzone' in df.columns:
+        rz = pd.to_numeric(df['sm_rootzone'], errors='coerce').to_numpy(dtype='float64')
+        if 'hydro_sm_observed' in df.columns:
+            h_obs = pd.to_numeric(df['hydro_sm_observed'], errors='coerce').fillna(0.0).to_numpy() > 0.5
+            theta = np.where(h_obs, rz, theta)
+        else:
+            theta = rz
+    if 'soil_moisture' in df.columns:
+        sm = pd.to_numeric(df['soil_moisture'], errors='coerce').to_numpy(dtype='float64')
+        if 'sm_observed' in df.columns:
+            s_obs = pd.to_numeric(df['sm_observed'], errors='coerce').fillna(0.0).to_numpy() > 0.5
+            theta = np.where(~np.isfinite(theta) & s_obs, sm, theta)
+        else:
+            theta = np.where(~np.isfinite(theta), sm, theta)
     theta_valid = np.isfinite(theta) & (theta > 0.0)
     theta_clean = np.where(theta_valid, theta, hyd['theta_fc'])
     eff_sat = bsa.effective_saturation(theta_clean, hyd['theta_wp'], hyd['theta_sat'])

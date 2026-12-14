@@ -201,13 +201,56 @@ def configure_compute() -> dict:
     return info
 
 
+_PROTO_SAFE_MAX_BYTES = 256 * 1024 * 1024  # keep well below TF's 2 GB GraphDef Const limit
+
+
+def _total_nbytes(obj) -> int:
+    if isinstance(obj, dict):
+        return sum(_total_nbytes(v) for v in obj.values())
+    if isinstance(obj, (list, tuple)):
+        return sum(_total_nbytes(v) for v in obj)
+    return int(getattr(obj, 'nbytes', 0))
+
+
 def _make_fit_dataset(x, y, w, batch_size: int, shuffle: bool = False, seed: int = None):
-    """Build an asynchronously prefetched tf.data.Dataset for GPU training."""
-    ds = tf.data.Dataset.from_tensor_slices((x, y, w))
-    if shuffle:
-        n = len(next(iter(x.values()))) if isinstance(x, dict) else len(x)
-        ds = ds.shuffle(buffer_size=min(max(n, 1), 65536), seed=seed, reshuffle_each_iteration=True)
-    return ds.batch(batch_size).prefetch(tf.data.AUTOTUNE)
+    """
+    Build an asynchronously prefetched tf.data.Dataset for GPU/large training.
+
+    Automatically switches from `from_tensor_slices` to a pre-batched
+    `from_generator` stream whenever the payload exceeds 256 MB so large
+    regional datasets never hit TensorFlow's 2 GB tensor-constant protobuf crash.
+    """
+    n = len(next(iter(x.values()))) if isinstance(x, dict) else len(x)
+    if _total_nbytes((x, y, w)) < _PROTO_SAFE_MAX_BYTES:
+        ds = tf.data.Dataset.from_tensor_slices((x, y, w))
+        if shuffle:
+            ds = ds.shuffle(buffer_size=min(max(n, 1), 65536), seed=seed, reshuffle_each_iteration=True)
+        return ds.batch(batch_size).prefetch(tf.data.AUTOTUNE)
+
+    def _spec(arr):
+        if isinstance(arr, dict):
+            return {k: tf.TensorSpec(shape=(None,) + tuple(v.shape[1:]), dtype=tf.as_dtype(v.dtype))
+                    for k, v in arr.items()}
+        return tf.TensorSpec(shape=(None,) + tuple(arr.shape[1:]), dtype=tf.as_dtype(arr.dtype))
+
+    def _slice(arr, idx):
+        return {k: v[idx] for k, v in arr.items()} if isinstance(arr, dict) else arr[idx]
+
+    epoch_counter = [0]
+
+    def _gen():
+        order = np.arange(n, dtype=np.int64)
+        if shuffle:
+            rng_seed = None if seed is None else int(seed) + epoch_counter[0]
+            epoch_counter[0] += 1
+            np.random.default_rng(rng_seed).shuffle(order)
+        for start in range(0, n, batch_size):
+            b_idx = order[start:start + batch_size]
+            yield _slice(x, b_idx), _slice(y, b_idx), _slice(w, b_idx)
+
+    return tf.data.Dataset.from_generator(
+        _gen, output_signature=(_spec(x), _spec(y), _spec(w)),
+    ).prefetch(tf.data.AUTOTUNE)
 
 
 def _save_keras_model(model_obj, base_path):
@@ -255,9 +298,31 @@ def lead_weights(inputs, targets, power: float = LEAD_WEIGHT_POWER) -> np.ndarra
     return (w / w.mean()).astype('float32')
 
 
-def sample_weights(inputs, targets, lead_power: float = None) -> np.ndarray:
-    """Event weights per window, times lead weights per day when enabled: (N,) or (N, H)."""
+def station_nse_weights(station_ids, targets, eps: float = 0.1) -> np.ndarray:
+    """
+    Kratzert et al. (2019) per-basin NSE* inverse-variance weights:
+        w_s = 1 / (var(y_s) + eps^2), renormalized to mean 1 across windows.
+    """
+    st = np.asarray(station_ids).reshape(-1)
+    y = np.asarray(targets, dtype='float64')
+    w = np.ones(len(st), dtype='float64')
+    eps_sq = float(eps) * float(eps)
+    for sid in np.unique(st):
+        m = st == sid
+        if m.any():
+            var_s = float(np.var(y[m]))
+            w[m] = 1.0 / (var_s + eps_sq)
+    return (w / max(float(w.mean()), 1e-8)).astype('float32')
+
+
+def sample_weights(inputs, targets, lead_power: float = None,
+                   loss_type: str = None) -> np.ndarray:
+    """Event weights per window, times lead weights per day (and per-station NSE* weights when loss_type=='nse')."""
     w = event_weights(inputs, targets)
+    lt = (LOSS_TYPE if loss_type is None else str(loss_type).strip().lower())
+    if lt == 'nse' and isinstance(inputs, dict) and 'station_input' in inputs:
+        w = w * station_nse_weights(inputs['station_input'], targets)
+        w = (w / max(float(w.mean()), 1e-8)).astype('float32')
     power = LEAD_WEIGHT_POWER if lead_power is None else lead_power
     if not power:
         return w
@@ -292,6 +357,7 @@ def _build_member(num_stations, num_basins, static_features: int = 0,
         forget_gate_bias=FORGET_GATE_BIAS,
         loss_type=LOSS_TYPE,
         underpredict_weight=UNDERPREDICT_WEIGHT,
+        nse_per_station_weighted=(LOSS_TYPE == 'nse'),
     )
 
 
@@ -300,20 +366,51 @@ def _monitor(net):
     return f'val_{model_mod.POINT_OUTPUT}_loss' if model_mod.has_band(net) else 'val_loss'
 
 
+def _is_indexed_dataset(obj) -> bool:
+    return hasattr(obj, 'to_tf_dataset') and hasattr(obj, 'targets_and_persistence')
+
+
+def _scale_lr_schedule(lrs, step_ratio: float):
+    """
+    Resample an early-stopped per-epoch LR schedule when refitting on a larger
+    dataset (e.g. 100% vs 70% windows) so total optimizer gradient steps match
+    instead of over-stepping by ~43%.
+    """
+    if not lrs:
+        return [LEARNING_RATE]
+    if step_ratio is None or step_ratio >= 0.999 or step_ratio <= 0.0:
+        return list(lrs)
+    n_target = max(1, int(round(len(lrs) * float(step_ratio))))
+    if n_target == len(lrs):
+        return list(lrs)
+    idx = np.linspace(0, len(lrs) - 1, n_target).round().astype(int)
+    return [float(lrs[i]) for i in idx]
+
+
 def fit_members(num_stations, num_basins, train_data, val_data, size=None, seed=SEED,
                 static_features: int = 0, encoder_features=None, decoder_features=None,
                 seasonal_steps: int = 0, seasonal_features: int = 0):
     """
     Fit `size` members with early stopping on val. Returns (members, schedules):
     schedules[i] is the per-epoch learning rate member i used up to its best
-    epoch, which a refit replays.
+    epoch, which a refit replays. Accepts either stacked `(x_dict, y, w)` or
+    zero-copy `(IndexedWindowDataset, None, w)`.
     """
     size = ENSEMBLE_SIZE if size is None else size
-    if not static_features and isinstance(train_data[0], dict) and 'static_input' in train_data[0]:
-        static_features = int(train_data[0]['static_input'].shape[-1])
-    if (not seasonal_steps or not seasonal_features) and isinstance(train_data[0], dict) and 'seasonal_input' in train_data[0]:
-        seasonal_steps = int(train_data[0]['seasonal_input'].shape[1])
-        seasonal_features = int(train_data[0]['seasonal_input'].shape[2])
+    tr_indexed = _is_indexed_dataset(train_data[0])
+    va_indexed = _is_indexed_dataset(val_data[0])
+    if tr_indexed:
+        if not static_features and train_data[0].has_static:
+            static_features = train_data[0].static_dim
+        if (not seasonal_steps or not seasonal_features) and train_data[0].has_seasonal:
+            seasonal_steps = train_data[0].seasonal_steps
+            seasonal_features = train_data[0].seas_dim
+    else:
+        if not static_features and isinstance(train_data[0], dict) and 'static_input' in train_data[0]:
+            static_features = int(train_data[0]['static_input'].shape[-1])
+        if (not seasonal_steps or not seasonal_features) and isinstance(train_data[0], dict) and 'seasonal_input' in train_data[0]:
+            seasonal_steps = int(train_data[0]['seasonal_input'].shape[1])
+            seasonal_features = int(train_data[0]['seasonal_input'].shape[2])
     on_gpu = _has_active_gpu()
     bs = effective_batch_size(has_gpu=on_gpu)
     members, schedules = [], []
@@ -334,17 +431,31 @@ def fit_members(num_stations, num_basins, train_data, val_data, size=None, seed=
                 monitor=monitor, factor=0.5, patience=LR_PATIENCE,
                 min_lr=1e-5, verbose=1),
         ]
-        y, w = model_mod.fit_targets(net, train_data[1], train_data[2])
-        vy, vw = model_mod.fit_targets(net, *val_data[1:])
-        if on_gpu:
-            train_ds = _make_fit_dataset(train_data[0], y, w, bs, shuffle=True, seed=seed + i)
-            val_ds = _make_fit_dataset(val_data[0], vy, vw, bs, shuffle=False)
+        if tr_indexed or va_indexed:
+            has_b = model_mod.has_band(net)
+            train_ds = (train_data[0].to_tf_dataset(
+                bs, sample_weights=train_data[2], has_band=has_b, shuffle=True, seed=seed + i)
+                if tr_indexed else _make_fit_dataset(
+                    train_data[0], *model_mod.fit_targets(net, train_data[1], train_data[2]),
+                    bs, shuffle=True, seed=seed + i))
+            val_ds = (val_data[0].to_tf_dataset(
+                bs, sample_weights=val_data[2], has_band=has_b, shuffle=False)
+                if va_indexed else _make_fit_dataset(
+                    val_data[0], *model_mod.fit_targets(net, *val_data[1:]), bs, shuffle=False))
             hist = net.fit(train_ds, validation_data=val_ds, epochs=EPOCHS,
                            callbacks=callbacks, verbose=2)
         else:
-            hist = net.fit(train_data[0], y, sample_weight=w,
-                           validation_data=(val_data[0], vy, vw), epochs=EPOCHS, batch_size=bs,
-                           callbacks=callbacks, verbose=2)
+            y, w = model_mod.fit_targets(net, train_data[1], train_data[2])
+            vy, vw = model_mod.fit_targets(net, *val_data[1:])
+            if on_gpu or _total_nbytes((train_data[0], y, w)) >= _PROTO_SAFE_MAX_BYTES:
+                train_ds = _make_fit_dataset(train_data[0], y, w, bs, shuffle=True, seed=seed + i)
+                val_ds = _make_fit_dataset(val_data[0], vy, vw, bs, shuffle=False)
+                hist = net.fit(train_ds, validation_data=val_ds, epochs=EPOCHS,
+                               callbacks=callbacks, verbose=2)
+            else:
+                hist = net.fit(train_data[0], y, sample_weight=w,
+                               validation_data=(val_data[0], vy, vw), epochs=EPOCHS, batch_size=bs,
+                               callbacks=callbacks, verbose=2)
         best = int(np.argmin(hist.history[monitor])) + 1
         lrs = [float(v) for v in hist.history.get('lr', [])][:best] or [LEARNING_RATE] * best
         logger.info("Member %d/%d: best epoch %d of %d", i + 1, size, best, len(hist.history[monitor]))
@@ -355,31 +466,52 @@ def fit_members(num_stations, num_basins, train_data, val_data, size=None, seed=
 
 def refit_members(num_stations, num_basins, all_data, schedules, seed=SEED,
                   static_features: int = 0, encoder_features=None, decoder_features=None,
-                  seasonal_steps: int = 0, seasonal_features: int = 0):
-    """Retrain each member from scratch on all windows, replaying its LR schedule."""
-    if not static_features and isinstance(all_data[0], dict) and 'static_input' in all_data[0]:
-        static_features = int(all_data[0]['static_input'].shape[-1])
-    if (not seasonal_steps or not seasonal_features) and isinstance(all_data[0], dict) and 'seasonal_input' in all_data[0]:
-        seasonal_steps = int(all_data[0]['seasonal_input'].shape[1])
-        seasonal_features = int(all_data[0]['seasonal_input'].shape[2])
+                  seasonal_steps: int = 0, seasonal_features: int = 0,
+                  step_ratio: float = 1.0):
+    """
+    Retrain each member from scratch on all windows, replaying its LR schedule.
+    When `step_ratio < 1.0` (e.g. `N_train / N_all`), scales the epoch count and
+    resamples the LR schedule so total gradient steps match the early-stopped run.
+    """
+    all_indexed = _is_indexed_dataset(all_data[0])
+    if all_indexed:
+        if not static_features and all_data[0].has_static:
+            static_features = all_data[0].static_dim
+        if (not seasonal_steps or not seasonal_features) and all_data[0].has_seasonal:
+            seasonal_steps = all_data[0].seasonal_steps
+            seasonal_features = all_data[0].seas_dim
+    else:
+        if not static_features and isinstance(all_data[0], dict) and 'static_input' in all_data[0]:
+            static_features = int(all_data[0]['static_input'].shape[-1])
+        if (not seasonal_steps or not seasonal_features) and isinstance(all_data[0], dict) and 'seasonal_input' in all_data[0]:
+            seasonal_steps = int(all_data[0]['seasonal_input'].shape[1])
+            seasonal_features = int(all_data[0]['seasonal_input'].shape[2])
     on_gpu = _has_active_gpu()
     bs = effective_batch_size(has_gpu=on_gpu)
     members = []
-    for i, lrs in enumerate(schedules):
+    for i, raw_lrs in enumerate(schedules):
+        lrs = _scale_lr_schedule(raw_lrs, step_ratio)
         tf.keras.utils.set_random_seed(seed + 1000 + i)
         net = _build_member(
             num_stations, num_basins, static_features=static_features,
             encoder_features=encoder_features, decoder_features=decoder_features,
             seasonal_steps=seasonal_steps, seasonal_features=seasonal_features)
         sched = tf.keras.callbacks.LearningRateScheduler(lambda epoch, lr, lrs=lrs: lrs[min(epoch, len(lrs) - 1)])
-        y, w = model_mod.fit_targets(net, all_data[1], all_data[2])
-        if on_gpu:
-            all_ds = _make_fit_dataset(all_data[0], y, w, bs, shuffle=True, seed=seed + 1000 + i)
+        if all_indexed:
+            all_ds = all_data[0].to_tf_dataset(
+                bs, sample_weights=all_data[2], has_band=model_mod.has_band(net),
+                shuffle=True, seed=seed + 1000 + i)
             net.fit(all_ds, epochs=len(lrs), callbacks=[sched], verbose=2)
         else:
-            net.fit(all_data[0], y, sample_weight=w, epochs=len(lrs),
-                    batch_size=bs, callbacks=[sched], verbose=2)
-        logger.info("Refit member %d/%d on all windows for %d epochs", i + 1, len(schedules), len(lrs))
+            y, w = model_mod.fit_targets(net, all_data[1], all_data[2])
+            if on_gpu or _total_nbytes((all_data[0], y, w)) >= _PROTO_SAFE_MAX_BYTES:
+                all_ds = _make_fit_dataset(all_data[0], y, w, bs, shuffle=True, seed=seed + 1000 + i)
+                net.fit(all_ds, epochs=len(lrs), callbacks=[sched], verbose=2)
+            else:
+                net.fit(all_data[0], y, sample_weight=w, epochs=len(lrs),
+                        batch_size=bs, callbacks=[sched], verbose=2)
+        logger.info("Refit member %d/%d on all windows for %d epochs (scaled from %d, step_ratio=%.2f)",
+                    i + 1, len(schedules), len(lrs), len(raw_lrs), float(step_ratio))
         members.append(net)
     return members
 
@@ -470,11 +602,20 @@ def main():
         if data is not None:
             data.to_csv(os.path.join(base_path, 'openFlowML', 'normalized_data.csv'), index=False)
     else:
-        data = combine_data.main()
+        prev_skip = os.environ.get('OPENFLOW_SKIP_COMBINE_NORMALIZE')
+        os.environ['OPENFLOW_SKIP_COMBINE_NORMALIZE'] = '1'
+        try:
+            data = combine_data.main()
+        finally:
+            if prev_skip is None:
+                os.environ.pop('OPENFLOW_SKIP_COMBINE_NORMALIZE', None)
+            else:
+                os.environ['OPENFLOW_SKIP_COMBINE_NORMALIZE'] = prev_skip
         if os.path.exists(cached):
-            # Refit scalers strictly on training-split dates so validation and
+            # Fit scalers strictly on training-split dates so validation and
             # test statistics cannot leak into normalization or quality_report.
-            raw = pd.read_csv(cached)
+            raw = (data if (data is not None and not data.empty and 'station_idx' not in data.columns)
+                   else pd.read_csv(cached))
             flow_units, station_areas_km2 = _resolve_areas(raw)
             refit_norm = normalize_data.normalize_data(
                 raw, artifacts_dir=base_path, fit_mask=_train_fit_mask(raw),
@@ -583,37 +724,84 @@ def main():
         logger.info("Enabled Phase 8 Dual-Clock seasonal encoder (%d x %d-day blocks, %d features)",
                     n_seas_steps, windowing.SEASONAL_BLOCK_DAYS, n_seas_feats)
 
-    samples = windowing.build_windows(
-        data, ENCODER_DAYS, DECODER_DAYS, scalers=scalers,
-        forecast_table=forecast_table, static_vectors=static_vectors,
-        encoder_features=active_enc_features, decoder_features=active_dec_features,
-        seasonal_features=seasonal_features,
-        seasonal_steps=windowing.SEASONAL_STEPS,
-        seasonal_block_days=windowing.SEASONAL_BLOCK_DAYS)
-    if not samples:
-        raise ValueError("No usable training windows were produced from the dataset")
-    logger.info("Built %d total windows across %d sites",
-                len(samples), len({s.site_id for s in samples}))
+    idx_env = os.getenv('OPENFLOW_INDEXED_LOADER', '').strip().lower()
+    use_indexed = (idx_env in ('1', 'true', 'yes')) or (
+        idx_env not in ('0', 'false', 'no') and len(data) >= 150_000
+    )
 
-    # 4. Chronological split with an embargo gap == forecast horizon.
-    splits = windowing.chronological_split(
-        samples, val_frac=0.15, test_frac=0.15, embargo_days=DECODER_DAYS)
-    if not splits.train or not splits.val:
-        raise ValueError("Chronological split left train or val empty -- not enough history")
-    logger.info("Split sizes: train=%d  val=%d  test=%d",
-                len(splits.train), len(splits.val), len(splits.test))
+    if use_indexed:
+        idx_all = windowing.build_indexed_windows(
+            data, ENCODER_DAYS, DECODER_DAYS, scalers=scalers,
+            forecast_table=forecast_table, static_vectors=static_vectors,
+            encoder_features=active_enc_features, decoder_features=active_dec_features,
+            seasonal_features=seasonal_features,
+            seasonal_steps=windowing.SEASONAL_STEPS,
+            seasonal_block_days=windowing.SEASONAL_BLOCK_DAYS)
+        if len(idx_all) == 0:
+            raise ValueError("No usable training windows were produced from the dataset")
+        logger.info("Built %d total windows across %d sites (zero-copy indexed loader)",
+                    len(idx_all), len(idx_all.stations))
 
-    train_inputs, train_targets = windowing.stack(splits.train)
-    val_inputs, val_targets = windowing.stack(splits.val)
-    test_inputs, test_targets = windowing.stack(splits.test) if splits.test else (None, None)
+        # 4. Chronological split with an embargo gap == forecast horizon.
+        tr_ds, va_ds, te_ds = idx_all.chronological_split(
+            val_frac=0.15, test_frac=0.15, embargo_days=DECODER_DAYS)
+        if len(tr_ds) == 0 or len(va_ds) == 0:
+            raise ValueError("Chronological split left train or val empty -- not enough history")
+        logger.info("Split sizes: train=%d  val=%d  test=%d",
+                    len(tr_ds), len(va_ds), len(te_ds))
+
+        tr_tgt, tr_pers = tr_ds.targets_and_persistence()
+        va_tgt, va_pers = va_ds.targets_and_persistence()
+        train_w = sample_weights(
+            {'persistence_input': tr_pers, 'station_input': tr_ds.station_indices()}, tr_tgt)
+        val_w = sample_weights(
+            {'persistence_input': va_pers, 'station_input': va_ds.station_indices()}, va_tgt)
+        train_fit_arg = (tr_ds, None, train_w)
+        val_fit_arg = (va_ds, None, val_w)
+        cal_val_x, cal_val_y = va_ds, va_tgt
+        has_test = len(te_ds) > 0
+        test_samples = te_ds.to_samples() if has_test else []
+        test_targets = te_ds.targets_and_persistence()[0] if has_test else None
+        train_inputs = train_targets = val_inputs = val_targets = test_inputs = None
+    else:
+        samples = windowing.build_windows(
+            data, ENCODER_DAYS, DECODER_DAYS, scalers=scalers,
+            forecast_table=forecast_table, static_vectors=static_vectors,
+            encoder_features=active_enc_features, decoder_features=active_dec_features,
+            seasonal_features=seasonal_features,
+            seasonal_steps=windowing.SEASONAL_STEPS,
+            seasonal_block_days=windowing.SEASONAL_BLOCK_DAYS)
+        if not samples:
+            raise ValueError("No usable training windows were produced from the dataset")
+        logger.info("Built %d total windows across %d sites",
+                    len(samples), len({s.site_id for s in samples}))
+
+        # 4. Chronological split with an embargo gap == forecast horizon.
+        splits = windowing.chronological_split(
+            samples, val_frac=0.15, test_frac=0.15, embargo_days=DECODER_DAYS)
+        if not splits.train or not splits.val:
+            raise ValueError("Chronological split left train or val empty -- not enough history")
+        logger.info("Split sizes: train=%d  val=%d  test=%d",
+                    len(splits.train), len(splits.val), len(splits.test))
+
+        train_inputs, train_targets = windowing.stack(splits.train)
+        val_inputs, val_targets = windowing.stack(splits.val)
+        test_inputs, test_targets = windowing.stack(splits.test) if splits.test else (None, None)
+
+        train_w = sample_weights(train_inputs, train_targets)
+        val_w = sample_weights(val_inputs, val_targets)
+        train_fit_arg = (train_inputs, train_targets, train_w)
+        val_fit_arg = (val_inputs, val_targets, val_w)
+        cal_val_x, cal_val_y = val_inputs, val_targets
+        has_test = test_inputs is not None and len(splits.test) > 0
+        test_samples = splits.test
+        tr_ds = va_ds = te_ds = None
 
     # 6. Fit an averaged ensemble of members (each early-stopped on val).
-    train_w = sample_weights(train_inputs, train_targets)
-    val_w = sample_weights(val_inputs, val_targets)
     n_static = len(static_features) if static_features else 0
     members, schedules = fit_members(
         len(station_index), len(basin_index),
-        (train_inputs, train_targets, train_w), (val_inputs, val_targets, val_w),
+        train_fit_arg, val_fit_arg,
         static_features=n_static,
         encoder_features=active_enc_features, decoder_features=active_dec_features,
         seasonal_steps=n_seas_steps, seasonal_features=n_seas_feats)
@@ -625,7 +813,7 @@ def main():
     band_station_scale = None
     band_rise_scale = None
     if model_mod.has_band(net):
-        band_scale = model_mod.calibrate_band(net, val_inputs, val_targets, QUANTILES)
+        band_scale = model_mod.calibrate_band(net, cal_val_x, cal_val_y, QUANTILES)
         band_station_scale = model_mod.get_band_station_scale(net)
         band_rise_scale = model_mod.get_rise_upper_scale(net)
         logger.info("Band calibration (daily max, lower / upper factor by lead day):\n%s",
@@ -635,18 +823,21 @@ def main():
     #    on the held-out test set. External baselines (CBRFC, S2F) return
     #    None when their archive integration isn't wired in yet, in which
     #    case they're silently skipped.
-    if test_inputs is not None and len(splits.test) > 0:
-        test_pred = net.predict(test_inputs, verbose=0)
+    if has_test:
+        test_pred = (
+            net.predict(te_ds.to_tf_dataset(batch_size=512, include_targets=False), verbose=0)
+            if use_indexed else net.predict(test_inputs, verbose=0)
+        )
         model_pred = model_mod.point_forecast(test_pred)
         band_pred = model_mod.band_forecast(test_pred)
         model_mae_per_h = _summarize_per_horizon(test_targets, model_pred)
-        persistence_pred = _persistence_pred_for_samples(splits.test)
+        persistence_pred = _persistence_pred_for_samples(test_samples)
         persistence_mae_per_h = _summarize_per_horizon(test_targets, persistence_pred)
 
         external_mae_per_h = {}
         try:
             from data import get_cbrfc
-            cbrfc_pred = get_cbrfc.baseline_predictions(splits.test)
+            cbrfc_pred = get_cbrfc.baseline_predictions(test_samples)
             if cbrfc_pred is not None:
                 external_mae_per_h['cbrfc'] = _summarize_per_horizon(
                     test_targets, cbrfc_pred)
@@ -654,7 +845,7 @@ def main():
             logger.warning("CBRFC baseline skipped: %s", e)
         try:
             from data import get_s2f
-            s2f_pred = get_s2f.baseline_predictions(splits.test)
+            s2f_pred = get_s2f.baseline_predictions(test_samples)
             if s2f_pred is not None:
                 external_mae_per_h['s2f'] = _summarize_per_horizon(
                     test_targets, s2f_pred)
@@ -684,18 +875,52 @@ def main():
         try:
             import evaluate
             report = evaluate.build_report(
-                evaluate.forecasts(splits.test, model_pred, scalers,
+                evaluate.forecasts(test_samples, model_pred, scalers,
                                    band=band_pred, quantiles=QUANTILES,
-                                   station_areas_km2=station_areas_km2),
+                                   station_areas_km2=station_areas_km2,
+                                   encoder_features=active_enc_features,
+                                   decoder_features=active_dec_features),
                 os.environ.get('OPENFLOW_MODEL_VERSION'))
             if LIVE_FORCING:
                 try:
                     import live_forcing
-                    issue = [s.anchor_date + pd.Timedelta(days=ENCODER_DAYS - 1) for s in splits.test]
+                    lf_samples = test_samples
+                    if has_real_fc:
+                        # Build observed-weather test windows so 'perfect' in live_forcing
+                        # truly compares observed forcing vs archived forecasts rather than
+                        # comparing reforecast-injected windows against archived forecasts.
+                        if use_indexed:
+                            obs_idx = windowing.build_indexed_windows(
+                                data, ENCODER_DAYS, DECODER_DAYS, scalers=scalers,
+                                forecast_table=None, static_vectors=static_vectors,
+                                encoder_features=active_enc_features,
+                                decoder_features=active_dec_features,
+                                seasonal_features=seasonal_features,
+                                seasonal_steps=windowing.SEASONAL_STEPS,
+                                seasonal_block_days=windowing.SEASONAL_BLOCK_DAYS)
+                            _, _, obs_te = obs_idx.chronological_split(
+                                val_frac=0.15, test_frac=0.15, embargo_days=DECODER_DAYS)
+                            lf_samples = obs_te.to_samples()
+                        else:
+                            obs_all = windowing.build_windows(
+                                data, ENCODER_DAYS, DECODER_DAYS, scalers=scalers,
+                                forecast_table=None, static_vectors=static_vectors,
+                                encoder_features=active_enc_features,
+                                decoder_features=active_dec_features,
+                                seasonal_features=seasonal_features,
+                                seasonal_steps=windowing.SEASONAL_STEPS,
+                                seasonal_block_days=windowing.SEASONAL_BLOCK_DAYS)
+                            lf_samples = windowing.chronological_split(
+                                obs_all, val_frac=0.15, test_frac=0.15, embargo_days=DECODER_DAYS).test
+                    issue = [s.anchor_date + pd.Timedelta(days=ENCODER_DAYS - 1) for s in lf_samples]
                     table = live_forcing.fetch_table(
-                        sorted({s.site_id for s in splits.test}), min(issue) + pd.Timedelta(days=1),
+                        sorted({s.site_id for s in lf_samples}), min(issue) + pd.Timedelta(days=1),
                         max(issue) + pd.Timedelta(days=7), os.path.join(base_path, 'live_forcing_cache'))
-                    report['live_forcing'] = live_forcing.score(net, splits.test, scalers, table)
+                    report['live_forcing'] = live_forcing.score(
+                        net, lf_samples, scalers, table,
+                        encoder_features=active_enc_features,
+                        decoder_features=active_dec_features,
+                        station_areas_km2=station_areas_km2)
                 except Exception as e:
                     logger.warning("Live-forcing score skipped: %s", e)
             evaluate.write_report(report, base_path, names)
@@ -709,10 +934,11 @@ def main():
         try:
             import hindcast
             hindcast.write_hindcast_charts(
-                splits.test, model_pred, scalers, os.path.join(base_path, 'charts'),
+                test_samples, model_pred, scalers, os.path.join(base_path, 'charts'),
                 names=names, model_version=os.environ.get('OPENFLOW_MODEL_VERSION'),
                 band=band_pred, quantiles=QUANTILES,
-                station_areas_km2=station_areas_km2)
+                station_areas_km2=station_areas_km2,
+                encoder_features=active_enc_features)
         except Exception as e:
             logger.warning("Hindcast charts skipped: %s", e)
 
@@ -720,15 +946,34 @@ def main():
     #     refit must fit the (now in-sample) test windows at least as well as
     #     the held-out ensemble did; otherwise keep the evaluated model.
     refit_done = False
-    if FINAL_REFIT and test_inputs is not None and len(splits.test) > 0:
-        all_inputs = _concat_inputs([train_inputs, val_inputs, test_inputs])
-        all_targets = np.concatenate([train_targets, val_targets, test_targets])
-        refit = model_mod.average_ensemble(refit_members(
-            len(station_index), len(basin_index),
-            (all_inputs, all_targets, sample_weights(all_inputs, all_targets)),
-            schedules, static_features=n_static,
-            encoder_features=active_enc_features, decoder_features=active_dec_features,
-            seasonal_steps=n_seas_steps, seasonal_features=n_seas_feats))
+    if FINAL_REFIT and has_test:
+        if use_indexed:
+            all_ds = windowing.IndexedWindowDataset.concat([tr_ds, va_ds, te_ds])
+            all_tgt, all_pers = all_ds.targets_and_persistence()
+            all_w = sample_weights(
+                {'persistence_input': all_pers, 'station_input': all_ds.station_indices()}, all_tgt)
+            step_ratio = len(tr_ds) / max(len(all_ds), 1)
+            refit = model_mod.average_ensemble(refit_members(
+                len(station_index), len(basin_index),
+                (all_ds, None, all_w),
+                schedules, static_features=n_static,
+                encoder_features=active_enc_features, decoder_features=active_dec_features,
+                seasonal_steps=n_seas_steps, seasonal_features=n_seas_feats,
+                step_ratio=step_ratio))
+            refit_pred = refit.predict(
+                te_ds.to_tf_dataset(batch_size=512, include_targets=False), verbose=0)
+        else:
+            all_inputs = _concat_inputs([train_inputs, val_inputs, test_inputs])
+            all_targets = np.concatenate([train_targets, val_targets, test_targets])
+            step_ratio = len(train_targets) / max(len(all_targets), 1)
+            refit = model_mod.average_ensemble(refit_members(
+                len(station_index), len(basin_index),
+                (all_inputs, all_targets, sample_weights(all_inputs, all_targets)),
+                schedules, static_features=n_static,
+                encoder_features=active_enc_features, decoder_features=active_dec_features,
+                seasonal_steps=n_seas_steps, seasonal_features=n_seas_feats,
+                step_ratio=step_ratio))
+            refit_pred = refit.predict(test_inputs, verbose=0)
         if band_scale is not None:
             # No held-out windows remain to calibrate on; the refit is the
             # same recipe, so it keeps the held-out run's calibration.
@@ -739,7 +984,7 @@ def main():
                 model_mod.set_rise_upper_scale(refit, band_rise_scale)
         held_out = float(np.mean(_summarize_per_horizon(test_targets, model_pred)))
         in_sample = float(np.mean(_summarize_per_horizon(
-            test_targets, model_mod.point_forecast(refit.predict(test_inputs, verbose=0)))))
+            test_targets, model_mod.point_forecast(refit_pred))))
         logger.info("Refit check: test MAE held-out %.4f, refit (in-sample) %.4f", held_out, in_sample)
         if in_sample <= held_out:
             net, refit_done = refit, True
@@ -766,7 +1011,14 @@ def main():
     known = (data.groupby('site_id')[windowing.UPSTREAM_KNOWN_DAYS_COLUMN].first()
              .astype(int).to_dict()
              if windowing.UPSTREAM_KNOWN_DAYS_COLUMN in data.columns else {})
-    from data import get_hydro_forcing
+    from data import get_gridded_swe, get_groundwater, get_hydro_forcing
+    hydro_multicoord = os.getenv('OPENFLOW_HYDRO_MULTICOORD', '1').strip() not in ('0', 'false', 'False')
+    seasonal_snow_density = get_gridded_swe._seasonal_density_enabled()
+    gw_baselines = {}
+    cache_dir_for_gw = combine_data._resolve_cache_dir()
+    if cache_dir_for_gw:
+        gw_baselines.update(get_groundwater.load_baselines(os.path.join(cache_dir_for_gw, 'gw_baselines.json')))
+    gw_baselines.update(get_groundwater.get_cached_baselines())
     active_window_built = [c for c in windowing.WINDOW_BUILT_DECODER_FEATURES if c in active_dec_features]
     config = {
         'encoder_days': ENCODER_DAYS,
@@ -787,6 +1039,9 @@ def main():
         'upstream_registry': 'upstream_gauges.json',
         'weather_source': combine_data.weather_source(),
         'hydro_source': get_hydro_forcing.hydro_source(),
+        'hydro_multicoord': hydro_multicoord,
+        'seasonal_snow_density': seasonal_snow_density,
+        'gw_baselines': gw_baselines or None,
         'real_forecast_training': has_real_fc,
         'pruned_features': pruned_features,
         'basin_precip_known_days': windowing.BASIN_PRECIP_KNOWN_DAYS,

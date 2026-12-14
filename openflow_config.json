@@ -42,7 +42,7 @@
       "prune_dead_features": true,
       "use_seasonal_encoder": true,
       "train_real_forecasts": true,
-      "loss_type": "asymmetric_huber",
+      "loss_type": "huber",
       "forget_gate_bias": 3.0,
       "disable_groundwater": false,
       "disable_prior": false
@@ -65,7 +65,7 @@
       "prune_dead_features": true,
       "use_seasonal_encoder": true,
       "train_real_forecasts": true,
-      "loss_type": "asymmetric_huber",
+      "loss_type": "huber",
       "forget_gate_bias": 3.0,
       "disable_groundwater": false,
       "disable_prior": false

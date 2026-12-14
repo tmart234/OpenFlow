@@ -232,7 +232,9 @@ def _aggregate_point_frames(frames: list) -> pd.DataFrame:
 
 def fetch_era5_daily(lat: float, lon: float, start_date, end_date,
                      tz: str = 'America/Denver',
-                     extra_coords: Optional[list] = None) -> pd.DataFrame:
+                     extra_coords: Optional[list] = None,
+                     *,
+                     snow_depth_out: Optional[dict] = None) -> pd.DataFrame:
     """
     Fetch daily rainfall intensity + 4-layer continuous soil moisture (including
     100-255 cm deep vadose) + soil temperature / frozen-ground fraction from
@@ -242,6 +244,11 @@ def fetch_era5_daily(lat: float, lon: float, start_date, end_date,
     When `extra_coords` (list of `(lat, lon)` tuples, e.g. elevation tertiles
     from `basin_zones.json`) is provided, queries all unique points in a single
     batched Open-Meteo request and aggregates across the watershed.
+
+    When `snow_depth_out` (a dict) is provided, also requests `snow_depth` in
+    the exact same ERA5-Seamless + GFS calls and populates
+    `snow_depth_out[(lat, lon)] = daily_swe_series_mm` so `get_gridded_swe`
+    can skip its duplicate Open-Meteo round-trips.
     """
     start = pd.Timestamp(start_date).normalize()
     end = pd.Timestamp(end_date).normalize()
@@ -254,7 +261,22 @@ def fetch_era5_daily(lat: float, lon: float, start_date, end_date,
     lats_param = ','.join(f"{a:.4f}" for a, _ in coords) if len(coords) > 1 else coords[0][0]
     lons_param = ','.join(f"{b:.4f}" for _, b in coords) if len(coords) > 1 else coords[0][1]
 
+    want_swe = snow_depth_out is not None
+    swe_parser = None
+    if want_swe:
+        from data import get_gridded_swe
+        swe_parser = get_gridded_swe._parse_hourly_swe_block
+    hourly_fields = (
+        'precipitation,soil_moisture_0_to_7cm,'
+        'soil_moisture_7_to_28cm,soil_moisture_28_to_100cm,'
+        'soil_moisture_100_to_255cm,'
+        'soil_temperature_0_to_7cm,soil_temperature_7_to_28cm'
+    )
+    if want_swe:
+        hourly_fields = hourly_fields + ',snow_depth'
+
     parts_by_coord = {c: [] for c in coords}
+    swe_parts_by_coord = {c: [] for c in coords} if want_swe else None
     if start <= archive_end:
         for cs, ce in data_utils.date_chunks(start.to_pydatetime(), archive_end.to_pydatetime(), ERA5_CHUNK_DAYS):
             params = {
@@ -262,10 +284,7 @@ def fetch_era5_daily(lat: float, lon: float, start_date, end_date,
                 'longitude': lons_param,
                 'start_date': cs.strftime('%Y-%m-%d'),
                 'end_date': ce.strftime('%Y-%m-%d'),
-                'hourly': ('precipitation,soil_moisture_0_to_7cm,'
-                           'soil_moisture_7_to_28cm,soil_moisture_28_to_100cm,'
-                           'soil_moisture_100_to_255cm,'
-                           'soil_temperature_0_to_7cm,soil_temperature_7_to_28cm'),
+                'hourly': hourly_fields,
                 'models': ERA5_ARCHIVE_MODEL,
                 'timezone': tz,
             }
@@ -288,6 +307,10 @@ def fetch_era5_daily(lat: float, lon: float, start_date, end_date,
                 hf = _parse_era5_payload(item)
                 if not hf.empty:
                     parts_by_coord[c].append(summarize_hourly_frame(hf, tz=tz))
+                if want_swe and swe_parser is not None:
+                    daily_swe = swe_parser(item)
+                    if not daily_swe.empty:
+                        swe_parts_by_coord[c].append(daily_swe)
 
     per_point = []
     for c in coords:
@@ -298,12 +321,35 @@ def fetch_era5_daily(lat: float, lon: float, start_date, end_date,
             per_point.append(df_c)
     era = _aggregate_point_frames(per_point)
 
+    if want_swe:
+        for c in coords:
+            slist = swe_parts_by_coord[c]
+            s = pd.concat(slist).sort_index() if slist else pd.Series(dtype=float)
+            snow_depth_out[c] = s[~s.index.duplicated(keep='last')].dropna()
+
     # Bridge the trailing ~5-day ERA5-Land lag (or full recent inference window
     # up to 92 days if archive-api rate-limited) with zero-auth GFS past_days.
     need_bridge = end >= today - pd.Timedelta(days=10)
     if need_bridge:
         bridge_days = 10 if not era.empty else int(np.clip((today - start).days + 2, 10, 92))
-        bridge = fetch_gfs_recent_daily(lat, lon, past_days=bridge_days, tz=tz, extra_coords=extra_coords)
+        gfs_swe_out = {} if want_swe else None
+        bridge = fetch_gfs_recent_daily(
+            lat, lon, past_days=bridge_days, tz=tz, extra_coords=extra_coords,
+            **({'snow_depth_out': gfs_swe_out} if want_swe else {}),
+        )
+        if want_swe and gfs_swe_out:
+            for c in coords:
+                tail = gfs_swe_out.get(c, pd.Series(dtype=float))
+                series = snow_depth_out.get(c, pd.Series(dtype=float))
+                if not series.empty and not tail.empty:
+                    both = pd.concat([series, tail], axis=1, keys=['e', 'g']).dropna()
+                    both = both[both['g'] > 1.0]
+                    if len(both) >= 2:
+                        ratio = float(np.clip(np.median(both['e'] / both['g']), 0.3, 3.0))
+                        tail = tail * ratio
+                    tail = tail[tail.index > series.index.max()]
+                if not tail.empty:
+                    snow_depth_out[c] = tail.sort_index() if series.empty else pd.concat([series, tail]).sort_index()
         if not bridge.empty:
             bridge = bridge[(bridge['Date'] >= start) & (bridge['Date'] <= end)].copy()
             if era.empty:
@@ -334,21 +380,29 @@ def fetch_era5_daily(lat: float, lon: float, start_date, end_date,
 
 def fetch_gfs_recent_daily(lat: float, lon: float, past_days: int = 10,
                            tz: str = 'America/Denver',
-                           extra_coords: Optional[list] = None) -> pd.DataFrame:
+                           extra_coords: Optional[list] = None,
+                           *,
+                           snow_depth_out: Optional[dict] = None) -> pd.DataFrame:
     """Zero-auth trailing-days bridge from Open-Meteo GFS hourly analysis."""
     raw_coords = ([(round(float(a), 4), round(float(b), 4)) for a, b in extra_coords]
                   if extra_coords else [(round(float(lat), 4), round(float(lon), 4))])
     coords = list(dict.fromkeys(raw_coords))
     lats_param = ','.join(f"{a:.4f}" for a, _ in coords) if len(coords) > 1 else coords[0][0]
     lons_param = ','.join(f"{b:.4f}" for _, b in coords) if len(coords) > 1 else coords[0][1]
+    want_swe = snow_depth_out is not None
+    hourly_fields = (
+        'precipitation,soil_moisture_0_to_1cm,soil_moisture_1_to_3cm,'
+        'soil_moisture_3_to_9cm,soil_moisture_9_to_27cm,soil_moisture_27_to_81cm,'
+        'soil_temperature_0cm,soil_temperature_6cm,soil_temperature_18cm'
+    )
+    if want_swe:
+        hourly_fields = hourly_fields + ',snow_depth'
     params = {
         'latitude': lats_param,
         'longitude': lons_param,
         'past_days': int(np.clip(past_days, 1, 92)),
         'forecast_days': 1,
-        'hourly': ('precipitation,soil_moisture_0_to_1cm,soil_moisture_1_to_3cm,'
-                   'soil_moisture_3_to_9cm,soil_moisture_9_to_27cm,soil_moisture_27_to_81cm,'
-                   'soil_temperature_0cm,soil_temperature_6cm,soil_temperature_18cm'),
+        'hourly': hourly_fields,
         'timezone': tz,
     }
     resp = data_utils.request_with_retry(OPEN_METEO_FORECAST_URL, params=params, timeout=60)
@@ -359,11 +413,20 @@ def fetch_gfs_recent_daily(lat: float, lon: float, past_days: int = 10,
     except ValueError:
         return _empty()
     items = raw if isinstance(raw, list) else [raw]
+    swe_parser = None
+    if want_swe:
+        from data import get_gridded_swe
+        swe_parser = get_gridded_swe._parse_hourly_swe_block
     frames = []
-    for item in items:
+    coord_iter = coords if len(items) == len(coords) else coords[:1]
+    for c, item in zip(coord_iter, items):
         hf = _parse_gfs_bridge_payload(item)
         if not hf.empty:
             frames.append(summarize_hourly_frame(hf, tz=tz))
+        if want_swe and swe_parser is not None:
+            daily_swe = swe_parser(item)
+            if not daily_swe.empty:
+                snow_depth_out[c] = daily_swe
     return _aggregate_point_frames(frames)
 
 
@@ -578,7 +641,9 @@ def get_hydro_forcing(lat: float, lon: float, start_date, end_date,
                       source_override: Optional[str] = None,
                       tz: str = 'America/Denver',
                       site_id: Optional[str] = None,
-                      zones: Optional[dict] = None) -> pd.DataFrame:
+                      zones: Optional[dict] = None,
+                      *,
+                      snow_depth_out: Optional[dict] = None) -> pd.DataFrame:
     """
     Public API: daily [Date, precip_max1h, precip_max3h, precip_wet_hours,
     sm_surface, sm_rootzone, sm_deep, soil_temp_surf, soil_frozen_frac] for
@@ -601,4 +666,8 @@ def get_hydro_forcing(lat: float, lon: float, start_date, end_date,
     multicoord = os.getenv('OPENFLOW_HYDRO_MULTICOORD', '1').strip() not in ('0', 'false', 'False')
     extra_coords = (_resolve_watershed_coords(site_id, lat, lon, zones=zones)
                     if multicoord else None)
+    if snow_depth_out is not None:
+        return fetch_era5_daily(
+            lat, lon, start_date, end_date, tz=tz, extra_coords=extra_coords,
+            snow_depth_out=snow_depth_out)
     return fetch_era5_daily(lat, lon, start_date, end_date, tz=tz, extra_coords=extra_coords)

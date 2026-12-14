@@ -144,13 +144,29 @@ def parse_open_meteo_previous_runs(site_id: str, payload: dict,
     if not rows:
         return _empty()
     df = pd.DataFrame(rows)
-    # Estimate forecast uncertainty from run-to-run dispersion for each valid date.
-    spread = df.groupby('valid_date').agg(
-        precip_ens_std=('fc_precipitation', lambda s: float(np.nanstd(s)) if len(s) > 1 else 0.0),
-        precip_ens_p90=('fc_precipitation', lambda s: float(np.nanpercentile(s, 90)) if len(s) else 0.0),
-        temp_ens_std=('fc_TMAX', lambda s: float(np.nanstd(s)) if len(s) > 1 else 0.0),
-    ).reset_index()
-    df = df.merge(spread, on='valid_date', how='left')
+    # Estimate forecast uncertainty STRICTLY causally from prior-or-current runs
+    # targeting the same valid_date (`issue_j <= issue_i`, i.e. `lead_j >= lead_i`).
+    # Grouping across all leads leaked future runs (e.g. Day-1 forecast issued 6 days
+    # later) into Day-7 uncertainty features.
+    df = df.sort_values(['valid_date', 'issue_date']).reset_index(drop=True)
+    p_std_arr = np.zeros(len(df), dtype=float)
+    p_p90_arr = np.zeros(len(df), dtype=float)
+    t_std_arr = np.zeros(len(df), dtype=float)
+    for _, grp in df.groupby('valid_date', sort=False):
+        idxs = grp.index.to_numpy()
+        p_vals = grp['fc_precipitation'].to_numpy(dtype=float)
+        t_vals = grp['fc_TMAX'].to_numpy(dtype=float)
+        for pos, row_i in enumerate(idxs):
+            p_hist = p_vals[:pos + 1]
+            t_hist = t_vals[:pos + 1]
+            p_fin = p_hist[np.isfinite(p_hist)]
+            t_fin = t_hist[np.isfinite(t_hist)]
+            p_std_arr[row_i] = float(np.std(p_fin)) if len(p_fin) > 1 else 0.0
+            p_p90_arr[row_i] = float(np.percentile(p_fin, 90)) if len(p_fin) else 0.0
+            t_std_arr[row_i] = float(np.std(t_fin)) if len(t_fin) > 1 else 0.0
+    df['precip_ens_std'] = p_std_arr
+    df['precip_ens_p90'] = p_p90_arr
+    df['temp_ens_std'] = t_std_arr
     return df[REFORECAST_COLUMNS].sort_values(['issue_date', 'lead_day']).reset_index(drop=True)
 
 
@@ -232,6 +248,74 @@ def parse_grib_idx(idx_text: str) -> List[dict]:
     return entries
 
 
+def _lead_end_hours_from_idx(lead_str: str) -> Optional[int]:
+    """Extract forecast end hour from a GRIB2 `.idx` lead string (e.g. '3-6 hour acc fcst' -> 6)."""
+    import re
+    s = str(lead_str or '')
+    m = re.search(r'(?:(\d+)-)?(\d+)\s*hour', s)
+    if m:
+        return int(m.group(2))
+    m_day = re.search(r'(?:(\d+)-)?(\d+)\s*day', s)
+    if m_day:
+        return int(m_day.group(2)) * 24
+    return None
+
+
+def select_gefs_idx_ranges(entries: List[dict], max_lead_hours: int = 240,
+                           apcp_6h_only: bool = False) -> List[tuple]:
+    """
+    Filter `.idx` records to forecast steps <= `max_lead_hours` (and, when
+    `apcp_6h_only=True`, skip overlapping 0-3h / 6-9h half-interval APCP
+    records) and coalesce contiguous byte offsets into minimal HTTP Range
+    `(byte_start, byte_end)` tuples.
+    """
+    selected = []
+    for ent in entries:
+        eh = _lead_end_hours_from_idx(ent.get('lead_str', ''))
+        if eh is not None and (eh <= 0 or eh > max_lead_hours):
+            continue
+        if apcp_6h_only and eh is not None and (eh % 6 != 0):
+            continue
+        selected.append((ent['byte_start'], ent['byte_end']))
+    if not selected:
+        return []
+    merged = [list(selected[0])]
+    for start, end in selected[1:]:
+        prev_end = merged[-1][1]
+        if prev_end is not None and start <= prev_end + 1:
+            merged[-1][1] = end
+        else:
+            merged.append([start, end])
+    return [(s, e) for s, e in merged]
+
+
+def deaccumulate_gefs_precip(steps_h, vals, max_lead_days: int = 10) -> Dict[int, float]:
+    """
+    Aggregate GEFS v12 `apcp_sfc` steps into non-overlapping daily totals (mm)
+    per `lead_day` (1..max_lead_days).
+
+    GEFS v12 resets APCP accumulation every 6 hours, so the 3-hourly stream
+    contains overlapping `(0-3h, 0-6h, 6-9h, 6-12h, ...)` buckets. Summing all
+    steps double-counts every odd 3h sub-interval; summing only the 6-hourly
+    totals (`step % 6 == 0`) covers every 24h day with zero overlap.
+    """
+    pairs = [
+        (float(sh), max(float(v), 0.0))
+        for sh, v in zip(steps_h, vals)
+        if np.isfinite(sh) and np.isfinite(v) and float(sh) > 0
+    ]
+    if not pairs:
+        return {}
+    six_h = [(sh, v) for sh, v in pairs if abs(sh - round(sh)) < 1e-6 and int(round(sh)) % 6 == 0]
+    chosen = six_h if six_h else pairs
+    daily: Dict[int, float] = {}
+    for sh, v in chosen:
+        lead = int(np.ceil(sh / 24.0))
+        if 1 <= lead <= max_lead_days:
+            daily[lead] = daily.get(lead, 0.0) + v
+    return daily
+
+
 def aggregate_gefs_members(site_id: str, issue_date,
                            member_daily: Dict[str, pd.DataFrame]) -> pd.DataFrame:
     """
@@ -282,10 +366,10 @@ def parse_open_meteo_historical_forecast(
 
     Unlike Previous Runs (2024+), the Historical Forecast API stitches each
     day's archived initial-lead GFS forecast (`precipitation`, `temperature_2m`,
-    `shortwave_radiation`). Expanding each valid day across `leads` with a
-    synoptic rolling-window spread proxy supplies genuine archived-GFS forecast
-    statistics inside the 2018-2019 training split so `real_forecast_training`
-    activates without waiting for multi-terabyte GRIB2 archives.
+    `shortwave_radiation`). Uncertainty proxies use a strictly causal trailing
+    5-day synoptic dispersion evaluated at or before `issue_date` (never
+    `center=True`, so zero future weather leaks into dispersion), scaled by
+    `sqrt(lead / 3)`.
     """
     hourly = (payload or {}).get('hourly') or {}
     times = hourly.get('time') or []
@@ -316,25 +400,28 @@ def parse_open_meteo_historical_forecast(
     g['fc_TMAX'] = g['tmax'] * 10.0
     g['fc_precipitation'] = g['precip'].fillna(0.0).clip(lower=0.0)
     g['fc_srad'] = g['srad'] if 'srad' in g else np.nan
-    # Synoptic 5-day rolling dispersion as a conservative uncertainty proxy,
-    # scaled slightly by lead day (lead uncertainty grows ~sqrt(lead / 3)).
-    p_std_base = g['fc_precipitation'].rolling(5, min_periods=2, center=True).std().fillna(0.0)
-    p_p90_base = g['fc_precipitation'].rolling(5, min_periods=2, center=True).quantile(0.9).fillna(g['fc_precipitation'])
-    t_std_base = g['fc_TMAX'].rolling(5, min_periods=2, center=True).std().fillna(0.0)
+    # Strictly causal trailing 5-day synoptic dispersion indexed by date so
+    # forecast rows issued on `issue_date` read only weather <= `issue_date`.
+    by_day = g.set_index('valid_date')
+    p_std_causal = by_day['fc_precipitation'].rolling(5, min_periods=2, center=False).std().fillna(0.0)
+    t_std_causal = by_day['fc_TMAX'].rolling(5, min_periods=2, center=False).std().fillna(0.0)
 
     rows = []
-    for i, r in g.iterrows():
+    for _, r in g.iterrows():
         if not (np.isfinite(r['fc_TMIN']) and np.isfinite(r['fc_TMAX'])):
             continue
         valid = pd.Timestamp(r['valid_date']).normalize()
         for k in leads:
+            issue = valid - pd.Timedelta(days=int(k))
             lead_mult = float(np.sqrt(max(int(k), 1) / 3.0))
-            p_std = float(p_std_base.iloc[i]) * lead_mult
-            p_p90 = max(float(r['fc_precipitation']), float(p_p90_base.iloc[i]))
-            t_std = float(t_std_base.iloc[i]) * lead_mult
+            base_p_std = float(p_std_causal.get(issue, 0.0))
+            base_t_std = float(t_std_causal.get(issue, 0.0))
+            p_std = base_p_std * lead_mult
+            p_p90 = float(r['fc_precipitation']) + 1.28155 * p_std
+            t_std = base_t_std * lead_mult
             rows.append({
                 'site_id': site_id,
-                'issue_date': valid - pd.Timedelta(days=int(k)),
+                'issue_date': issue,
                 'lead_day': int(k),
                 'fc_TMIN': float(r['fc_TMIN']),
                 'fc_TMAX': float(r['fc_TMAX']),
@@ -432,15 +519,25 @@ def fetch_gefs_v12_reforecast(site_id: str, lat: float, lon: float,
                 entries = parse_grib_idx(idx_resp.text)
                 if not entries:
                     continue
-                # Download full surface file into a temporary file for cfgrib decoding.
-                grib_resp = data_utils.request_with_retry(url, timeout=90, retries=2)
-                if grib_resp is None or not grib_resp.content:
+                # Fetch only the needed byte ranges via HTTP Range requests.
+                byte_ranges = select_gefs_idx_ranges(
+                    entries, max_lead_hours=240, apcp_6h_only=(vf == 'apcp_sfc'))
+                if not byte_ranges:
+                    continue
+                chunks_bytes = []
+                for b_start, b_end in byte_ranges:
+                    hdr = {'Range': f'bytes={b_start}-{b_end}' if b_end is not None else f'bytes={b_start}-'}
+                    grib_resp = data_utils.request_with_retry(url, headers=hdr, timeout=90, retries=2)
+                    if grib_resp is not None and grib_resp.content:
+                        chunks_bytes.append(grib_resp.content)
+                if not chunks_bytes:
                     continue
                 tmp_path = None
                 try:
                     fd, tmp_path = tempfile.mkstemp(suffix='.grib2')
                     with os.fdopen(fd, 'wb') as f:
-                        f.write(grib_resp.content)
+                        for chunk in chunks_bytes:
+                            f.write(chunk)
                     ds = xr.open_dataset(tmp_path, engine='cfgrib', backend_kwargs={'indexpath': ''})
                     try:
                         pt = ds.sel(latitude=float(lat), longitude=lon_360, method='nearest')
@@ -449,20 +546,23 @@ def fetch_gefs_v12_reforecast(site_id: str, lat: float, lon: float,
                             continue
                         vals = np.asarray(pt[var_name].values, dtype=float).reshape(-1)
                         steps_h = (pd.to_timedelta(pt['step'].values) / pd.Timedelta(hours=1)).astype(float)
-                        for sh, val in zip(steps_h, vals):
-                            if not np.isfinite(val) or sh <= 0:
-                                continue
-                            lead = int(np.ceil(sh / 24.0))
-                            if 1 <= lead <= 10:
+                        if vf == 'apcp_sfc':
+                            for lead, p_tot in deaccumulate_gefs_precip(steps_h, vals, max_lead_days=10).items():
                                 rec = by_lead.setdefault(lead, {'p': [], 'tmin': [], 'tmax': [], 'srad': []})
-                                if vf == 'apcp_sfc':
-                                    rec['p'].append(max(val, 0.0))
-                                elif vf == 'tmin_2m':
-                                    rec['tmin'].append((val - 273.15) * 10.0)
-                                elif vf == 'tmax_2m':
-                                    rec['tmax'].append((val - 273.15) * 10.0)
-                                elif vf == 'dswrf_sfc':
-                                    rec['srad'].append(max(val, 0.0) * 0.0864)
+                                rec['p'].append(p_tot)
+                        else:
+                            for sh, val in zip(steps_h, vals):
+                                if not np.isfinite(val) or sh <= 0:
+                                    continue
+                                lead = int(np.ceil(sh / 24.0))
+                                if 1 <= lead <= 10:
+                                    rec = by_lead.setdefault(lead, {'p': [], 'tmin': [], 'tmax': [], 'srad': []})
+                                    if vf == 'tmin_2m':
+                                        rec['tmin'].append((val - 273.15) * 10.0)
+                                    elif vf == 'tmax_2m':
+                                        rec['tmax'].append((val - 273.15) * 10.0)
+                                    elif vf == 'dswrf_sfc':
+                                        rec['srad'].append(max(val, 0.0) * 0.0864)
                     finally:
                         ds.close()
                 except Exception as e:

@@ -264,25 +264,34 @@ class AsymmetricHuberLoss(tf.keras.losses.Loss):
 class BasinNormalizedNSELoss(tf.keras.losses.Loss):
     """
     Kratzert et al. (2019) NSE* variance-normalized squared-error loss:
-        mean((y_true - y_pred)^2) / (var(y_true) + eps^2)
-    normalizing each batch's squared error by target variance so flashier and
-    steadier basins contribute balanced gradients across regional training.
+        mean((y_true - y_pred)^2 / (sigma_s^2 + eps^2))
+    When `per_station_weighted=True` (used by `train.py` with per-station
+    `1 / (sigma_s^2 + eps^2)` sample weights), returns unnormalized per-timestep
+    squared error so Keras multiplies each window by its true long-term station
+    variance inverse rather than dividing by global batch variance.
+    When `per_station_weighted=False` (standalone callers), normalizes by
+    per-sample target variance along the time axis for stability.
     """
 
-    def __init__(self, eps: float = 0.1, name: str = 'basin_nse', **kwargs):
+    def __init__(self, eps: float = 0.1, per_station_weighted: bool = False,
+                 name: str = 'basin_nse', **kwargs):
         super().__init__(name=name, **kwargs)
         self.eps = float(eps)
+        self.per_station_weighted = bool(per_station_weighted)
 
     def call(self, y_true, y_pred):
         y_true = tf.cast(y_true, y_pred.dtype)
         sq_err = tf.square(y_true - y_pred)
-        var_y = tf.math.reduce_variance(y_true, axis=[0, 1], keepdims=True)
+        if self.per_station_weighted:
+            return tf.reduce_mean(sq_err, axis=-1)
+        var_y = tf.math.reduce_variance(y_true, axis=1, keepdims=True)
         eps_sq = tf.cast(self.eps * self.eps, y_pred.dtype)
         return tf.reduce_mean(sq_err / (var_y + eps_sq), axis=-1)
 
     def get_config(self):
         config = super().get_config()
         config['eps'] = self.eps
+        config['per_station_weighted'] = self.per_station_weighted
         return config
 
 
@@ -313,6 +322,7 @@ def build_encoder_decoder(
     dropout: float = 0.2,
     recurrent_dropout: float = 0.0,
     station_dropout: float = 0.1,
+    basin_dropout=None,
     learning_rate: float = 1e-3,
     clipnorm: float = 1.0,
     huber_delta: float = 1.0,
@@ -328,6 +338,7 @@ def build_encoder_decoder(
     forget_gate_bias: float = 0.0,
     loss_type: str = 'huber',
     underpredict_weight: float = 1.5,
+    nse_per_station_weighted: bool = False,
 ) -> Model:
     """
     Build and compile the encoder-decoder model.
@@ -371,10 +382,13 @@ def build_encoder_decoder(
         if use_seasonal else None
     )
 
-    # Training-time basin-fallback augmentation: randomly zero some station IDs
-    # before they reach the embedding so the model practices predicting with
-    # only the basin embedding (and static attributes, if enabled) available.
+    # Training-time unseen-station and unseen-basin augmentation: randomly zero
+    # station IDs and basin IDs before embedding lookup so index 0 ("unseen")
+    # is trained on both embeddings instead of staying randomly initialized for
+    # leave-basin-out CV and non-US / new-basin rivers.
     station_input_masked = StationDropout(rate=station_dropout, name='station_dropout')(station_input)
+    basin_dropout_rate = float(station_dropout) if basin_dropout is None else float(basin_dropout)
+    basin_input_masked = StationDropout(rate=basin_dropout_rate, name='basin_dropout')(basin_input)
 
     # Index 0 ("unseen") is a learned vector like any other, trained by
     # StationDropout. No mask_zero: a Keras mask on these scalar lookups is
@@ -385,7 +399,7 @@ def build_encoder_decoder(
         name='station_embedding')(station_input_masked)
     basin_emb = layers.Embedding(
         input_dim=num_basins + 1, output_dim=embedding_dim,
-        name='basin_embedding')(basin_input)
+        name='basin_embedding')(basin_input_masked)
     static_emb = None
     if static_input is not None:
         static_h = layers.Dense(static_units, activation='tanh', name='static_mlp_hidden')(static_input)
@@ -512,7 +526,7 @@ def build_encoder_decoder(
     if lt == 'asymmetric_huber':
         point_loss = AsymmetricHuberLoss(delta=huber_delta, underpredict_weight=underpredict_weight)
     elif lt == 'nse':
-        point_loss = BasinNormalizedNSELoss()
+        point_loss = BasinNormalizedNSELoss(per_station_weighted=nse_per_station_weighted)
     else:
         point_loss = tf.keras.losses.Huber(delta=huber_delta)
     optimizer = Adam(learning_rate=learning_rate, clipnorm=clipnorm)
@@ -689,26 +703,40 @@ def calibrate_band(net, inputs, y, quantiles, min_station_windows: int = 50,
     has_rise = getattr(blayers[0], 'rise_upper_scale', None) is not None
     if has_rise:
         set_rise_upper_scale(net, np.ones_like(blayers[0].rise_upper_scale.numpy()))
-    pred = net.predict(inputs, verbose=0, batch_size=512)
+
+    is_indexed = hasattr(inputs, 'to_tf_dataset') and hasattr(inputs, 'targets_and_persistence')
+    if is_indexed:
+        y_arr, pers_arr = inputs.targets_and_persistence()
+        if y is None:
+            y = y_arr
+        st_ids = inputs.station_indices()
+        pred = net.predict(inputs.to_tf_dataset(batch_size=512, include_targets=False), verbose=0)
+    else:
+        pers_arr = inputs.get('persistence_input') if isinstance(inputs, dict) else None
+        st_ids = np.asarray(inputs['station_input']).reshape(-1) if (isinstance(inputs, dict) and 'station_input' in inputs) else None
+        pred = net.predict(inputs, verbose=0, batch_size=512)
+
     q_pred, p_pred = band_forecast(pred), point_forecast(pred)
     scale = band_calibration(q_pred, p_pred, y, quantiles)
     set_band_scale(net, scale)
-    if st_layers and isinstance(inputs, dict) and 'station_input' in inputs:
+    if st_layers and st_ids is not None:
         vocab = st_layers[0].input_dim
         rel = np.ones((vocab,) + scale.shape, dtype='float32')
-        st = np.asarray(inputs['station_input']).reshape(-1)
         for sid in range(1, vocab):
-            m = st == sid
+            m = st_ids == sid
             if int(m.sum()) >= min_station_windows:
                 st_scale = band_calibration(q_pred[m], p_pred[m], y[m], quantiles)
                 rel[sid] = st_scale / np.maximum(scale, 1e-6)
         set_band_station_scale(net, rel)
-    if has_rise and isinstance(inputs, dict) and 'persistence_input' in inputs:
+    if has_rise and pers_arr is not None:
         # Evaluate post-global + post-station band, then calibrate upper tail on
         # predicted rising limbs only.
-        pred2 = net.predict(inputs, verbose=0, batch_size=512)
+        if is_indexed:
+            pred2 = net.predict(inputs.to_tf_dataset(batch_size=512, include_targets=False), verbose=0)
+        else:
+            pred2 = net.predict(inputs, verbose=0, batch_size=512)
         q2, p2 = band_forecast(pred2), point_forecast(pred2)
-        pers = np.asarray(inputs['persistence_input'], dtype='float64')[:, None, :]
+        pers = np.asarray(pers_arr, dtype='float64')[:, None, :]
         thresh = max(float(getattr(blayers[0], 'rise_threshold', 0.15)), 1e-6)
         rise_w = np.clip((np.asarray(p2, dtype='float64') - pers) / thresh, 0.0, 1.0)
         y_arr = np.asarray(y, dtype='float64')

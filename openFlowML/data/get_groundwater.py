@@ -133,13 +133,19 @@ def find_basin_wells(
             if cnt < 365:
                 continue
             # Prefer wells with maximal overlap with the requested window.
+            # Scale the overlap floor to short incremental refresh spans so
+            # 14-day cache refreshes still match active monitoring wells.
             score = cnt
             if req_start and req_end and b_dt and e_dt:
                 try:
-                    ov_start = max(pd.Timestamp(req_start), pd.Timestamp(b_dt))
-                    ov_end = min(pd.Timestamp(req_end), pd.Timestamp(e_dt))
+                    t_req_start = pd.Timestamp(req_start)
+                    t_req_end = pd.Timestamp(req_end)
+                    ov_start = max(t_req_start, pd.Timestamp(b_dt))
+                    ov_end = min(t_req_end, pd.Timestamp(e_dt))
                     ov_days = max(0, int((ov_end - ov_start).days))
-                    if ov_days < 30:
+                    span_days = max(1, int((t_req_end - t_req_start).days))
+                    min_overlap = min(30, max(1, span_days // 2))
+                    if ov_days < min_overlap:
                         continue
                     score = ov_days
                 except Exception:
@@ -204,24 +210,122 @@ def parse_gw_dv_rdb(text: str) -> pd.DataFrame:
     return df.dropna(subset=['Date']).reset_index(drop=True)
 
 
-def standardize_well_anomalies(well_df: pd.DataFrame) -> pd.DataFrame:
+# In-process registry of fitted well baselines (`{well_site_no: {'median', 'scale'}}`)
+# collected during dataset builds so train.py can persist them into training_config.json.
+_BASELINE_REGISTRY: Dict[str, Dict[str, float]] = {}
+
+
+def get_cached_baselines() -> Dict[str, Dict[str, float]]:
+    """Return a copy of well baseline stats fitted during the current process."""
+    return {k: dict(v) for k, v in _BASELINE_REGISTRY.items()}
+
+
+def load_baselines(path: Optional[str]) -> Dict[str, Dict[str, float]]:
+    """Load persisted `{well_site_no: {'median', 'scale'}}` baselines from JSON."""
+    if not path or not os.path.exists(path):
+        return {}
+    try:
+        import json
+        with open(path) as f:
+            raw = json.load(f)
+        if not isinstance(raw, dict):
+            return {}
+        out: Dict[str, Dict[str, float]] = {}
+        for k, v in raw.items():
+            if isinstance(v, dict) and 'median' in v and 'scale' in v:
+                out[str(k)] = {'median': float(v['median']), 'scale': max(float(v['scale']), 0.5)}
+        return out
+    except (OSError, ValueError) as e:
+        logger.warning("Could not load GW baselines %s: %s", path, e)
+        return {}
+
+
+def save_baselines(baselines: Dict[str, Dict[str, float]], path: Optional[str]) -> None:
+    """Merge and atomically persist well baselines to JSON."""
+    if not path or not baselines:
+        return
+    import json
+    import tempfile
+    merged = load_baselines(path)
+    merged.update(baselines)
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(path)), suffix='.tmp')
+    try:
+        with os.fdopen(fd, 'w') as f:
+            json.dump(merged, f, indent=2, sort_keys=True)
+        os.replace(tmp, path)
+    except Exception:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+
+
+def fit_well_baselines(well_df: pd.DataFrame,
+                       fit_end_date=None,
+                       min_samples: int = 10) -> Dict[str, Dict[str, float]]:
+    """
+    Compute robust `(median, iqr/1.349)` depth baselines per monitoring well.
+    When `fit_end_date` is provided, fits strictly on rows `<= fit_end_date`
+    (falling back to the well's full series only when fewer than `min_samples`
+    observations exist before the cutoff) so val/test years cannot leak into
+    training anomalies.
+    """
+    stats: Dict[str, Dict[str, float]] = {}
+    if well_df is None or well_df.empty:
+        return stats
+    cutoff = pd.Timestamp(fit_end_date).normalize() if fit_end_date is not None else None
+    for sno, grp in well_df.groupby('site_no'):
+        sub = grp
+        if cutoff is not None and 'Date' in grp.columns:
+            early = grp[pd.to_datetime(grp['Date']) <= cutoff]
+            if len(pd.to_numeric(early['depth_ft'], errors='coerce').dropna()) >= min_samples:
+                sub = early
+        d = pd.to_numeric(sub['depth_ft'], errors='coerce').dropna()
+        if len(d) < min_samples:
+            continue
+        med = float(np.median(d))
+        q75, q25 = np.percentile(d, [75, 25])
+        scale = max(float(q75 - q25) / 1.349, 0.5)
+        stats[str(sno)] = {'median': med, 'scale': scale}
+    return stats
+
+
+def standardize_well_anomalies(
+    well_df: pd.DataFrame,
+    baseline_stats: Optional[Dict[str, Dict[str, float]]] = None,
+    fit_end_date=None,
+) -> pd.DataFrame:
     """
     Convert per-well depth-to-water (ft below surface) into a robust basin
     groundwater storage anomaly (`gw_storage_index`):
       - Higher depth = deeper water table = LOWER groundwater storage, so we negate.
       - Robustly standardize each well by `(median - depth) / max(iqr / 1.349, 0.5)`
         clipped to [-4, 4], then average across available wells per day.
+      - When `baseline_stats` provides a fixed `{site_no: {'median', 'scale'}}`
+        entry for a well (e.g. from training or feature-store cache), uses that
+        fixed multi-year baseline instead of self-normalizing short windows
+        (preventing live inference / incremental refreshes from erasing
+        multi-year droughts). When absent, fits baselines causally up to
+        `fit_end_date` (when provided) or over the supplied well series.
     """
     if well_df is None or well_df.empty:
         return _empty()
+    fitted = fit_well_baselines(well_df, fit_end_date=fit_end_date)
     parts = []
-    for _, grp in well_df.groupby('site_no'):
-        d = pd.to_numeric(grp['depth_ft'], errors='coerce').dropna()
-        if len(d) < 10:
-            continue
-        med = float(np.median(d))
-        q75, q25 = np.percentile(d, [75, 25])
-        scale = max(float(q75 - q25) / 1.349, 0.5)
+    for sno, grp in well_df.groupby('site_no'):
+        sno_s = str(sno)
+        fixed = (baseline_stats or {}).get(sno_s)
+        if fixed and 'median' in fixed and 'scale' in fixed:
+            med = float(fixed['median'])
+            scale = max(float(fixed['scale']), 0.5)
+            d = pd.to_numeric(grp['depth_ft'], errors='coerce')
+            if not d.notna().any():
+                continue
+        else:
+            st = fitted.get(sno_s)
+            if st is None:
+                continue
+            med, scale = st['median'], st['scale']
         anom = np.clip((med - grp['depth_ft'].to_numpy(dtype=float)) / scale, -4.0, 4.0)
         parts.append(pd.DataFrame({'Date': grp['Date'].to_numpy(), 'gw_storage_index': anom}))
     if not parts:
@@ -231,29 +335,8 @@ def standardize_well_anomalies(well_df: pd.DataFrame) -> pd.DataFrame:
     return daily.sort_values('Date').reset_index(drop=True)
 
 
-def get_groundwater_anomaly(
-    huc_id: Optional[str],
-    start_date,
-    end_date,
-    lat: Optional[float] = None,
-    lon: Optional[float] = None,
-) -> pd.DataFrame:
-    """
-    Public API: daily `[Date, gw_storage_index]` groundwater anomaly for `huc_id`
-    (with optional `(lat, lon)` regional `bBox` fallback) over `[start_date, end_date]`.
-    Returns empty cleanly if disabled or no wells.
-    """
-    if _disabled():
-        logger.info("OPENFLOW_DISABLE_GROUNDWATER set -- skipping USGS groundwater wells")
-        return _empty()
-    wells = find_basin_wells(
-        huc_id, lat=lat, lon=lon, start_date=start_date, end_date=end_date,
-    )
-    if not wells:
-        return _empty()
+def _fetch_well_dv_frames(wells: List[str], start_dt: datetime, end_dt: datetime) -> pd.DataFrame:
     frames = []
-    start_dt = pd.Timestamp(start_date).to_pydatetime()
-    end_dt = pd.Timestamp(end_date).to_pydatetime()
     for cs, ce in data_utils.date_chunks(start_dt, end_dt, GW_CHUNK_DAYS):
         resp = data_utils.request_with_retry(
             USGS_DV_URL,
@@ -273,7 +356,83 @@ def get_groundwater_anomaly(
         parsed = parse_gw_dv_rdb(resp.text)
         if not parsed.empty:
             frames.append(parsed)
-    if not frames:
+    return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(columns=['Date', 'site_no', 'depth_ft'])
+
+
+def get_groundwater_anomaly(
+    huc_id: Optional[str],
+    start_date,
+    end_date,
+    lat: Optional[float] = None,
+    lon: Optional[float] = None,
+    *,
+    baseline_stats: Optional[Dict[str, Dict[str, float]]] = None,
+    fit_end_date=None,
+    baselines_path: Optional[str] = None,
+    fetch_long_baseline: bool = False,
+) -> pd.DataFrame:
+    """
+    Public API: daily `[Date, gw_storage_index]` groundwater anomaly for `huc_id`
+    (with optional `(lat, lon)` regional `bBox` fallback) over `[start_date, end_date]`.
+    Returns empty cleanly if disabled or no wells.
+
+    Baseline handling (prevents val/test leakage and short-window drought erasure):
+      - Reuses fixed well `(median, scale)` from `baseline_stats` (or
+        `baselines_path` / `OPENFLOW_GW_BASELINES_PATH`) whenever present.
+      - On multi-year builds (>= 365 days) without explicit `fit_end_date`, fits
+        new well baselines on the leading 70% of the span (matching the
+        chronological train split) and records them into `baselines_path` and
+        the in-process baseline registry.
+      - On short live-inference spans (< 365 days) with `fetch_long_baseline=True`
+        and uncached wells, pulls a 10-year DV reference window for those wells
+        so drought anomalies stay on the true multi-year scale.
+    """
+    if _disabled():
+        logger.info("OPENFLOW_DISABLE_GROUNDWATER set -- skipping USGS groundwater wells")
         return _empty()
-    all_wells = pd.concat(frames, ignore_index=True)
-    return standardize_well_anomalies(all_wells)
+    wells = find_basin_wells(
+        huc_id, lat=lat, lon=lon, start_date=start_date, end_date=end_date,
+    )
+    if not wells:
+        return _empty()
+    start_ts = pd.Timestamp(start_date).normalize()
+    end_ts = pd.Timestamp(end_date).normalize()
+    all_wells = _fetch_well_dv_frames(wells, start_ts.to_pydatetime(), end_ts.to_pydatetime())
+    if all_wells.empty:
+        return _empty()
+
+    bpath = baselines_path or os.getenv('OPENFLOW_GW_BASELINES_PATH', '').strip() or None
+    stats: Dict[str, Dict[str, float]] = {}
+    if bpath:
+        stats.update(load_baselines(bpath))
+    if baseline_stats:
+        stats.update(baseline_stats)
+
+    span_days = int((end_ts - start_ts).days)
+    missing_wells = [str(w) for w in all_wells['site_no'].unique() if str(w) not in stats]
+    if missing_wells:
+        if fetch_long_baseline and span_days < 365:
+            ref_start = (end_ts - pd.Timedelta(days=10 * 365)).to_pydatetime()
+            ref_df = _fetch_well_dv_frames(missing_wells, ref_start, end_ts.to_pydatetime())
+            if not ref_df.empty:
+                stats.update(fit_well_baselines(ref_df))
+        eff_fit_end = fit_end_date
+        if eff_fit_end is None and span_days >= 365:
+            eff_fit_end = start_ts + pd.Timedelta(days=int(span_days * 0.70))
+        newly_fitted = fit_well_baselines(
+            all_wells[all_wells['site_no'].astype(str).isin(missing_wells)],
+            fit_end_date=eff_fit_end,
+        )
+        if newly_fitted:
+            stats.update(newly_fitted)
+            # Only persist multi-year baselines to disk / process registry so a
+            # short window never overwrites a long-term baseline.
+            if span_days >= 365 or fetch_long_baseline:
+                _BASELINE_REGISTRY.update(newly_fitted)
+                if bpath:
+                    try:
+                        save_baselines(newly_fitted, bpath)
+                    except OSError as e:
+                        logger.warning("Failed saving GW baselines to %s: %s", bpath, e)
+
+    return standardize_well_anomalies(all_wells, baseline_stats=stats, fit_end_date=fit_end_date)

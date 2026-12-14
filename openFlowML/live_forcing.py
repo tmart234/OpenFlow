@@ -167,7 +167,8 @@ def _lookup(table: pd.DataFrame) -> Dict[Tuple[str, pd.Timestamp, int], Dict[str
 
 
 def archived_inputs(samples: Sequence, x: dict, scalers: dict, table: pd.DataFrame,
-                    leads: int = 7) -> Tuple[dict, np.ndarray]:
+                    leads: int = 7,
+                    decoder_features: Optional[Sequence[str]] = None) -> Tuple[dict, np.ndarray]:
     """
     Copy of the stacked inputs `x` with the decoder weather on lead days
     1..leads replaced by the archived forecasts, and a boolean mask of the
@@ -176,8 +177,15 @@ def archived_inputs(samples: Sequence, x: dict, scalers: dict, table: pd.DataFra
     zones the station has.
     """
     from data import basin_zones
-    feats = windowing.DECODER_FEATURES
-    known_col = feats.index('basin_precip_known')
+    feats = list(decoder_features) if decoder_features is not None else list(windowing.DECODER_FEATURES)
+    dec_dim = x['decoder_input'].shape[-1]
+    if len(feats) != dec_dim:
+        raise ValueError(f"live_forcing.archived_inputs: decoder_features len ({len(feats)}) != decoder_input dim ({dec_dim})")
+    enc_days = int(x['encoder_input'].shape[1]) if len(samples) else windowing.ENCODER_DAYS
+    known_col = feats.index('basin_precip_known') if 'basin_precip_known' in feats else None
+    fc_flag_col = feats.index('forcing_is_forecast') if 'forcing_is_forecast' in feats else None
+    point_cols = [c for c in POINT_COLUMNS if c in feats]
+    zone_cols_active = [c for c in ZONE_COLUMNS if c in feats] if known_col is not None else []
     zones = basin_zones.load_zones()
     look = _lookup(table)
     dec = np.array(x['decoder_input'], dtype='float32', copy=True)
@@ -185,8 +193,8 @@ def archived_inputs(samples: Sequence, x: dict, scalers: dict, table: pd.DataFra
     for i, s in enumerate(samples):
         cfg = zones.get(s.site_id) or {}
         have = {z for z, v in (cfg.get('zones') or {}).items() if v.get('area_km2', 0) > 0}
-        cols = POINT_COLUMNS + [c for c in ZONE_COLUMNS if c.split('_')[1] in have]
-        issue = s.anchor_date + pd.Timedelta(days=windowing.ENCODER_DAYS - 1)
+        cols = point_cols + [c for c in zone_cols_active if c.split('_')[1] in have]
+        issue = s.anchor_date + pd.Timedelta(days=enc_days - 1)
         new = {}
         for k in range(1, leads + 1):
             v = look.get((s.site_id, issue + pd.Timedelta(days=k), k))
@@ -196,10 +204,9 @@ def archived_inputs(samples: Sequence, x: dict, scalers: dict, table: pd.DataFra
             new[k] = v
         if not ok[i]:
             continue
-        fc_flag_col = feats.index('forcing_is_forecast') if 'forcing_is_forecast' in feats else None
         for k, v in new.items():
             for c in cols:
-                if c in ZONE_COLUMNS and dec[i, k - 1, known_col] < 0.5:
+                if c in ZONE_COLUMNS and (known_col is None or dec[i, k - 1, known_col] < 0.5):
                     continue
                 dec[i, k - 1, feats.index(c)] = _scale(v[c], scalers[c])
             if fc_flag_col is not None:
@@ -209,7 +216,10 @@ def archived_inputs(samples: Sequence, x: dict, scalers: dict, table: pd.DataFra
     return out, ok
 
 
-def score(model, samples: Sequence, scalers: dict, table: pd.DataFrame, leads: int = 7) -> Optional[dict]:
+def score(model, samples: Sequence, scalers: dict, table: pd.DataFrame, leads: int = 7,
+          encoder_features: Optional[Sequence[str]] = None,
+          decoder_features: Optional[Sequence[str]] = None,
+          station_areas_km2: Optional[Dict[str, float]] = None) -> Optional[dict]:
     """
     Median absolute % error of the daily maximum on lead days 1..leads, on the
     windows with a complete archive: the model with perfect forcing, the model
@@ -222,14 +232,21 @@ def score(model, samples: Sequence, scalers: dict, table: pd.DataFrame, leads: i
         return pred['persistence_plus_delta'] if isinstance(pred, dict) else pred
     samples = list(samples)
     x, _ = windowing.stack(samples)
-    live_x, ok = archived_inputs(samples, x, scalers, table, leads)
+    live_x, ok = archived_inputs(samples, x, scalers, table, leads,
+                                 decoder_features=decoder_features)
     if not ok.any():
         return None
     sub = [s for s, keep in zip(samples, ok) if keep]
     xs = {k: v[ok] for k, v in x.items()}
     ls = {k: v[ok] for k, v in live_x.items()}
-    perfect = evaluate.forecasts(sub, point(model.predict(xs, verbose=0, batch_size=512)), scalers)
-    live = evaluate.forecasts(sub, point(model.predict(ls, verbose=0, batch_size=512)), scalers)
+    perfect = evaluate.forecasts(
+        sub, point(model.predict(xs, verbose=0, batch_size=512)), scalers,
+        station_areas_km2=station_areas_km2,
+        encoder_features=encoder_features, decoder_features=decoder_features)
+    live = evaluate.forecasts(
+        sub, point(model.predict(ls, verbose=0, batch_size=512)), scalers,
+        station_areas_km2=station_areas_km2,
+        encoder_features=encoder_features, decoder_features=decoder_features)
 
     def med(fc, key, mask=None):
         m = slice(None) if mask is None else mask
@@ -283,18 +300,33 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
     import ml_inference
     art = ml_inference.load_artifacts(args.model_dir, with_model=True)
+    tc = art['training_config']
     data = pd.read_csv(os.path.join(args.data_dir, 'openFlowML', 'normalized_data.csv'), parse_dates=['Date'])
-    samples = windowing.build_windows_for_config(data, art['training_config'], art['scalers'])
+    static_vectors = None
+    if tc.get('static_features'):
+        from data import build_station_attributes as bsa
+        static_vectors = bsa.build_static_vectors(
+            data['site_id'].unique(), art.get('station_attributes'),
+            tc.get('static_scalers'), tc['static_features'])
+    enc_days = int(tc.get('encoder_days', windowing.ENCODER_DAYS))
+    dec_days = int(tc.get('decoder_days', windowing.DECODER_DAYS))
+    samples = windowing.build_windows_for_config(
+        data, tc, art['scalers'], static_vectors=static_vectors)
     if args.start:
         start = pd.Timestamp(args.start)
         samples = [s for s in samples
-                   if s.anchor_date + pd.Timedelta(days=windowing.ENCODER_DAYS - 1) >= start]
+                   if s.anchor_date + pd.Timedelta(days=enc_days - 1) >= start]
     else:
-        samples = windowing.chronological_split(samples, 0.15, 0.15, windowing.DECODER_DAYS).test
-    first = min(s.anchor_date for s in samples) + pd.Timedelta(days=windowing.ENCODER_DAYS)
-    last = max(s.anchor_date for s in samples) + pd.Timedelta(days=windowing.ENCODER_DAYS + 7)
+        samples = windowing.chronological_split(samples, 0.15, 0.15, dec_days).test
+    first = min(s.anchor_date for s in samples) + pd.Timedelta(days=enc_days)
+    last = max(s.anchor_date for s in samples) + pd.Timedelta(days=enc_days + 7)
     table = fetch_table(sorted({s.site_id for s in samples}), first, last, args.cache)
-    result = score(art['model'], samples, art['scalers'], table)
+    areas = tc.get('station_areas_km2') if tc.get('flow_units') == 'mm_day' else None
+    result = score(
+        art['model'], samples, art['scalers'], table,
+        encoder_features=tc.get('encoder_features'),
+        decoder_features=tc.get('decoder_features'),
+        station_areas_km2=areas)
     if result is None:
         print('No window has a complete forecast archive.')
         return 1

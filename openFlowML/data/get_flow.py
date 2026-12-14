@@ -259,26 +259,33 @@ def _fetch_dv_daily_minmax(flow_site_id, start_date, end_date):
     return records
 
 
-def get_daily_flow_data(flow_site_id, start_date, end_date, source_override=None):
+def get_daily_flow_data(flow_site_id, start_date, end_date, source_override=None,
+                        prefer_dv: bool = False):
     """
     Fetch USGS daily Min/Max discharge as DataFrame[Date, Min Flow, Max Flow].
 
-    For multi-year spans (> DV_FAST_SPAN_DAYS) or OPENFLOW_FLOW_SOURCE=dv, queries
-    the fast USGS Daily Values archive (`statCd=00001,00002,00003`) in 10-year
-    chunks (~30x faster than 15-min IV and reaches pre-2007 records), tops up
-    trailing provisional days from IV, and falls back to IV if DV is empty.
-    For short windows (<= 90 days) or OPENFLOW_FLOW_SOURCE=iv, queries IV directly.
+    For multi-year spans (> DV_FAST_SPAN_DAYS), `prefer_dv=True`, or
+    OPENFLOW_FLOW_SOURCE=dv, queries the fast USGS Daily Values archive
+    (`statCd=00001,00002,00003`) in 10-year chunks (~30x faster than 15-min IV
+    and reaches pre-2007 records), tops up trailing provisional days from IV
+    (using daily mean when the gauge's DV record only publishes 00003 mean so
+    Min/Max stay seamless across the DV->IV boundary), and falls back to IV if
+    DV is empty. For short windows (<= 90 days) without `prefer_dv` or when
+    OPENFLOW_FLOW_SOURCE=iv, queries IV directly.
     """
     src = flow_source(source_override)
     span_days = int((pd.Timestamp(end_date).normalize() - pd.Timestamp(start_date).normalize()).days)
-    use_dv = (src == 'dv') or (src == 'auto' and span_days > DV_FAST_SPAN_DAYS)
+    use_dv = (src == 'dv') or (src == 'auto' and (prefer_dv or span_days > DV_FAST_SPAN_DAYS))
 
     if use_dv:
         dv_records = _fetch_dv_daily_minmax(flow_site_id, start_date, end_date)
         if dv_records:
             df = pd.DataFrame(dv_records, columns=['Date', 'Min Flow', 'Max Flow'])
             daily = (df.groupby('Date', as_index=False)
-                     .agg({'Min Flow': 'min', 'Max Flow': 'max'}))
+                     .agg({'Min Flow': 'min', 'Max Flow': 'max'})
+                     .sort_values('Date').reset_index(drop=True))
+            recent_dv = daily.tail(30)
+            has_true_minmax = bool((recent_dv['Max Flow'] > recent_dv['Min Flow'] + 1e-6).any())
             last_dv = pd.Timestamp(daily['Date'].max()).normalize()
             end_ts = pd.Timestamp(end_date).normalize()
             gap_days = int((end_ts - last_dv).days)
@@ -286,9 +293,14 @@ def get_daily_flow_data(flow_site_id, start_date, end_date, source_override=None
                 tail_start = (last_dv + pd.Timedelta(days=1)).to_pydatetime()
                 iv_tail = _fetch_iv_records(flow_site_id, tail_start, end_date)
                 if iv_tail:
-                    tail_df = (pd.DataFrame(iv_tail, columns=['Date', 'flow'])
-                               .groupby('Date')['flow'].agg(['min', 'max']).reset_index())
-                    tail_df.columns = ['Date', 'Min Flow', 'Max Flow']
+                    iv_grp = pd.DataFrame(iv_tail, columns=['Date', 'flow']).groupby('Date')['flow']
+                    if has_true_minmax:
+                        tail_df = iv_grp.agg(['min', 'max']).reset_index()
+                        tail_df.columns = ['Date', 'Min Flow', 'Max Flow']
+                    else:
+                        tail_df = iv_grp.mean().reset_index()
+                        tail_df.columns = ['Date', 'Min Flow']
+                        tail_df['Max Flow'] = tail_df['Min Flow']
                     tail_df = tail_df[tail_df['Date'] > daily['Date'].max()]
                     if not tail_df.empty:
                         daily = pd.concat([daily, tail_df], ignore_index=True)

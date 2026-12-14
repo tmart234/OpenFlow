@@ -308,6 +308,57 @@ def zone_means(cfg: dict, lon2d: np.ndarray, lat2d: np.ndarray, field: np.ndarra
     return out
 
 
+def gridmet_zone_and_point_daily(cfg: dict, lat: float, lon: float,
+                                 start, end) -> Tuple[pd.DataFrame, pd.DataFrame]:
+    """
+    Fetch `pr`, `tmmn`, and `tmmx` from gridMET ONCE over the union of `cfg`'s
+    basin bounding box and the gauge coordinate `(lat, lon)`, returning both:
+      1. `zone_df`: daily zone rain/snow + tmean (same format as `gridmet_zone_daily`)
+      2. `point_df`: DataFrame[Date, TMIN, TMAX, precipitation] at the nearest
+         gridMET cell to `(lat, lon)` in training units (same as `gridmet_point_weather`).
+    Cuts gridMET THREDDS requests in half for mapped basins.
+    """
+    south, north, west, east = basin_zones.bbox(cfg)
+    pad = 0.05
+    south = min(float(south), float(lat) - pad)
+    north = max(float(north), float(lat) + pad)
+    west = min(float(west), float(lon) - pad)
+    east = max(float(east), float(lon) + pad)
+
+    d1, la, lo, pr = _gridmet_subset('pr', south, north, west, east, start, end)
+    d2, _, _, tmn = _gridmet_subset('tmmn', south, north, west, east, start, end)
+    d3, _, _, tmx = _gridmet_subset('tmmx', south, north, west, east, start, end)
+    dates = d1.intersection(d2).intersection(d3).sort_values()
+    pr = pr[d1.get_indexer(dates)]
+    tmn = tmn[d2.get_indexer(dates)]
+    tmx = tmx[d3.get_indexer(dates)]
+
+    tmean = (tmn + tmx) / 2.0 - 273.15
+    rain = pr * basin_zones.liquid_fraction(tmean)
+    lon2d, lat2d = np.meshgrid(lo, la)
+    rain_m = zone_means(cfg, lon2d, lat2d, rain)
+    pr_m = zone_means(cfg, lon2d, lat2d, pr)
+    t_m = zone_means(cfg, lon2d, lat2d, tmean)
+    zone_df = pd.DataFrame(index=pd.DatetimeIndex(dates, name='Date'))
+    for z in basin_zones.ZONES:
+        zone_df[f'rain_{z}'] = rain_m[z]
+        zone_df[f'snow_{z}'] = np.maximum(pr_m[z] - rain_m[z], 0.0)
+    for a in AREAS:
+        zone_df[f'tmean_{a}'] = t_m[a]
+    zone_df['rain_ungauged'] = rain_m['ungauged']
+    zone_df['precip_ungauged'] = pr_m['ungauged']
+
+    iy = int(np.argmin(np.abs(la - float(lat))))
+    ix = int(np.argmin(np.abs(lo - float(lon))))
+    point_df = pd.DataFrame({
+        'Date': pd.DatetimeIndex(dates, name='Date'),
+        'TMIN': (tmn[:, iy, ix] - 273.15) * 10.0,
+        'TMAX': (tmx[:, iy, ix] - 273.15) * 10.0,
+        'precipitation': pr[:, iy, ix],
+    })
+    return zone_df, point_df
+
+
 def gridmet_zone_daily(cfg: dict, start, end) -> pd.DataFrame:
     """
     Daily zone rain / snow (mm water equivalent) from gridMET, plus

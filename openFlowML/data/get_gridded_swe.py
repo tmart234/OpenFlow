@@ -277,7 +277,8 @@ def assemble_band_swe(band_series: Dict[str, pd.Series]) -> pd.DataFrame:
 
 
 def get_gridded_swe(site_id: str, lat: float, lon: float, start_date, end_date,
-                    zones: Optional[dict] = None, tz: str = 'America/Denver') -> pd.DataFrame:
+                    zones: Optional[dict] = None, tz: str = 'America/Denver',
+                    precomputed_by_coord: Optional[Dict[Tuple[float, float], pd.Series]] = None) -> pd.DataFrame:
     """Public API: daily elevation-band SWE + daily melt rate for `site_id`."""
     if _disabled():
         logger.info("OPENFLOW_DISABLE_GRIDDED_SWE set -- skipping elevation-band SWE for %s", site_id)
@@ -288,7 +289,15 @@ def get_gridded_swe(site_id: str, lat: float, lon: float, start_date, end_date,
     # Deduplicate identical coordinates so we never fetch the same point twice.
     band_keys = {band: (round(coord[0], 4), round(coord[1], 4)) for band, coord in pts.items()}
     unique_coords = list(dict.fromkeys(band_keys.values()))
-    by_coord = _fetch_points_swe(unique_coords, start, end, tz=tz)
+    by_coord: Dict[Tuple[float, float], pd.Series] = {}
+    if precomputed_by_coord:
+        for key in unique_coords:
+            s = precomputed_by_coord.get(key)
+            if s is not None and len(s):
+                by_coord[key] = s
+    missing_coords = [c for c in unique_coords if c not in by_coord]
+    if missing_coords:
+        by_coord.update(_fetch_points_swe(missing_coords, start, end, tz=tz))
     band_series = {band: by_coord.get(key, pd.Series(dtype=float)) for band, key in band_keys.items()}
     df = assemble_band_swe(band_series)
     if df.empty:

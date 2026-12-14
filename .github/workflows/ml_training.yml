@@ -220,12 +220,17 @@ jobs:
       if: needs.resolve-config.outputs.runner == 'self-hosted-gpu'
       run: |
         VENV="${OPENFLOW_GPU_VENV:-$HOME/.venv_openflow_gpu}"
+        REQ_HASH=$(sha256sum openFlowML/requirements-gpu.txt openFlowML/constraints-train.txt | sha256sum | awk '{print $1}')
         if [ ! -x "$VENV/bin/python" ]; then
           PY_BIN=$(command -v python3.11 || command -v python3.10 || command -v python3)
           echo "Creating GPU virtualenv at $VENV with $PY_BIN"
           "$PY_BIN" -m venv "$VENV"
           "$VENV/bin/pip" install --upgrade pip
+        fi
+        if [ ! -f "$VENV/.requirements.sha256" ] || [ "$(cat "$VENV/.requirements.sha256")" != "$REQ_HASH" ]; then
+          echo "Syncing GPU virtualenv dependencies ($REQ_HASH)"
           "$VENV/bin/pip" install -r openFlowML/requirements-gpu.txt -c openFlowML/constraints-train.txt
+          echo "$REQ_HASH" > "$VENV/.requirements.sha256"
         fi
         echo "$VENV/bin" >> "$GITHUB_PATH"
         NV_LIBS=$("$VENV/bin/python" -c "import glob, os, site; dirs = []; [dirs.extend(glob.glob(os.path.join(sp, 'nvidia', '*', 'lib'))) for sp in site.getsitepackages()]; print(':'.join(sorted(set(d for d in dirs if os.path.isdir(d)))))")
