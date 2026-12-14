@@ -1,0 +1,522 @@
+{
+  "site_id": "USGS:09315000",
+  "name": "Green River at Green River, UT",
+  "reach": "Green River through Desolation and Gray Canyons (Sand Wash to Swasey's)",
+  "nws_lid": "GRVU1",
+  "usgs_id": "09315000",
+  "timezone": "America/Denver",
+  "mode": "routing",
+  "generated_utc": "2026-12-14T05:15:06Z",
+  "latest_observation": {
+    "time_utc": "2026-12-14T03:00:00+00:00",
+    "time_local": "2026-12-13T20:00:00-07:00",
+    "cfs": 3390.0
+  },
+  "peak": {
+    "time_utc": "2026-12-15T18:00:00+00:00",
+    "time_local": "2026-12-15T11:00:00-07:00",
+    "cfs": 3840,
+    "ahead": true,
+    "end_cfs": 3641,
+    "band_low_cfs": 3431,
+    "band_high_cfs": 4110
+  },
+  "daily": [
+    {
+      "date": "2026-12-13",
+      "min_cfs": 3389,
+      "mean_cfs": 3394,
+      "max_cfs": 3402,
+      "band_low_cfs": 3370,
+      "band_high_cfs": 3467
+    },
+    {
+      "date": "2026-12-14",
+      "min_cfs": 3417,
+      "mean_cfs": 3568,
+      "max_cfs": 3734,
+      "band_low_cfs": 3249,
+      "band_high_cfs": 4066
+    },
+    {
+      "date": "2026-12-15",
+      "min_cfs": 3682,
+      "mean_cfs": 3786,
+      "max_cfs": 3840,
+      "band_low_cfs": 3331,
+      "band_high_cfs": 4110
+    },
+    {
+      "date": "2026-12-16",
+      "min_cfs": 3658,
+      "mean_cfs": 3710,
+      "max_cfs": 3736,
+      "band_low_cfs": 3430,
+      "band_high_cfs": 4096
+    },
+    {
+      "date": "2026-12-17",
+      "min_cfs": 3646,
+      "mean_cfs": 3687,
+      "max_cfs": 3715,
+      "band_low_cfs": 3418,
+      "band_high_cfs": 3964
+    },
+    {
+      "date": "2026-12-18",
+      "min_cfs": 3641,
+      "mean_cfs": 3679,
+      "max_cfs": 3709,
+      "band_low_cfs": 3404,
+      "band_high_cfs": 3952
+    },
+    {
+      "date": "2026-12-19",
+      "min_cfs": 3636,
+      "mean_cfs": 3674,
+      "max_cfs": 3703,
+      "band_low_cfs": 3398,
+      "band_high_cfs": 3946
+    }
+  ],
+  "routing": {
+    "mode": "registry-default",
+    "calibration_days": 28,
+    "fits": [
+      {
+        "lags_hours": [
+          48,
+          42,
+          12
+        ],
+        "k_hours": [
+          24.0,
+          24.0,
+          48.0
+        ],
+        "coefs": [
+          1.0,
+          1.0,
+          0.03
+        ],
+        "intercept": 623.6333085614845,
+        "rmse": 224.4222203558623,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          48,
+          42,
+          12
+        ],
+        "k_hours": [
+          24.0,
+          24.0,
+          48.0
+        ],
+        "coefs": [
+          0.8,
+          0.8,
+          0.03
+        ],
+        "intercept": 1232.680460772463,
+        "rmse": 235.75071086559302,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          48,
+          42,
+          12
+        ],
+        "k_hours": [
+          24.0,
+          24.0,
+          48.0
+        ],
+        "coefs": [
+          1.2,
+          1.2,
+          0.03
+        ],
+        "intercept": 14.586156350505732,
+        "rmse": 214.05625494838262,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          36,
+          30,
+          12
+        ],
+        "k_hours": [
+          24.0,
+          24.0,
+          48.0
+        ],
+        "coefs": [
+          1.0,
+          1.0,
+          0.03
+        ],
+        "intercept": 634.0698974988259,
+        "rmse": 219.5336074825791,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          36,
+          30,
+          12
+        ],
+        "k_hours": [
+          24.0,
+          24.0,
+          48.0
+        ],
+        "coefs": [
+          0.8,
+          0.8,
+          0.03
+        ],
+        "intercept": 1241.0297319223364,
+        "rmse": 231.62006513051566,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          36,
+          30,
+          12
+        ],
+        "k_hours": [
+          24.0,
+          24.0,
+          48.0
+        ],
+        "coefs": [
+          1.2,
+          1.2,
+          0.03
+        ],
+        "intercept": 27.110063075315523,
+        "rmse": 208.58357393630703,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          60,
+          54,
+          12
+        ],
+        "k_hours": [
+          24.0,
+          24.0,
+          48.0
+        ],
+        "coefs": [
+          1.0,
+          1.0,
+          0.03
+        ],
+        "intercept": 612.630082651059,
+        "rmse": 233.98504866404036,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          60,
+          54,
+          12
+        ],
+        "k_hours": [
+          24.0,
+          24.0,
+          48.0
+        ],
+        "coefs": [
+          0.8,
+          0.8,
+          0.03
+        ],
+        "intercept": 1223.8778800441228,
+        "rmse": 243.41167342380248,
+        "source": "default",
+        "timing_mae_hours": null
+      },
+      {
+        "lags_hours": [
+          60,
+          54,
+          12
+        ],
+        "k_hours": [
+          24.0,
+          24.0,
+          48.0
+        ],
+        "coefs": [
+          1.2,
+          1.2,
+          0.03
+        ],
+        "intercept": 1.3822852579952496,
+        "rmse": 225.46534251580937,
+        "source": "default",
+        "timing_mae_hours": null
+      }
+    ],
+    "routed_from": "upstream"
+  },
+  "anchor": null,
+  "routing_anchor": null,
+  "tributaries": [],
+  "nws_forecast_end_utc": null,
+  "upstream": [
+    {
+      "name": "Green River near Jensen, UT",
+      "nws_lid": "JESU1",
+      "latest_time_utc": "2026-12-14T04:00:00+00:00",
+      "latest_cfs": 2466.6666666666665,
+      "forecast_issued_utc": "2026-12-13T15:54:00+00:00",
+      "latest_stage_ft": 2.9933333333333336,
+      "forecast_peak_cfs": 2950.0,
+      "forecast_peak_time_utc": "2026-12-14T08:00:00+00:00",
+      "forecast_end_utc": "2026-12-20T12:00:00+00:00"
+    },
+    {
+      "name": "White River near Watson, UT",
+      "nws_lid": "WATU1",
+      "latest_time_utc": "2026-12-14T03:00:00+00:00",
+      "latest_cfs": 559.0,
+      "forecast_issued_utc": "2026-12-13T15:40:00+00:00",
+      "latest_stage_ft": 2.62,
+      "forecast_peak_cfs": 293.0,
+      "forecast_peak_time_utc": "2026-12-13T13:00:00+00:00",
+      "forecast_end_utc": "2026-12-20T12:00:00+00:00"
+    }
+  ],
+  "context_gauges": [],
+  "nws_official_forecast_issued_utc": "2026-12-13T15:54:00+00:00",
+  "flood_thresholds_cfs": {
+    "action": 32209.0,
+    "minor": 37001.0,
+    "moderate": 46935.0,
+    "major": 52077.0
+  },
+  "basin_rain": {
+    "zone_totals_mm": {
+      "past": {
+        "rain_local": 0.0,
+        "rain_mid": 0.0,
+        "rain_far": 0.0,
+        "snow_local": 0.3,
+        "snow_mid": 0.8,
+        "snow_far": 4.0
+      },
+      "next": {
+        "rain_local": 0.0,
+        "rain_mid": 0.0,
+        "rain_far": 0.0,
+        "snow_local": 0.0,
+        "snow_mid": 0.0,
+        "snow_far": 1.9
+      },
+      "past_through": "2026-12-12"
+    },
+    "ungauged_area_km2": 25239.1,
+    "ungauged_rain_mm": {
+      "calibration_window": 15.4,
+      "past_7_days": 0.0,
+      "forecast": 0.0
+    },
+    "sources": [
+      "gridmet",
+      "hourly-disagg",
+      "nws"
+    ],
+    "missing_hours": 21,
+    "rain_term": "default",
+    "abstraction_mm": 3.01,
+    "soil_moisture": 0.2576,
+    "runoff_ratio": 0.03
+  },
+  "ml": {
+    "version": "model-225",
+    "anchor": "2026-12-13",
+    "today": "2026-12-13",
+    "station_idx": 0,
+    "basin_idx": 0,
+    "trained_station": false,
+    "bridged_weather_days": [
+      "2026-12-13"
+    ],
+    "weather_forecast_days": 14,
+    "upstream_known_days": 0,
+    "flow_units": "cfs",
+    "area_km2": null,
+    "verified": null,
+    "daily": [
+      {
+        "date": "2026-12-14",
+        "min_cfs": 3154,
+        "max_cfs": 3294,
+        "min_q05_cfs": 2904,
+        "min_q25_cfs": 3076,
+        "min_q75_cfs": 3231,
+        "min_q95_cfs": 3398,
+        "max_q05_cfs": 3045,
+        "max_q25_cfs": 3221,
+        "max_q75_cfs": 3365,
+        "max_q95_cfs": 3519
+      },
+      {
+        "date": "2026-12-15",
+        "min_cfs": 3079,
+        "max_cfs": 3191,
+        "min_q05_cfs": 2756,
+        "min_q25_cfs": 2982,
+        "min_q75_cfs": 3169,
+        "min_q95_cfs": 3352,
+        "max_q05_cfs": 2894,
+        "max_q25_cfs": 3109,
+        "max_q75_cfs": 3272,
+        "max_q95_cfs": 3438
+      },
+      {
+        "date": "2026-12-16",
+        "min_cfs": 3053,
+        "max_cfs": 3137,
+        "min_q05_cfs": 2676,
+        "min_q25_cfs": 2941,
+        "min_q75_cfs": 3158,
+        "min_q95_cfs": 3366,
+        "max_q05_cfs": 2793,
+        "max_q25_cfs": 3040,
+        "max_q75_cfs": 3232,
+        "max_q95_cfs": 3423
+      },
+      {
+        "date": "2026-12-17",
+        "min_cfs": 2970,
+        "max_cfs": 3042,
+        "min_q05_cfs": 2567,
+        "min_q25_cfs": 2851,
+        "min_q75_cfs": 3083,
+        "min_q95_cfs": 3296,
+        "max_q05_cfs": 2671,
+        "max_q25_cfs": 2937,
+        "max_q75_cfs": 3143,
+        "max_q95_cfs": 3337
+      },
+      {
+        "date": "2026-12-18",
+        "min_cfs": 2896,
+        "max_cfs": 2960,
+        "min_q05_cfs": 2468,
+        "min_q25_cfs": 2769,
+        "min_q75_cfs": 3016,
+        "min_q95_cfs": 3238,
+        "max_q05_cfs": 2557,
+        "max_q25_cfs": 2843,
+        "max_q75_cfs": 3070,
+        "max_q95_cfs": 3274
+      },
+      {
+        "date": "2026-12-19",
+        "min_cfs": 2835,
+        "max_cfs": 2880,
+        "min_q05_cfs": 2385,
+        "min_q25_cfs": 2700,
+        "min_q75_cfs": 2967,
+        "min_q95_cfs": 3202,
+        "max_q05_cfs": 2451,
+        "max_q25_cfs": 2754,
+        "max_q75_cfs": 3003,
+        "max_q95_cfs": 3220
+      }
+    ]
+  },
+  "fused": {
+    "tau_hours": 72.0,
+    "peak": {
+      "time_utc": "2026-12-15T10:00:00+00:00",
+      "time_local": "2026-12-15T03:00:00-07:00",
+      "cfs": 3574,
+      "ahead": true,
+      "end_cfs": 2948,
+      "band_low_cfs": 3064,
+      "band_high_cfs": 4015
+    },
+    "daily": [
+      {
+        "date": "2026-12-13",
+        "min_cfs": 3389,
+        "mean_cfs": 3393,
+        "max_cfs": 3400,
+        "band_low_cfs": 3365,
+        "band_high_cfs": 3465
+      },
+      {
+        "date": "2026-12-14",
+        "min_cfs": 3412,
+        "mean_cfs": 3491,
+        "max_cfs": 3549,
+        "band_low_cfs": 3117,
+        "band_high_cfs": 3970
+      },
+      {
+        "date": "2026-12-15",
+        "min_cfs": 3386,
+        "mean_cfs": 3501,
+        "max_cfs": 3574,
+        "band_low_cfs": 2986,
+        "band_high_cfs": 4015
+      },
+      {
+        "date": "2026-12-16",
+        "min_cfs": 3258,
+        "mean_cfs": 3335,
+        "max_cfs": 3384,
+        "band_low_cfs": 2830,
+        "band_high_cfs": 3844
+      },
+      {
+        "date": "2026-12-17",
+        "min_cfs": 3127,
+        "mean_cfs": 3197,
+        "max_cfs": 3253,
+        "band_low_cfs": 2673,
+        "band_high_cfs": 3687
+      },
+      {
+        "date": "2026-12-18",
+        "min_cfs": 3017,
+        "mean_cfs": 3075,
+        "max_cfs": 3123,
+        "band_low_cfs": 2542,
+        "band_high_cfs": 3563
+      },
+      {
+        "date": "2026-12-19",
+        "min_cfs": 2949,
+        "mean_cfs": 2978,
+        "max_cfs": 3014,
+        "band_low_cfs": 2470,
+        "band_high_cfs": 3460
+      }
+    ]
+  },
+  "files": {
+    "csv": "forecast_out/green-river-ut_forecast.csv",
+    "json": "forecast_out/green-river-ut_forecast.json",
+    "png": "forecast_out/green-river-ut_forecast.png"
+  }
+}

@@ -1,0 +1,304 @@
+{
+  "site_id": "USGS:09361500",
+  "name": "Animas River at Durango, CO",
+  "reach": "Animas River (Silverton / Baker's Bridge through Durango)",
+  "nws_lid": "DRGC2",
+  "usgs_id": "09361500",
+  "timezone": "America/Denver",
+  "mode": "nws",
+  "generated_utc": "2026-12-14T05:05:15Z",
+  "latest_observation": {
+    "time_utc": "2026-12-14T03:00:00+00:00",
+    "time_local": "2026-12-13T20:00:00-07:00",
+    "cfs": 441.0
+  },
+  "peak": {
+    "time_utc": "2026-12-14T04:00:00+00:00",
+    "time_local": "2026-12-13T21:00:00-07:00",
+    "cfs": 474,
+    "ahead": true,
+    "end_cfs": 390,
+    "band_low_cfs": null,
+    "band_high_cfs": null
+  },
+  "daily": [
+    {
+      "date": "2026-12-13",
+      "min_cfs": 441,
+      "mean_cfs": 466,
+      "max_cfs": 474,
+      "band_low_cfs": null,
+      "band_high_cfs": null
+    },
+    {
+      "date": "2026-12-14",
+      "min_cfs": 461,
+      "mean_cfs": 467,
+      "max_cfs": 474,
+      "band_low_cfs": null,
+      "band_high_cfs": null
+    },
+    {
+      "date": "2026-12-15",
+      "min_cfs": 441,
+      "mean_cfs": 451,
+      "max_cfs": 461,
+      "band_low_cfs": null,
+      "band_high_cfs": null
+    },
+    {
+      "date": "2026-12-16",
+      "min_cfs": 428,
+      "mean_cfs": 435,
+      "max_cfs": 441,
+      "band_low_cfs": null,
+      "band_high_cfs": null
+    },
+    {
+      "date": "2026-12-17",
+      "min_cfs": 415,
+      "mean_cfs": 421,
+      "max_cfs": 428,
+      "band_low_cfs": null,
+      "band_high_cfs": null
+    },
+    {
+      "date": "2026-12-18",
+      "min_cfs": 403,
+      "mean_cfs": 407,
+      "max_cfs": 415,
+      "band_low_cfs": null,
+      "band_high_cfs": null
+    },
+    {
+      "date": "2026-12-19",
+      "min_cfs": 390,
+      "mean_cfs": 392,
+      "max_cfs": 396,
+      "band_low_cfs": null,
+      "band_high_cfs": null
+    }
+  ],
+  "routing": null,
+  "anchor": null,
+  "routing_anchor": null,
+  "tributaries": [],
+  "nws_forecast_end_utc": "2026-12-20T12:00:00+00:00",
+  "upstream": [],
+  "context_gauges": [],
+  "nws_official_forecast_issued_utc": "2026-12-13T15:35:00+00:00",
+  "flood_thresholds_cfs": {
+    "action": 7080.0,
+    "minor": 9560.0,
+    "moderate": 12400.0,
+    "major": 16890.0
+  },
+  "basin_rain": {
+    "zone_totals_mm": {
+      "past": {
+        "rain_local": 0.0,
+        "rain_mid": 0.0,
+        "rain_far": 0.0,
+        "snow_local": 3.1,
+        "snow_mid": 0.0,
+        "snow_far": 0.0
+      },
+      "next": {
+        "rain_local": 0.0,
+        "rain_mid": 0.0,
+        "rain_far": 0.0,
+        "snow_local": 0.6,
+        "snow_mid": 0.0,
+        "snow_far": 0.0
+      },
+      "past_through": "2026-12-12"
+    },
+    "ungauged_area_km2": 1698.2,
+    "ungauged_rain_mm": {
+      "calibration_window": 3.6,
+      "past_7_days": 0.0,
+      "forecast": 0.0
+    },
+    "sources": [
+      "gridmet",
+      "hourly-disagg",
+      "nws"
+    ],
+    "missing_hours": 21,
+    "rain_term": "off",
+    "abstraction_mm": 2.14,
+    "soil_moisture": 0.265,
+    "runoff_ratio": null
+  },
+  "ml": {
+    "version": "model-225",
+    "anchor": "2026-12-13",
+    "today": "2026-12-13",
+    "station_idx": 0,
+    "basin_idx": 0,
+    "trained_station": false,
+    "bridged_weather_days": [
+      "2026-12-13"
+    ],
+    "weather_forecast_days": 14,
+    "upstream_known_days": 0,
+    "flow_units": "cfs",
+    "area_km2": null,
+    "verified": null,
+    "daily": [
+      {
+        "date": "2026-12-14",
+        "min_cfs": 420,
+        "max_cfs": 473,
+        "min_q05_cfs": 382,
+        "min_q25_cfs": 408,
+        "min_q75_cfs": 431,
+        "min_q95_cfs": 457,
+        "max_q05_cfs": 435,
+        "max_q25_cfs": 462,
+        "max_q75_cfs": 484,
+        "max_q95_cfs": 511
+      },
+      {
+        "date": "2026-12-15",
+        "min_cfs": 413,
+        "max_cfs": 468,
+        "min_q05_cfs": 360,
+        "min_q25_cfs": 398,
+        "min_q75_cfs": 427,
+        "min_q95_cfs": 459,
+        "max_q05_cfs": 420,
+        "max_q25_cfs": 453,
+        "max_q75_cfs": 481,
+        "max_q95_cfs": 513
+      },
+      {
+        "date": "2026-12-16",
+        "min_cfs": 415,
+        "max_cfs": 465,
+        "min_q05_cfs": 353,
+        "min_q25_cfs": 397,
+        "min_q75_cfs": 432,
+        "min_q95_cfs": 469,
+        "max_q05_cfs": 409,
+        "max_q25_cfs": 449,
+        "max_q75_cfs": 482,
+        "max_q95_cfs": 520
+      },
+      {
+        "date": "2026-12-17",
+        "min_cfs": 413,
+        "max_cfs": 464,
+        "min_q05_cfs": 348,
+        "min_q25_cfs": 394,
+        "min_q75_cfs": 432,
+        "min_q95_cfs": 471,
+        "max_q05_cfs": 403,
+        "max_q25_cfs": 445,
+        "max_q75_cfs": 481,
+        "max_q95_cfs": 522
+      },
+      {
+        "date": "2026-12-18",
+        "min_cfs": 412,
+        "max_cfs": 462,
+        "min_q05_cfs": 344,
+        "min_q25_cfs": 392,
+        "min_q75_cfs": 431,
+        "min_q95_cfs": 472,
+        "max_q05_cfs": 397,
+        "max_q25_cfs": 442,
+        "max_q75_cfs": 481,
+        "max_q95_cfs": 524
+      },
+      {
+        "date": "2026-12-19",
+        "min_cfs": 414,
+        "max_cfs": 464,
+        "min_q05_cfs": 344,
+        "min_q25_cfs": 393,
+        "min_q75_cfs": 435,
+        "min_q95_cfs": 478,
+        "max_q05_cfs": 395,
+        "max_q25_cfs": 443,
+        "max_q75_cfs": 485,
+        "max_q95_cfs": 531
+      }
+    ]
+  },
+  "fused": {
+    "tau_hours": 48.0,
+    "peak": {
+      "time_utc": "2026-12-14T04:00:00+00:00",
+      "time_local": "2026-12-13T21:00:00-07:00",
+      "cfs": 473,
+      "ahead": true,
+      "end_cfs": 437,
+      "band_low_cfs": 469,
+      "band_high_cfs": 501
+    },
+    "daily": [
+      {
+        "date": "2026-12-13",
+        "min_cfs": 441,
+        "mean_cfs": 465,
+        "max_cfs": 473,
+        "band_low_cfs": 441,
+        "band_high_cfs": 480
+      },
+      {
+        "date": "2026-12-14",
+        "min_cfs": 454,
+        "mean_cfs": 462,
+        "max_cfs": 471,
+        "band_low_cfs": 421,
+        "band_high_cfs": 486
+      },
+      {
+        "date": "2026-12-15",
+        "min_cfs": 440,
+        "mean_cfs": 446,
+        "max_cfs": 453,
+        "band_low_cfs": 395,
+        "band_high_cfs": 483
+      },
+      {
+        "date": "2026-12-16",
+        "min_cfs": 437,
+        "mean_cfs": 439,
+        "max_cfs": 440,
+        "band_low_cfs": 382,
+        "band_high_cfs": 487
+      },
+      {
+        "date": "2026-12-17",
+        "min_cfs": 435,
+        "mean_cfs": 436,
+        "max_cfs": 437,
+        "band_low_cfs": 373,
+        "band_high_cfs": 490
+      },
+      {
+        "date": "2026-12-18",
+        "min_cfs": 434,
+        "mean_cfs": 434,
+        "max_cfs": 435,
+        "band_low_cfs": 369,
+        "band_high_cfs": 496
+      },
+      {
+        "date": "2026-12-19",
+        "min_cfs": 434,
+        "mean_cfs": 436,
+        "max_cfs": 437,
+        "band_low_cfs": 368,
+        "band_high_cfs": 501
+      }
+    ]
+  },
+  "files": {
+    "csv": "forecast_out/animas_forecast.csv",
+    "json": "forecast_out/animas_forecast.json",
+    "png": "forecast_out/animas_forecast.png"
+  }
+}

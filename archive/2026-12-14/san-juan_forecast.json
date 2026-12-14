@@ -1,0 +1,137 @@
+{
+  "site_id": "USGS:09379500",
+  "name": "San Juan River near Bluff, UT",
+  "reach": "San Juan River (Sand Island / Bluff through Mexican Hat & Goosenecks)",
+  "nws_lid": "BFFU1",
+  "usgs_id": "09379500",
+  "timezone": "America/Denver",
+  "mode": "nws",
+  "generated_utc": "2026-12-14T05:30:46Z",
+  "latest_observation": {
+    "time_utc": "2026-12-14T04:00:00+00:00",
+    "time_local": "2026-12-13T21:00:00-07:00",
+    "cfs": 1506.6666666666667
+  },
+  "peak": {
+    "time_utc": "2026-12-16T13:00:00+00:00",
+    "time_local": "2026-12-16T06:00:00-07:00",
+    "cfs": 1610,
+    "ahead": true,
+    "end_cfs": 757,
+    "band_low_cfs": null,
+    "band_high_cfs": null
+  },
+  "daily": [
+    {
+      "date": "2026-12-13",
+      "min_cfs": 1360,
+      "mean_cfs": 1419,
+      "max_cfs": 1507,
+      "band_low_cfs": null,
+      "band_high_cfs": null
+    },
+    {
+      "date": "2026-12-14",
+      "min_cfs": 1350,
+      "mean_cfs": 1371,
+      "max_cfs": 1390,
+      "band_low_cfs": null,
+      "band_high_cfs": null
+    },
+    {
+      "date": "2026-12-15",
+      "min_cfs": 1390,
+      "mean_cfs": 1553,
+      "max_cfs": 1600,
+      "band_low_cfs": null,
+      "band_high_cfs": null
+    },
+    {
+      "date": "2026-12-16",
+      "min_cfs": 1400,
+      "mean_cfs": 1581,
+      "max_cfs": 1610,
+      "band_low_cfs": null,
+      "band_high_cfs": null
+    },
+    {
+      "date": "2026-12-17",
+      "min_cfs": 776,
+      "mean_cfs": 945,
+      "max_cfs": 1350,
+      "band_low_cfs": null,
+      "band_high_cfs": null
+    },
+    {
+      "date": "2026-12-18",
+      "min_cfs": 765,
+      "mean_cfs": 771,
+      "max_cfs": 776,
+      "band_low_cfs": null,
+      "band_high_cfs": null
+    },
+    {
+      "date": "2026-12-19",
+      "min_cfs": 757,
+      "mean_cfs": 760,
+      "max_cfs": 765,
+      "band_low_cfs": null,
+      "band_high_cfs": null
+    }
+  ],
+  "routing": null,
+  "anchor": null,
+  "routing_anchor": null,
+  "tributaries": [],
+  "nws_forecast_end_utc": "2026-12-20T12:00:00+00:00",
+  "upstream": [],
+  "context_gauges": [],
+  "nws_official_forecast_issued_utc": "2026-12-13T15:35:00+00:00",
+  "flood_thresholds_cfs": {},
+  "basin_rain": {
+    "zone_totals_mm": {
+      "past": {
+        "rain_local": 0.0,
+        "rain_mid": 0.0,
+        "rain_far": 0.0,
+        "snow_local": 0.0,
+        "snow_mid": 0.1,
+        "snow_far": 0.4
+      },
+      "next": {
+        "rain_local": 0.0,
+        "rain_mid": 0.0,
+        "rain_far": 0.0,
+        "snow_local": 0.0,
+        "snow_mid": 0.0,
+        "snow_far": 0.0
+      },
+      "past_through": "2026-12-12"
+    },
+    "ungauged_area_km2": 58818.8,
+    "ungauged_rain_mm": {
+      "calibration_window": 13.6,
+      "past_7_days": 0.0,
+      "forecast": 0.0
+    },
+    "sources": [
+      "gridmet",
+      "hourly-disagg",
+      "nws"
+    ],
+    "missing_hours": 20,
+    "rain_term": "off",
+    "abstraction_mm": 3.38,
+    "soil_moisture": 0.2117,
+    "runoff_ratio": null
+  },
+  "ml": {
+    "error": "no recent flow for USGS:09379500"
+  },
+  "fused": null,
+  "files": {
+    "csv": "forecast_out/san-juan_forecast.csv",
+    "json": "forecast_out/san-juan_forecast.json",
+    "png": "forecast_out/san-juan_forecast.png"
+  }
+}
