@@ -37,12 +37,15 @@ BOOL_KEYS = frozenset({
     'train_real_forecasts',
     'disable_groundwater',
     'disable_prior',
+    'disable_smap',
 })
 
 INT_KEYS = frozenset({
     'training_years',
     'lstm_units',
     'ensemble_size',
+    'seasonal_units',
+    'smap_cache_max_mb',
 })
 
 FLOAT_KEYS = frozenset({
@@ -149,6 +152,9 @@ def profile_to_env(profile: Dict[str, Any]) -> Dict[str, str]:
         'OPENFLOW_FORGET_GATE_BIAS': str(profile.get('forget_gate_bias', 3.0)),
         'OPENFLOW_DISABLE_GROUNDWATER': disable_flag('disable_groundwater'),
         'OPENFLOW_DISABLE_PRIOR': disable_flag('disable_prior'),
+        'OPENFLOW_DISABLE_SMAP': disable_flag('disable_smap'),
+        'OPENFLOW_SEASONAL_UNITS': str(profile.get('seasonal_units', 32)),
+        'OPENFLOW_SMAP_CACHE_MAX_MB': str(profile.get('smap_cache_max_mb', 1024)),
     }
 
 

@@ -43,7 +43,7 @@ logger = logging.getLogger(__name__)
 
 NWIS_SITE_URL = "https://waterservices.usgs.gov/nwis/site/"
 SQMI_TO_KM2 = 2.58998811
-DEFAULT_STATES = ('CO', 'WY', 'NM', 'UT', 'ID', 'MT')
+DEFAULT_STATES = ('CO', 'WY', 'NM', 'UT', 'ID', 'MT', 'CA', 'WA')
 
 
 def parse_rdb(text: str) -> List[Dict[str, str]]:
@@ -182,7 +182,7 @@ PRIORITY_REGIONAL_SITES = (
     'USGS:09295000',  # Duchesne River at Myton, UT
 )
 
-DEFAULT_STATE_QUOTAS = {'CO': 28, 'WY': 26, 'UT': 26, 'MT': 19, 'ID': 19, 'NM': 13}
+DEFAULT_STATE_QUOTAS = {'CO': 28, 'WY': 26, 'UT': 26, 'MT': 19, 'ID': 19, 'NM': 13, 'CA': 30, 'WA': 30}
 
 
 def _parse_state_quotas(raw: Optional[str]) -> Optional[Dict[str, int]]:
@@ -363,7 +363,7 @@ def main(argv=None) -> int:
     parser.add_argument('--pin-priority', action='store_true', default=True,
                         help='Pin PRIORITY_REGIONAL_SITES ahead of generic selection (default: on)')
     parser.add_argument('--no-pin-priority', dest='pin_priority', action='store_false')
-    parser.add_argument('--max-total', type=int, default=131,
+    parser.add_argument('--max-total', type=int, default=191,
                         help='Max additional regional gauges beyond core .github/site_ids.txt')
     parser.add_argument('--out', default=None,
                         help='Output site list path (default: .github/site_ids_regional.txt)')

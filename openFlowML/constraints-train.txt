@@ -7,3 +7,4 @@
 # API nasa_moisture.py uses.
 numpy>=1.23,<1.25
 typing-extensions<4.6
+setuptools<81

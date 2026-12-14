@@ -398,7 +398,8 @@ def sync_all(cache_dir: str = DEFAULT_CACHE_DIR,
              training_years: Optional[int] = None,
              sites: Optional[Sequence[str]] = None,
              refresh_days: int = DEFAULT_REFRESH_DAYS,
-             force_rebuild: bool = False) -> Dict[str, str]:
+             force_rebuild: bool = False,
+             workers: int = 1) -> Dict[str, str]:
     """Incrementally sync all configured training stations into `cache_dir`."""
     import combine_data
     years = int(training_years or os.getenv('OPENFLOW_TRAINING_YEARS', '') or combine_data.TRAINING_YEARS)
@@ -406,8 +407,7 @@ def sync_all(cache_dir: str = DEFAULT_CACHE_DIR,
     end_date = datetime.now()
     start_date = end_date - timedelta(days=years * 365)
 
-    results: Dict[str, str] = {}
-    for site_id in site_list:
+    def _one(site_id: str):
         try:
             df, status = load_or_update_station(
                 site_id, start_date, end_date,
@@ -416,10 +416,28 @@ def sync_all(cache_dir: str = DEFAULT_CACHE_DIR,
                 refresh_days=refresh_days,
                 force_rebuild=force_rebuild,
             )
-            results[site_id] = f"{status} ({len(df)} rows)"
+            return site_id, f"{status} ({len(df)} rows)"
         except Exception as e:
             logger.error("Feature store sync failed for %s: %s", site_id, e)
-            results[site_id] = f"error: {e}"
+            return site_id, f"error: {e}"
+
+    results: Dict[str, str] = {}
+    if workers and workers > 1:
+        from concurrent.futures import ThreadPoolExecutor, as_completed
+        with ThreadPoolExecutor(max_workers=int(workers)) as ex:
+            futs = [ex.submit(_one, sid) for sid in site_list]
+            done = 0
+            for fut in as_completed(futs):
+                sid, msg = fut.result()
+                results[sid] = msg
+                done += 1
+                if done % 10 == 0 or done == len(site_list):
+                    logger.info("Feature store progress: %d / %d stations synced (last=%s: %s)",
+                                done, len(site_list), sid, msg)
+    else:
+        for site_id in site_list:
+            sid, msg = _one(site_id)
+            results[sid] = msg
     return results
 
 
@@ -434,6 +452,7 @@ def main(argv=None) -> int:
                         help=f'Trailing days re-fetched on incremental update (default {DEFAULT_REFRESH_DAYS})')
     parser.add_argument('--site', action='append', help='Specific site_id(s) to sync; default all')
     parser.add_argument('--force', action='store_true', help='Force full rebuild of cached stations')
+    parser.add_argument('--workers', type=int, default=1, help='Parallel station workers (default 1)')
     parser.add_argument('--info', action='store_true', help='Print cache manifest without fetching')
     args = parser.parse_args(argv)
 
@@ -448,6 +467,7 @@ def main(argv=None) -> int:
         sites=args.site,
         refresh_days=args.refresh_days,
         force_rebuild=args.force,
+        workers=args.workers,
     )
     for site_id, summary in results.items():
         print(f"  {site_id:<16} {summary}")

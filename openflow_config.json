@@ -22,7 +22,8 @@
       "loss_type": "huber",
       "forget_gate_bias": 3.0,
       "disable_groundwater": false,
-      "disable_prior": false
+      "disable_prior": false,
+      "disable_smap": true
     },
     "rtx6000_core": {
       "description": "NVIDIA RTX 6000 GPU (self-hosted runner or local) -- all 19 core CO/Green/WY/UT rivers, 25-year history, 2018+ archived weather forecasts, 3-band elevation soil forcing, 128-unit Dual-Clock seasonal encoder.",
@@ -45,10 +46,12 @@
       "loss_type": "asymmetric_huber",
       "forget_gate_bias": 3.0,
       "disable_groundwater": false,
-      "disable_prior": false
+      "disable_prior": false,
+      "disable_smap": false,
+      "smap_cache_max_mb": 50000
     },
     "rtx6000_regional": {
-      "description": "NVIDIA RTX 6000 GPU (self-hosted runner or local) -- all 150 Mountain West rivers (CO/WY/UT/NM/MT/ID), 25-year history, 2018+ archived weather forecasts, 256-unit Dual-Clock seasonal encoder, zero-shot regional transfer.",
+      "description": "NVIDIA RTX 6000 Ada GPU (self-hosted runner or local) -- ~210 Western US rivers (CO/WY/UT/MT/ID/NM/CA/WA), 25-year history, 2018+ archived weather forecasts, NASA Earthdata SMAP, 3-band elevation soil forcing, 256-unit Dual-Clock seasonal encoder (64 seasonal units), 5-member ensemble, zero-shot regional transfer.",
       "runner": "self-hosted-gpu",
       "site_ids_file": ".github/site_ids_regional.txt",
       "training_years": 25,
@@ -58,7 +61,7 @@
       "seasonal_snow_density": true,
       "lstm_units": 256,
       "batch_size": 512,
-      "ensemble_size": 3,
+      "ensemble_size": 5,
       "station_dropout": 0.3,
       "use_static_attributes": true,
       "specific_discharge": true,
@@ -68,7 +71,10 @@
       "loss_type": "asymmetric_huber",
       "forget_gate_bias": 3.0,
       "disable_groundwater": false,
-      "disable_prior": false
+      "disable_prior": false,
+      "seasonal_units": 64,
+      "disable_smap": false,
+      "smap_cache_max_mb": 50000
     }
   }
 }

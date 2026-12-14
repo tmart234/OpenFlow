@@ -85,9 +85,14 @@ def _login_earthdata():
         logger.warning("earthaccess not installed: %s", e)
         return None
     try:
-        auth = earthaccess.login(strategy="environment")
-        if auth is not None and getattr(auth, 'authenticated', False):
-            return auth
+        strategies = ["environment", "netrc"] if (os.getenv("EARTHDATA_USERNAME") and os.getenv("EARTHDATA_PASSWORD")) else ["netrc", "environment"]
+        for strat in strategies:
+            try:
+                auth = earthaccess.login(strategy=strat)
+                if auth is not None and getattr(auth, 'authenticated', False):
+                    return auth
+            except Exception:
+                continue
         logger.warning("Earthdata authentication did not succeed")
         return None
     except Exception as e:
@@ -404,6 +409,41 @@ def main(lat: float, lon: float, start_date, end_date) -> pd.DataFrame:
     combine_data spine treats missing soil moisture the same way it treats
     missing SWE (defaults to 0, never drops the row).
     """
+    # Fast path: check pre-extracted per-HUC8 CSV series (populated by prefetch_smap.py)
+    series_dir = (os.getenv("OPENFLOW_SMAP_SERIES_DIR", "") or os.path.expanduser("~/.cache/openflow_smap_series")).strip()
+    if series_dir and os.path.isdir(series_dir):
+        try:
+            import json as _json
+            _huc8 = None
+            _idx_path = os.path.join(series_dir, "_coords_index.json")
+            if os.path.exists(_idx_path):
+                _idx = _json.load(open(_idx_path))
+                _best_d, _best_h = 0.35, None
+                for _h, (_clat, _clon) in _idx.items():
+                    _d = ((lat - _clat) ** 2 + (lon - _clon) ** 2) ** 0.5
+                    if _d < _best_d:
+                        _best_d, _best_h = _d, _h
+                _huc8 = _best_h
+            if not _huc8:
+                from data.utils.get_poly import get_huc_polygon as _ghp
+                _res = _ghp(lat, lon, huc_level=8)
+                _huc8 = str(_res[1]).strip()[:8] if _res and _res[1] else None
+            _csv = os.path.join(series_dir, f"{_huc8}.csv") if _huc8 else None
+            if _csv and os.path.exists(_csv):
+                _df = pd.read_csv(_csv)
+                if not _df.empty and "Date" in _df.columns and "soil_moisture" in _df.columns:
+                    _df["Date"] = pd.to_datetime(_df["Date"])
+                    _s = pd.Timestamp(_to_date(start_date))
+                    _e = pd.Timestamp(_to_date(end_date))
+                    _sub = _df[(_df["Date"] >= _s) & (_df["Date"] <= _e)].copy()
+                    if not _sub.empty:
+                        _sub["soil_moisture"] = pd.to_numeric(_sub["soil_moisture"], errors="coerce")
+                        _sub = _sub.dropna(subset=["soil_moisture"]).sort_values("Date").reset_index(drop=True)
+                        logger.info("Loaded %d SMAP rows for HUC8 %s from pre-extracted cache", len(_sub), _huc8)
+                        return _sub[["Date", "soil_moisture"]]
+        except Exception as _e:
+            logger.debug("SMAP pre-extracted cache lookup failed: %s", _e)
+
     try:
         polygon = _get_huc8_polygon(lat, lon)
     except Exception as e:
