@@ -182,16 +182,34 @@ def prefetch(
     import json, requests
     from data import curate_regional_sites as crs
     station_attrs = bsa.load_station_attributes()
-    # Batch-fetch exact (lat, lon) from USGS NWIS for all USGS sites (fast, reliable)
-    usgs_nos = sorted({sid.split(":", 1)[1] for sid in sites if sid.startswith("USGS:")})
+    from data.utils import data_utils
     site_coords: Dict[str, Tuple[float, float]] = {}
+    # Reuse cached site coords if available (e.g. from previous run or ERA5 S3 index)
+    for cand in (
+        os.path.join(sdir, "_site_coords.json"),
+        os.path.expanduser("~/.cache/openflow_era5_series/_coords_index.json"),
+    ):
+        if os.path.exists(cand):
+            try:
+                raw_c = json.load(open(cand))
+                for k, v in raw_c.items():
+                    if k not in site_coords and isinstance(v, list) and len(v) == 2:
+                        site_coords[k] = (float(v[0]), float(v[1]))
+            except Exception:
+                pass
+    # Batch-fetch any remaining exact (lat, lon) from USGS NWIS with retry
+    usgs_nos = sorted({
+        sid.split(":", 1)[1] for sid in sites
+        if sid.startswith("USGS:") and sid not in site_coords
+    })
     for i in range(0, len(usgs_nos), 80):
         chunk = usgs_nos[i:i+80]
-        r = requests.get("https://waterservices.usgs.gov/nwis/site/", params={
-            "format": "rdb",
-            "sites": ",".join(chunk),
-        }, timeout=60)
-        if r.status_code == 200:
+        r = data_utils.request_with_retry(
+            "https://waterservices.usgs.gov/nwis/site/",
+            params={"format": "rdb", "sites": ",".join(chunk), "siteOutput": "basic"},
+            timeout=45, retries=4,
+        )
+        if r is not None and r.status_code == 200:
             for row in crs.parse_rdb(r.text):
                 sno = (row.get("site_no") or "").strip()
                 try:
@@ -200,6 +218,11 @@ def prefetch(
                     site_coords[f"USGS:{sno}"] = (lat, lon)
                 except ValueError:
                     pass
+    if site_coords:
+        sc_path = os.path.join(sdir, "_site_coords.json")
+        with open(sc_path + ".tmp", "w") as f:
+            json.dump({k: [v[0], v[1]] for k, v in sorted(site_coords.items())}, f, indent=2)
+        os.replace(sc_path + ".tmp", sc_path)
     # DWR sites fallback via get_CODWR_flow
     for sid in sites:
         if sid.startswith("DWR:") and sid not in site_coords:
