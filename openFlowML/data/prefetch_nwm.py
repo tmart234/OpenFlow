@@ -231,9 +231,10 @@ def prefetch_all(
 
         elapsed = time.time() - t_all
         eta = (elapsed / cj_idx) * (len(chunk_js) - cj_idx)
-        logger.info("NWM chunk %d/%d (cj=%d, %d reaches) done in %.1fs | total=%d/%d | elapsed=%.0fs | eta=%.0fs",
-                    cj_idx, len(chunk_js), cj, len(rids_in_chunk), time.time() - t_cj,
-                    written, len(todo_rids), elapsed, eta)
+        pct = 100.0 * cj_idx / len(chunk_js)
+        logger.info("NWM: %d/%d chunks (%.1f%%) | cj=%d (%d reaches, %.1fs) | total=%d/%d | elapsed=%.0fm | eta=%.0fm",
+                    cj_idx, len(chunk_js), pct, cj, len(rids_in_chunk), time.time() - t_cj,
+                    written, len(todo_rids), elapsed / 60.0, eta / 60.0)
 
     logger.info("NWM v3 prefetch complete: wrote %d reaches in %.1fs", written, time.time() - t_all)
     return len(unique_rids), written

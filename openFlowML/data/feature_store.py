@@ -423,7 +423,9 @@ def sync_all(cache_dir: str = DEFAULT_CACHE_DIR,
 
     results: Dict[str, str] = {}
     if workers and workers > 1:
+        import time as _time
         from concurrent.futures import ThreadPoolExecutor, as_completed
+        _t0 = _time.time()
         with ThreadPoolExecutor(max_workers=int(workers)) as ex:
             futs = [ex.submit(_one, sid) for sid in site_list]
             done = 0
@@ -431,9 +433,12 @@ def sync_all(cache_dir: str = DEFAULT_CACHE_DIR,
                 sid, msg = fut.result()
                 results[sid] = msg
                 done += 1
-                if done % 10 == 0 or done == len(site_list):
-                    logger.info("Feature store progress: %d / %d stations synced (last=%s: %s)",
-                                done, len(site_list), sid, msg)
+                if done % 5 == 0 or done == len(site_list):
+                    _el = _time.time() - _t0
+                    _eta = (_el / done) * (len(site_list) - done)
+                    logger.info("Feature store: %d/%d (%.1f%%) | elapsed=%.1fm | eta=%.1fm | last=%s: %s",
+                                done, len(site_list), 100.0 * done / len(site_list),
+                                _el / 60.0, _eta / 60.0, sid, msg)
     else:
         for site_id in site_list:
             sid, msg = _one(site_id)

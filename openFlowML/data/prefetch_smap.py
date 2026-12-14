@@ -11,7 +11,8 @@ Incremental by default: dates already present in all HUC8 CSVs are skipped.
 """
 
 import argparse
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ProcessPoolExecutor, as_completed
+import time
 from datetime import date, datetime, timedelta
 import logging
 import os
@@ -123,45 +124,61 @@ def _compute_grid_mapping(first_granule, huc_bboxes: Dict[str, Tuple[float, floa
     return (r0, r1, c0, c1), huc_slices
 
 
-def _process_one_granule(granule, bounds, huc_slices) -> Tuple[Optional[str], Dict[str, float]]:
+_WORKER_FS = None
+_WORKER_BOUNDS = None
+_WORKER_SLICES = None
+
+
+def _init_smap_worker(bounds, huc_slices):
+    global _WORKER_FS, _WORKER_BOUNDS, _WORKER_SLICES
+    os.environ["TQDM_DISABLE"] = "1"
     import earthaccess
-    obs_date = nasa_moisture._granule_date(granule)
-    if obs_date is None:
-        return None, {}
-    dstr = obs_date.strftime("%Y-%m-%d")
-    r0, r1, c0, c1 = bounds
+    nasa_moisture._login_earthdata()
+    _WORKER_FS = earthaccess.get_fsspec_https_session()
+    _WORKER_BOUNDS = bounds
+    _WORKER_SLICES = huc_slices
+
+
+def _process_one_url(task: Tuple[str, str]) -> Tuple[str, Dict[str, float]]:
+    dstr, url = task
+    r0, r1, c0, c1 = _WORKER_BOUNDS
+    huc_slices = _WORKER_SLICES
     out: Dict[str, List[float]] = {h: [] for h in huc_slices}
-    try:
-        fs = earthaccess.open([granule])
-        with h5py.File(fs[0], "r") as f:
-            for grp_name, sm_name, qf_name in [
-                ("Soil_Moisture_Retrieval_Data_AM", "soil_moisture", "retrieval_qual_flag"),
-                ("Soil_Moisture_Retrieval_Data_PM", "soil_moisture_pm", "retrieval_qual_flag_pm"),
-                ("Soil_Moisture_Retrieval_Data_PM", "soil_moisture", "retrieval_qual_flag"),
-            ]:
-                if grp_name not in f:
-                    continue
-                grp = f[grp_name]
-                if sm_name not in grp or qf_name not in grp:
-                    continue
-                sm = np.asarray(grp[sm_name][r0:r1, c0:c1], dtype=np.float32)
-                qf = np.asarray(grp[qf_name][r0:r1, c0:c1], dtype=np.uint16)
-                valid = (
-                    np.isfinite(sm)
-                    & (sm != nasa_moisture.FILL_VALUE)
-                    & (sm >= nasa_moisture.VALID_MIN)
-                    & (sm <= nasa_moisture.VALID_MAX)
-                    & ((qf & 1) == 0)
-                )
-                for huc8, (rs, cs) in huc_slices.items():
-                    v = valid[rs, cs]
-                    if np.any(v):
-                        out[huc8].append(float(np.mean(sm[rs, cs][v])))
-    except Exception as e:
-        logger.warning("SMAP granule %s failed: %s", dstr, e)
-        return dstr, {}
-    means = {h: float(np.mean(vals)) for h, vals in out.items() if vals}
-    return dstr, means
+    last_err = None
+    for attempt in range(3):
+        try:
+            with _WORKER_FS.open(url, "rb") as fobj:
+                with h5py.File(fobj, "r") as f:
+                    for grp_name, sm_name, qf_name in [
+                        ("Soil_Moisture_Retrieval_Data_AM", "soil_moisture", "retrieval_qual_flag"),
+                        ("Soil_Moisture_Retrieval_Data_PM", "soil_moisture_pm", "retrieval_qual_flag_pm"),
+                        ("Soil_Moisture_Retrieval_Data_PM", "soil_moisture", "retrieval_qual_flag"),
+                    ]:
+                        if grp_name not in f:
+                            continue
+                        grp = f[grp_name]
+                        if sm_name not in grp or qf_name not in grp:
+                            continue
+                        sm = np.asarray(grp[sm_name][r0:r1, c0:c1], dtype=np.float32)
+                        qf = np.asarray(grp[qf_name][r0:r1, c0:c1], dtype=np.uint16)
+                        valid = (
+                            np.isfinite(sm)
+                            & (sm != nasa_moisture.FILL_VALUE)
+                            & (sm >= nasa_moisture.VALID_MIN)
+                            & (sm <= nasa_moisture.VALID_MAX)
+                            & ((qf & 1) == 0)
+                        )
+                        for huc8, (rs, cs) in huc_slices.items():
+                            v = valid[rs, cs]
+                            if np.any(v):
+                                out[huc8].append(float(np.mean(sm[rs, cs][v])))
+            means = {h: float(np.mean(vals)) for h, vals in out.items() if vals}
+            return dstr, means
+        except Exception as e:
+            last_err = e
+            time.sleep(1.0 * (2 ** attempt))
+    logger.warning("SMAP granule %s failed after 3 attempts: %s", dstr, last_err)
+    return dstr, {}
 
 
 def prefetch(
@@ -172,6 +189,7 @@ def prefetch(
     workers: int = 12,
     checkpoint_every: int = 100,
 ) -> Dict[str, int]:
+    os.environ["TQDM_DISABLE"] = "1"
     import earthaccess
     from data import build_station_attributes as bsa
 
@@ -321,20 +339,42 @@ def prefetch(
             json.dump({"huc8s": sorted(huc_bboxes.keys()), "dates": sorted(done_by_hucset)}, f)
         os.replace(done_file + ".tmp", done_file)
 
+    os.environ["TQDM_DISABLE"] = "1"
+    tasks: List[Tuple[str, str]] = []
+    for g in pending:
+        d = nasa_moisture._granule_date(g)
+        links = g.data_links() if hasattr(g, "data_links") else []
+        if d is not None and links:
+            tasks.append((d.strftime("%Y-%m-%d"), links[0]))
+
+    total_n = len(tasks)
     completed = 0
-    with ThreadPoolExecutor(max_workers=workers) as ex:
-        futs = [ex.submit(_process_one_granule, g, bounds, huc_slices) for g in pending]
+    t_start = time.time()
+    with ProcessPoolExecutor(
+        max_workers=workers,
+        initializer=_init_smap_worker,
+        initargs=(bounds, huc_slices),
+    ) as ex:
+        futs = [ex.submit(_process_one_url, t) for t in tasks]
         for fut in as_completed(futs):
             dstr, means = fut.result()
             completed += 1
-            if dstr:
+            if dstr and means:
                 done_by_hucset.add(dstr)
                 for h, val in means.items():
                     existing[h][dstr] = val
-            if completed % 25 == 0 or completed == len(pending):
-                logger.info("SMAP progress: %d / %d granules extracted (last=%s, %d HUC8s populated)",
-                            completed, len(pending), dstr, len(means))
-            if completed % checkpoint_every == 0:
+            elif dstr:
+                done_by_hucset.add(dstr)
+            if completed % 10 == 0 or completed == total_n:
+                elapsed = max(0.1, time.time() - t_start)
+                rate_min = (completed / elapsed) * 60.0
+                eta_min = ((total_n - completed) / max(1e-6, rate_min))
+                pct = 100.0 * completed / max(1, total_n)
+                logger.info(
+                    "SMAP: %d/%d (%.1f%%) | %.1f/min | elapsed=%.1fm | eta=%.0fm | last=%s (%d HUC8s)",
+                    completed, total_n, pct, rate_min, elapsed / 60.0, eta_min, dstr, len(means),
+                )
+            if completed % min(checkpoint_every, 50) == 0:
                 _flush()
     _flush()
     return {h: len(m) for h, m in existing.items()}
