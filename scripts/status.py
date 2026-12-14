@@ -210,6 +210,7 @@ def parse_log(log_path: str) -> dict:
         "total_eta_min": total_eta_min,
         "active_idx": active_idx,
         "done_all": done_all,
+        "paused_before_train": bool(re.search(r"PAUSED BEFORE STAGE 6", text)) and not bool(re.search(r"resuming Stage 6", text)),
         "pcts": pcts,
         "details": details,
         "running": _tmux_running(),
@@ -223,7 +224,10 @@ def render(log_path: str) -> None:
     if not st.get("exists"):
         print(f"No log found at {log_path}")
         return
-    state = "COMPLETED" if st["done_all"] else ("RUNNING (tmux: openflow)" if st["running"] else "STOPPED")
+    _paused = bool(st.get("paused_before_train"))
+    state = ("COMPLETED" if st["done_all"]
+             else ("PAUSED BEFORE STAGE 6 (awaiting confirmation)" if _paused
+                   else ("RUNNING (tmux: openflow)" if st["running"] else "STOPPED")))
     print(f"OpenFlow RTX 6000 Pipeline  |  State: {state}")
     print(f"TOTAL PROGRESS (data + GPU training + export): {_bar(st['overall_pct'], 32)}  |  Total ETA: {_fmt_min(st['total_eta_min'])}")
     print(f"GPU: {st['gpu']}")

@@ -432,6 +432,14 @@ def _reload_env_settings():
 
 
 def main():
+    _cache_dir = os.getenv('OPENFLOW_CACHE_DIR', '').strip() or os.path.expanduser('~/.cache/openflow_dataset_cache')
+    _pause_flag = os.path.join(_cache_dir, '.pause_before_train')
+    if os.path.exists(_pause_flag):
+        import time as _time
+        logger.info("==> PAUSED BEFORE STAGE 6 (RTX 6000 Ada Training): waiting until %s is removed", _pause_flag)
+        while os.path.exists(_pause_flag):
+            _time.sleep(5)
+        logger.info("==> Pause flag removed; resuming Stage 6 (RTX 6000 Ada Training)")
     compute_info = configure_compute()
     base_path = combine_data.get_base_path()
     from data import build_station_attributes as bsa
