@@ -230,6 +230,45 @@ def _aggregate_point_frames(frames: list) -> pd.DataFrame:
     return agg[['Date', *ALL_COLUMNS]].sort_values('Date').reset_index(drop=True)
 
 
+
+
+def _era5_series_dir() -> Optional[str]:
+    d = os.getenv('OPENFLOW_ERA5_SERIES_DIR', '').strip()
+    if d:
+        return d if os.path.isdir(d) else None
+    default = os.path.expanduser('~/.cache/openflow_era5_series')
+    return default if os.path.isdir(default) else None
+
+
+def _load_preextracted_hydro(coord: tuple, start: pd.Timestamp,
+                             end: pd.Timestamp) -> Optional[pd.DataFrame]:
+    sdir = _era5_series_dir()
+    if not sdir:
+        return None
+    ii = int(np.clip(round((float(coord[0]) + 90.0) / 0.1), 0, 1800))
+    jj = int(round((float(coord[1]) + 180.0) / 0.1)) % 3600
+    path = os.path.join(sdir, f"hydro_cell_{ii}_{jj}.csv")
+    if not os.path.exists(path):
+        path = os.path.join(sdir, f"hydro_{coord[0]:.4f}_{coord[1]:.4f}.csv")
+    if not os.path.exists(path):
+        return None
+    try:
+        df = pd.read_csv(path, parse_dates=['Date'])
+        if df.empty or 'Date' not in df.columns:
+            return None
+        df['Date'] = pd.to_datetime(df['Date']).dt.normalize()
+        # Require pre-extracted series to cover requested start (within 14d).
+        if df['Date'].min() > start + pd.Timedelta(days=14):
+            return None
+        sub = df[(df['Date'] >= start) & (df['Date'] <= end)].copy()
+        for col in ALL_COLUMNS:
+            if col not in sub.columns:
+                sub[col] = np.nan
+        return sub[['Date', *ALL_COLUMNS]].sort_values('Date').reset_index(drop=True)
+    except Exception:
+        return None
+
+
 def fetch_era5_daily(lat: float, lon: float, start_date, end_date,
                      tz: str = 'America/Denver',
                      extra_coords: Optional[list] = None) -> pd.DataFrame:
@@ -255,7 +294,15 @@ def fetch_era5_daily(lat: float, lon: float, start_date, end_date,
     lons_param = ','.join(f"{b:.4f}" for _, b in coords) if len(coords) > 1 else coords[0][1]
 
     parts_by_coord = {c: [] for c in coords}
+    uncached_coords = []
     if start <= archive_end:
+        for c in coords:
+            cached_df = _load_preextracted_hydro(c, start, archive_end)
+            if cached_df is not None and not cached_df.empty:
+                parts_by_coord[c].append(cached_df)
+            else:
+                uncached_coords.append(c)
+    if start <= archive_end and uncached_coords:
         for cs, ce in data_utils.date_chunks(start.to_pydatetime(), archive_end.to_pydatetime(), ERA5_CHUNK_DAYS):
             params = {
                 'latitude': lats_param,

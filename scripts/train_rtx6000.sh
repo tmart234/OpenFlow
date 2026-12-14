@@ -133,6 +133,16 @@ if [[ "${OPENFLOW_DISABLE_SMAP:-}" != "1" ]]; then
   echo "==> Pre-extracting NASA Earthdata SMAP L3 Enhanced (1-pass Western US HTTP-range)"
   "$VENV/bin/python" openFlowML/data/prefetch_smap.py --series-dir "$OPENFLOW_SMAP_SERIES_DIR" --workers "${OPENFLOW_SMAP_WORKERS:-12}"
 fi
+export OPENFLOW_ERA5_SERIES_DIR="${OPENFLOW_ERA5_SERIES_DIR:-$HOME/.cache/openflow_era5_series}"
+export OPENFLOW_NWM_PRIOR_DIR="${OPENFLOW_NWM_PRIOR_DIR:-$HOME/.cache/openflow_nwm_prior}"
+if [[ "${OPENFLOW_DISABLE_HYDRO_FORCING:-}" != "1" || "${OPENFLOW_DISABLE_GRIDDED_SWE:-}" != "1" ]]; then
+  echo "==> Pre-extracting Open-Meteo S3 ERA5-Land + ERA5 daily series (zero API rate limits)"
+  "$VENV/bin/python" openFlowML/data/prefetch_era5_s3.py --series-dir "$OPENFLOW_ERA5_SERIES_DIR" --workers "${OPENFLOW_ERA5_WORKERS:-32}"
+fi
+if [[ "${OPENFLOW_DISABLE_PRIOR:-}" != "1" ]]; then
+  echo "==> Pre-extracting NOAA NWM v3.0 retrospective streamflow (chunk-batched parallel S3)"
+  "$VENV/bin/python" openFlowML/data/prefetch_nwm.py --nwm-dir "$OPENFLOW_NWM_PRIOR_DIR" --workers "${OPENFLOW_NWM_WORKERS:-16}"
+fi
 echo "==> Syncing Feature Store & archived weather forecasts (start=$OPENFLOW_REFORECAST_START)"
 "$VENV/bin/python" openFlowML/data/feature_store.py --cache-dir "$CACHE_DIR" --workers "${OPENFLOW_SYNC_WORKERS:-4}"
 "$VENV/bin/python" openFlowML/data/get_gefs_reforecast.py --cache-dir "$CACHE_DIR" --start "$OPENFLOW_REFORECAST_START"
