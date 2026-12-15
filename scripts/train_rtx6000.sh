@@ -62,13 +62,18 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+REQ_HASH="$(sha256sum "$REPO_ROOT/openFlowML/requirements-gpu.txt" "$REPO_ROOT/openFlowML/constraints-train.txt" | sha256sum | awk '{print $1}')"
 if [[ "$DO_SETUP" -eq 1 || ! -x "$VENV/bin/python" ]]; then
   PY_BIN="$(command -v python3.11 || command -v python3.10 || command -v python3)"
   echo "==> Setting up RTX 6000 Python environment at $VENV using $PY_BIN"
   "$PY_BIN" -m venv "$VENV"
   "$VENV/bin/pip" install --upgrade pip
+fi
+if [[ "$DO_SETUP" -eq 1 || ! -f "$VENV/.requirements.sha256" || "$(cat "$VENV/.requirements.sha256")" != "$REQ_HASH" ]]; then
+  echo "==> Syncing RTX 6000 dependencies ($REQ_HASH)"
   "$VENV/bin/pip" install -r "$REPO_ROOT/openFlowML/requirements-gpu.txt" \
     -c "$REPO_ROOT/openFlowML/constraints-train.txt"
+  echo "$REQ_HASH" > "$VENV/.requirements.sha256"
   if [[ "$DO_SETUP" -eq 1 && -z "$CROSSVAL_MODE" ]]; then
     echo "==> Setup complete. Re-run without --setup (e.g. --profile rtx6000_regional) to train."
   fi

@@ -70,7 +70,9 @@ GATE = {
 
 def forecasts(samples: Sequence, model_pred, scalers: dict, band=None,
               quantiles: Optional[Sequence[float]] = None,
-              station_areas_km2: Optional[Dict[str, float]] = None) -> dict:
+              station_areas_km2: Optional[Dict[str, float]] = None,
+              encoder_features: Optional[Sequence[str]] = None,
+              decoder_features: Optional[Sequence[str]] = None) -> dict:
     """
     Unscaled (cfs) daily-max forecasts and observations for each window:
     obs, model, persistence, upstream as (n, H) arrays, plus q0 (flow at issue
@@ -79,13 +81,22 @@ def forecasts(samples: Sequence, model_pred, scalers: dict, band=None,
     band (n, H, T, Q), at `quantiles`, adds 'band' (n, H, Q) in cfs.
     When `station_areas_km2` is provided (model trained in mm/day specific
     discharge), converts every station's inverted mm/day arrays back to cfs.
+    Pass `encoder_features` / `decoder_features` whenever dead-channel pruning
+    or a custom schema altered column positions relative to windowing defaults.
     """
     if isinstance(model_pred, dict):
         band = model_pred.get('flow_quantiles') if band is None else band
         model_pred = model_pred['persistence_plus_delta']
     x, y = windowing.stack(list(samples))
     t = windowing.TARGET_FEATURES.index('Max Flow')
-    enc, dec = windowing.ENCODER_FEATURES, windowing.DECODER_FEATURES
+    enc = list(encoder_features) if encoder_features is not None else list(windowing.ENCODER_FEATURES)
+    dec = list(decoder_features) if decoder_features is not None else list(windowing.DECODER_FEATURES)
+    enc_dim = x['encoder_input'].shape[-1]
+    dec_dim = x['decoder_input'].shape[-1]
+    if len(enc) != enc_dim:
+        logger.warning("evaluate.forecasts: encoder_features len (%d) != encoder_input dim (%d)", len(enc), enc_dim)
+    if len(dec) != dec_dim:
+        logger.warning("evaluate.forecasts: decoder_features len (%d) != decoder_input dim (%d)", len(dec), dec_dim)
     q = lambda z: invert(z, scalers['Max Flow'])
     obs = q(y[..., t])
     model = q(np.asarray(model_pred)[..., t])
@@ -95,7 +106,13 @@ def forecasts(samples: Sequence, model_pred, scalers: dict, band=None,
     persistence = np.repeat(q0[:, None], horizon, axis=1)
 
     upstream = persistence.copy()
-    if 'upstream_flow' in scalers and 'upstream_flow' in dec:
+    has_up_cols = (
+        'upstream_flow' in scalers
+        and 'upstream_flow' in dec and 'upstream_known' in dec
+        and 'upstream_flow' in enc and 'upstream_observed' in enc
+        and len(enc) == enc_dim and len(dec) == dec_dim
+    )
+    if has_up_cols:
         up = invert(x['decoder_input'][..., dec.index('upstream_flow')], scalers['upstream_flow'])
         up0 = invert(x['encoder_input'][:, -1, enc.index('upstream_flow')], scalers['upstream_flow'])
         known = x['decoder_input'][..., dec.index('upstream_known')] > 0.5
@@ -331,13 +348,16 @@ def main(argv=None):
             tc.get('static_scalers'), tc['static_features'])
     samples = windowing.build_windows_for_config(
         data, tc, art['scalers'], static_vectors=static_vectors)
-    split = windowing.chronological_split(samples, 0.15, 0.15, windowing.DECODER_DAYS)
+    dec_days = int(tc.get('decoder_days', windowing.DECODER_DAYS))
+    split = windowing.chronological_split(samples, 0.15, 0.15, dec_days)
     x, _ = windowing.stack(split.test)
     pred = art['model'].predict(x, verbose=0, batch_size=512)
     quantiles = tc.get('quantiles')
     areas = tc.get('station_areas_km2') if tc.get('flow_units') == 'mm_day' else None
     report = build_report(forecasts(split.test, pred, art['scalers'], quantiles=quantiles,
-                                    station_areas_km2=areas),
+                                    station_areas_km2=areas,
+                                    encoder_features=tc.get('encoder_features'),
+                                    decoder_features=tc.get('decoder_features')),
                           art.get('version'))
     for p in write_report(report, args.base_path):
         print('wrote', p)

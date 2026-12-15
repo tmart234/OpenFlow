@@ -359,11 +359,19 @@ def _index_reforecast_for_site(forecast_table: Optional[pd.DataFrame], site_id: 
 
 def apply_reforecast_to_window(dec: np.ndarray, issue_date: pd.Timestamp,
                                site_lookup: dict, scalers: Optional[dict],
-                               dec_features: List[str] = DECODER_FEATURES) -> np.ndarray:
+                               dec_features: List[str] = DECODER_FEATURES,
+                               mask_unreplaced_observed: bool = True) -> np.ndarray:
     """
     Replace decoder weather features on days where an archived real forecast
     exists for `(issue_date, lead_day)` and populate ensemble spread +
-    `forcing_is_forecast = 1.0`. Pure helper shared with tests.
+    `forcing_is_forecast = 1.0`.
+
+    When `mask_unreplaced_observed=True` (default), any observed future
+    precipitation/intensity/energy decoder channel (`rain/snow_*`,
+    `precip_max*`, `pet`, `vpd`) NOT backed by a corresponding `fc_*` column
+    in the reforecast row is masked to 0.0 (with its `*_known` flag set to 0)
+    so the decoder cannot cheat by reading perfect future observations
+    alongside `forcing_is_forecast = 1.0`. Pure helper shared with tests.
     """
     if not site_lookup or not scalers:
         return dec
@@ -381,8 +389,32 @@ def apply_reforecast_to_window(dec: np.ndarray, issue_date: pd.Timestamp,
                     and val is not None and np.isfinite(val)):
                 dec[d, f_idx[dec_col]] = _scale_value(float(val), scalers[dec_col])
                 replaced_any = True
-        if replaced_any and 'forcing_is_forecast' in f_idx:
-            dec[d, f_idx['forcing_is_forecast']] = 1.0
+        if replaced_any:
+            if 'forcing_is_forecast' in f_idx:
+                dec[d, f_idx['forcing_is_forecast']] = 1.0
+            if mask_unreplaced_observed:
+                # Replace zone precip / sub-daily intensity / PET+VPD if forecast
+                # fields are provided; otherwise mask perfect observed future values.
+                for group, known_flag in (
+                    (BASIN_PRECIP_FEATURES, 'basin_precip_known'),
+                    (INTENSITY_FEATURES, 'precip_intensity_known'),
+                    (('pet', 'vpd'), 'energy_known'),
+                ):
+                    present = [c for c in group if c in f_idx]
+                    if not present:
+                        continue
+                    all_fc = all(
+                        row.get(f'fc_{c}') is not None and np.isfinite(row.get(f'fc_{c}')) and c in scalers
+                        for c in present
+                    )
+                    if all_fc:
+                        for c in present:
+                            dec[d, f_idx[c]] = _scale_value(float(row[f'fc_{c}']), scalers[c])
+                    else:
+                        for c in present:
+                            dec[d, f_idx[c]] = 0.0
+                        if known_flag in f_idx:
+                            dec[d, f_idx[known_flag]] = 0.0
         p_std = row.get('precip_ens_std')
         p_p90 = row.get('precip_ens_p90')
         t_std = row.get('temp_ens_std')
@@ -491,17 +523,30 @@ def build_seasonal_blocks(mat: np.ndarray, end_idx: int,
 
     Early windows near the start of a station's record are causally edge-padded
     from available leading rows (zero future leakage, zero dropped windows).
+    All-NaN outage blocks causally carry forward the previous valid block (or
+    0.0 before the first valid observation) so winter gauge outages never make
+    seasonal inputs non-finite.
     """
     n_cols = mat.shape[1]
     out = np.empty((steps, n_cols), dtype='float32')
+    first_valid = mat[0]
+    if not np.isfinite(first_valid).all():
+        finite_rows = np.flatnonzero(np.isfinite(mat[:max(end_idx + 1, 1)]).all(axis=1))
+        first_valid = mat[int(finite_rows[0])] if len(finite_rows) else np.zeros(n_cols, dtype='float32')
+    prev = np.where(np.isfinite(first_valid), first_valid, 0.0).astype('float32')
     for b in range(steps):
         hi = end_idx - (steps - 1 - b) * block_days
         lo = hi - block_days + 1
         if hi < 0:
-            out[b] = mat[0]
+            out[b] = prev
         else:
             seg = mat[max(0, lo):hi + 1]
-            out[b] = np.nanmean(seg, axis=0)
+            valid = np.isfinite(seg)
+            counts = valid.sum(axis=0)
+            sums = np.where(valid, seg, 0.0).sum(axis=0)
+            blk = np.where(counts > 0, sums / np.maximum(counts, 1), prev)
+            out[b] = blk.astype('float32')
+            prev = out[b]
     return out
 
 
@@ -558,9 +603,26 @@ def _build_windows_for_station(station_df: pd.DataFrame,
     dec_matrix = dec_frame.to_numpy(dtype=float)
 
     seas_matrix = None
+    seas_cal_offsets = None
     if seas_features:
         seas_frame = df.reindex(columns=seas_features, fill_value=0.0)
-        seas_matrix = seas_frame.to_numpy(dtype=float)
+        raw_seas = seas_frame.to_numpy(dtype=float)
+        # Reindex onto a contiguous calendar grid whenever outages dropped rows
+        # so 36x10-day seasonal blocks align to true calendar days rather than
+        # row counts.
+        if len(day_gaps) and (day_gaps != 1).any():
+            d_ts = pd.to_datetime(dates)
+            offsets = ((d_ts - d_ts[0]).days).to_numpy(dtype=int)
+            cal_len = int(offsets[-1]) + 1
+            if cal_len <= 50000:
+                cal_mat = np.full((cal_len, raw_seas.shape[1]), np.nan, dtype=float)
+                cal_mat[offsets] = raw_seas
+                seas_matrix = cal_mat
+                seas_cal_offsets = offsets
+            else:
+                seas_matrix = raw_seas
+        else:
+            seas_matrix = raw_seas
 
     has_up = ('upstream_flow' in dec_features and 'upstream_known' in dec_features)
     if has_up:
@@ -656,8 +718,9 @@ def _build_windows_for_station(station_df: pd.DataFrame,
                 dec, pd.Timestamp(dates[last]), site_fc_lookup, scalers, dec_features=dec_features)
         seas_arr = None
         if seas_matrix is not None:
+            seas_end = int(seas_cal_offsets[last]) if seas_cal_offsets is not None else last
             seas_arr = build_seasonal_blocks(
-                seas_matrix, last, steps=int(seasonal_steps), block_days=int(seasonal_block_days))
+                seas_matrix, seas_end, steps=int(seasonal_steps), block_days=int(seasonal_block_days))
             if not np.isfinite(seas_arr).all():
                 continue
         if not (np.isfinite(enc).all() and np.isfinite(dec).all() and np.isfinite(tgt).all()):
@@ -838,7 +901,8 @@ def water_year(date) -> int:
 def water_year_folds(samples: List[WindowedSample],
                      n_folds: int = 5,
                      encoder_days: int = ENCODER_DAYS,
-                     decoder_days: int = DECODER_DAYS) -> List[SplitWindows]:
+                     decoder_days: int = DECODER_DAYS,
+                     seasonal_days: Optional[int] = None) -> List[SplitWindows]:
     """
     Leave-years-out cross-validation splits.
 
@@ -847,14 +911,23 @@ def water_year_folds(samples: List[WindowedSample],
     band calibration) on the water year just before it -- just after it for
     the first block. A window goes to test or val when its issue date and
     its last forecast day both fall in those years; it goes to train only
-    when no day of it, from the first encoder day to the last forecast day,
-    touches them. So every water year is tested exactly once, no window
-    shares a day with the years it is scored on, and each fold scores
-    several snow seasons instead of the ~2 the chronological split holds.
+    when no day of it, from its earliest history lookback day (including
+    Dual-Clock `seasonal_days` when present) to its last forecast day, touches
+    them. So every water year is tested exactly once, no window shares a day
+    with the years it is scored on, and each fold scores several snow seasons
+    instead of the ~2 the chronological split holds.
     """
+    if seasonal_days is None:
+        has_seas = bool(samples and samples[0].seasonal_X is not None)
+        seas_days = (int(samples[0].seasonal_X.shape[0]) * SEASONAL_BLOCK_DAYS) if has_seas else 0
+    else:
+        seas_days = max(int(seasonal_days), 0)
+    lookback_days = max(int(encoder_days), seas_days)
+
     def span(s):
         issue = s.anchor_date + pd.Timedelta(days=encoder_days - 1)
-        return s.anchor_date, issue, issue + pd.Timedelta(days=decoder_days)
+        hist_start = issue - pd.Timedelta(days=lookback_days - 1)
+        return hist_start, issue, issue + pd.Timedelta(days=decoder_days)
 
     years = sorted({water_year(span(s)[1]) for s in samples})
     if len(years) < n_folds + 1:
@@ -867,13 +940,13 @@ def water_year_folds(samples: List[WindowedSample],
         held = test_years | val_years
         train, val, test = [], [], []
         for s in samples:
-            start, issue, end = span(s)
-            wy_issue, wy_end = water_year(issue), water_year(end)
+            hist_start, issue, end = span(s)
+            wy_start, wy_issue, wy_end = water_year(hist_start), water_year(issue), water_year(end)
             if wy_issue in test_years and wy_end in test_years:
                 test.append(s)
             elif wy_issue in val_years and wy_end in val_years:
                 val.append(s)
-            elif water_year(start) not in held and wy_issue not in held and wy_end not in held:
+            elif not (held & set(range(wy_start, wy_end + 1))):
                 train.append(s)
         folds.append(SplitWindows(train=train, val=val, test=test))
     return folds
@@ -963,3 +1036,580 @@ def stack(samples: List[WindowedSample]) -> Tuple[dict, np.ndarray]:
         inputs['seasonal_input'] = np.stack([s.seasonal_X for s in samples]).astype('float32')
     targets = np.stack([s.target_Y for s in samples]).astype('float32')
     return inputs, targets
+
+
+# ==========================================================================
+# Zero-copy indexed window store (B5: prevents 20-65 GB OOM & 2 GB TF proto crash)
+# ==========================================================================
+
+@dataclass
+class _StationBlock:
+    site_id: str
+    station_idx: int
+    basin_idx: int
+    dates: np.ndarray
+    enc_matrix: np.ndarray            # (N_days, F_enc) float32
+    dec_base: np.ndarray              # (N_days, F_dec) float32
+    tgt_matrix: np.ndarray            # (N_days, T) float32
+    target_indices_in_encoder: List[int]
+    enc_features: List[str]
+    dec_features: List[str]
+    seas_matrix: Optional[np.ndarray] = None
+    seas_cal_offsets: Optional[np.ndarray] = None
+    static_arr: Optional[np.ndarray] = None
+    up_values: Optional[np.ndarray] = None
+    up_observed: Optional[np.ndarray] = None
+    known_days: int = 0
+    dec_up_col: Optional[int] = None
+    dec_known_col: Optional[int] = None
+    dec_change_col: Optional[int] = None
+    bp_cols: Optional[List[int]] = None
+    bp_known_col: Optional[int] = None
+    bp_observed: Optional[np.ndarray] = None
+    en_cols: Optional[List[int]] = None
+    en_known_col: Optional[int] = None
+    en_observed: Optional[np.ndarray] = None
+    int_cols: Optional[List[int]] = None
+    int_known_col: Optional[int] = None
+    int_observed: Optional[np.ndarray] = None
+    pr_col: Optional[int] = None
+    pr_known_col: Optional[int] = None
+    pr_change_col: Optional[int] = None
+    pr_values: Optional[np.ndarray] = None
+    pr_observed: Optional[np.ndarray] = None
+    lead_col: Optional[int] = None
+    site_fc_lookup: Optional[dict] = None
+
+
+class IndexedWindowDataset:
+    """
+    Zero-copy window store backed by compact per-station float32 matrices plus
+    an `(station_pos, start_row)` index array.
+
+    On 150 sites x 25 years (~1.37M windows), `windowing.stack()` allocates
+    ~19.7 GB for dense `(N, 60, F)` arrays and crashes `tf.data.from_tensor_slices`
+    at TensorFlow's 2 GB protobuf limit. `IndexedWindowDataset` keeps memory
+    under ~350 MB while materializing batches bit-for-bit identical to
+    `build_windows()` + `stack()`.
+    """
+
+    def __init__(
+        self,
+        stations: List[_StationBlock],
+        station_pos: np.ndarray,
+        start_rows: np.ndarray,
+        anchor_ns: np.ndarray,
+        *,
+        encoder_days: int = ENCODER_DAYS,
+        decoder_days: int = DECODER_DAYS,
+        scalers: Optional[dict] = None,
+        hold_upstream_beyond_known: bool = True,
+        seasonal_steps: int = SEASONAL_STEPS,
+        seasonal_block_days: int = SEASONAL_BLOCK_DAYS,
+        station_idx_override: Optional[np.ndarray] = None,
+        basin_idx_override: Optional[np.ndarray] = None,
+    ):
+        self.stations = stations
+        self.station_pos = np.asarray(station_pos, dtype=np.int32)
+        self.start_rows = np.asarray(start_rows, dtype=np.int32)
+        self.anchor_ns = np.asarray(anchor_ns, dtype='datetime64[ns]')
+        self.encoder_days = int(encoder_days)
+        self.decoder_days = int(decoder_days)
+        self.scalers = scalers
+        self.hold_upstream_beyond_known = bool(hold_upstream_beyond_known)
+        self.seasonal_steps = int(seasonal_steps)
+        self.seasonal_block_days = int(seasonal_block_days)
+        self.station_idx_override = (
+            None if station_idx_override is None else np.asarray(station_idx_override, dtype=np.int32)
+        )
+        self.basin_idx_override = (
+            None if basin_idx_override is None else np.asarray(basin_idx_override, dtype=np.int32)
+        )
+        self._lead_norm = np.arange(1, self.decoder_days + 1, dtype=float) / float(self.decoder_days)
+        first = stations[0] if stations else None
+        self.enc_dim = int(first.enc_matrix.shape[1]) if first is not None else len(ENCODER_FEATURES)
+        self.dec_dim = int(first.dec_base.shape[1]) if first is not None else len(DECODER_FEATURES)
+        self.tgt_dim = int(first.tgt_matrix.shape[1]) if first is not None else len(TARGET_FEATURES)
+        self.has_static = bool(first is not None and first.static_arr is not None)
+        self.static_dim = int(first.static_arr.shape[0]) if self.has_static else 0
+        self.has_seasonal = bool(first is not None and first.seas_matrix is not None)
+        self.seas_dim = int(first.seas_matrix.shape[1]) if self.has_seasonal else 0
+
+    def __len__(self) -> int:
+        return int(len(self.station_pos))
+
+    def subset(self, mask_or_indices,
+               station_idx_override: Optional[np.ndarray] = None,
+               basin_idx_override: Optional[np.ndarray] = None) -> 'IndexedWindowDataset':
+        idx = np.asarray(mask_or_indices)
+        st_ov = station_idx_override
+        if st_ov is None and self.station_idx_override is not None:
+            st_ov = self.station_idx_override[idx]
+        ba_ov = basin_idx_override
+        if ba_ov is None and self.basin_idx_override is not None:
+            ba_ov = self.basin_idx_override[idx]
+        return IndexedWindowDataset(
+            self.stations,
+            self.station_pos[idx],
+            self.start_rows[idx],
+            self.anchor_ns[idx],
+            encoder_days=self.encoder_days,
+            decoder_days=self.decoder_days,
+            scalers=self.scalers,
+            hold_upstream_beyond_known=self.hold_upstream_beyond_known,
+            seasonal_steps=self.seasonal_steps,
+            seasonal_block_days=self.seasonal_block_days,
+            station_idx_override=st_ov,
+            basin_idx_override=ba_ov,
+        )
+
+    @classmethod
+    def concat(cls, parts: List['IndexedWindowDataset']) -> 'IndexedWindowDataset':
+        non_empty = [p for p in parts if len(p) > 0]
+        if not non_empty:
+            return parts[0]
+        ref = non_empty[0]
+        has_st_ov = any(p.station_idx_override is not None for p in non_empty)
+        has_ba_ov = any(p.basin_idx_override is not None for p in non_empty)
+        st_ov = (np.concatenate([
+            p.station_idx_override if p.station_idx_override is not None else p.station_indices()
+            for p in non_empty
+        ]) if has_st_ov else None)
+        ba_ov = (np.concatenate([
+            p.basin_idx_override if p.basin_idx_override is not None else p.basin_indices()
+            for p in non_empty
+        ]) if has_ba_ov else None)
+        return cls(
+            ref.stations,
+            np.concatenate([p.station_pos for p in non_empty]),
+            np.concatenate([p.start_rows for p in non_empty]),
+            np.concatenate([p.anchor_ns for p in non_empty]),
+            encoder_days=ref.encoder_days,
+            decoder_days=ref.decoder_days,
+            scalers=ref.scalers,
+            hold_upstream_beyond_known=ref.hold_upstream_beyond_known,
+            seasonal_steps=ref.seasonal_steps,
+            seasonal_block_days=ref.seasonal_block_days,
+            station_idx_override=st_ov,
+            basin_idx_override=ba_ov,
+        )
+
+    def station_indices(self) -> np.ndarray:
+        if self.station_idx_override is not None:
+            return self.station_idx_override.copy()
+        lut = np.array([st.station_idx for st in self.stations], dtype=np.int32)
+        return lut[self.station_pos] if len(self.station_pos) else np.zeros(0, dtype=np.int32)
+
+    def basin_indices(self) -> np.ndarray:
+        if self.basin_idx_override is not None:
+            return self.basin_idx_override.copy()
+        lut = np.array([st.basin_idx for st in self.stations], dtype=np.int32)
+        return lut[self.station_pos] if len(self.station_pos) else np.zeros(0, dtype=np.int32)
+
+    def site_ids(self) -> List[str]:
+        return [self.stations[int(p)].site_id for p in self.station_pos]
+
+    def _build_one(self, idx: int):
+        sp = int(self.station_pos[idx])
+        start = int(self.start_rows[idx])
+        st = self.stations[sp]
+        enc_days = self.encoder_days
+        total = enc_days + self.decoder_days
+        enc = st.enc_matrix[start:start + enc_days]
+        dec = st.dec_base[start + enc_days:start + total].astype(float, copy=True)
+        tgt = st.tgt_matrix[start + enc_days:start + total]
+        last = start + enc_days - 1
+        pers = enc[-1, st.target_indices_in_encoder].astype(float)
+        if st.dec_up_col is not None:
+            dec[:, st.dec_up_col], dec[:, st.dec_known_col] = upstream_decoder_window(
+                st.up_values[start + enc_days:start + total],
+                st.up_observed[start + enc_days:start + total],
+                st.known_days, st.up_values[last], st.up_observed[last])
+            if st.dec_change_col is not None:
+                dec[:, st.dec_change_col] = upstream_change(
+                    dec[:, st.dec_up_col], dec[:, st.dec_known_col],
+                    st.up_values[last], st.up_observed[last],
+                    hold_beyond_known=self.hold_upstream_beyond_known,
+                    scalers=self.scalers, anchor_flow_scaled=pers)
+        if st.bp_cols is not None:
+            dec[:, st.bp_cols], dec[:, st.bp_known_col] = basin_precip_decoder_window(
+                dec[:, st.bp_cols], st.bp_observed[start + enc_days:start + total])
+        if st.en_cols is not None:
+            dec[:, st.en_cols], dec[:, st.en_known_col] = masked_decoder_window(
+                dec[:, st.en_cols], st.en_observed[start + enc_days:start + total], ENERGY_KNOWN_DAYS)
+        if st.int_cols is not None:
+            dec[:, st.int_cols], dec[:, st.int_known_col] = masked_decoder_window(
+                dec[:, st.int_cols], st.int_observed[start + enc_days:start + total], PRECIP_INTENSITY_KNOWN_DAYS)
+        if st.pr_col is not None:
+            dec[:, st.pr_col], dec[:, st.pr_known_col], dec[:, st.pr_change_col] = prior_decoder_window(
+                st.pr_values[start + enc_days:start + total],
+                st.pr_observed[start + enc_days:start + total],
+                st.pr_values[last], st.pr_observed[last], known_days=PRIOR_KNOWN_DAYS)
+        if st.lead_col is not None:
+            dec[:, st.lead_col] = self._lead_norm
+        if st.site_fc_lookup:
+            dec = apply_reforecast_to_window(
+                dec, pd.Timestamp(st.dates[last]), st.site_fc_lookup, self.scalers,
+                dec_features=st.dec_features)
+        seas = None
+        if st.seas_matrix is not None:
+            seas_end = int(st.seas_cal_offsets[last]) if st.seas_cal_offsets is not None else last
+            seas = build_seasonal_blocks(
+                st.seas_matrix, seas_end, steps=self.seasonal_steps, block_days=self.seasonal_block_days)
+        st_idx = int(self.station_idx_override[idx]) if self.station_idx_override is not None else st.station_idx
+        ba_idx = int(self.basin_idx_override[idx]) if self.basin_idx_override is not None else st.basin_idx
+        return enc, dec.astype('float32'), tgt, pers.astype('float32'), st_idx, ba_idx, st.static_arr, seas, st
+
+    def get_batch(self, indices) -> Tuple[dict, np.ndarray]:
+        idxs = np.asarray(indices, dtype=np.int64)
+        b = len(idxs)
+        enc_b = np.empty((b, self.encoder_days, self.enc_dim), dtype='float32')
+        dec_b = np.empty((b, self.decoder_days, self.dec_dim), dtype='float32')
+        tgt_b = np.empty((b, self.decoder_days, self.tgt_dim), dtype='float32')
+        pers_b = np.empty((b, self.tgt_dim), dtype='float32')
+        st_b = np.empty((b,), dtype='int32')
+        ba_b = np.empty((b,), dtype='int32')
+        stat_b = np.empty((b, self.static_dim), dtype='float32') if self.has_static else None
+        seas_b = np.empty((b, self.seasonal_steps, self.seas_dim), dtype='float32') if self.has_seasonal else None
+        for j, i in enumerate(idxs):
+            enc, dec, tgt, pers, si, bi, svec, seas, _ = self._build_one(int(i))
+            enc_b[j] = enc
+            dec_b[j] = dec
+            tgt_b[j] = tgt
+            pers_b[j] = pers
+            st_b[j] = si
+            ba_b[j] = bi
+            if stat_b is not None:
+                stat_b[j] = svec
+            if seas_b is not None:
+                seas_b[j] = seas
+        inputs = {
+            'encoder_input': enc_b,
+            'decoder_input': dec_b,
+            'persistence_input': pers_b,
+            'station_input': st_b,
+            'basin_input': ba_b,
+        }
+        if stat_b is not None:
+            inputs['static_input'] = stat_b
+        if seas_b is not None:
+            inputs['seasonal_input'] = seas_b
+        return inputs, tgt_b
+
+    def targets_and_persistence(self) -> Tuple[np.ndarray, np.ndarray]:
+        """Lightweight extraction of (targets (N, H, T), persistence (N, T)) without stacking encoders."""
+        n = len(self)
+        tgt_all = np.empty((n, self.decoder_days, self.tgt_dim), dtype='float32')
+        pers_all = np.empty((n, self.tgt_dim), dtype='float32')
+        enc_days = self.encoder_days
+        total = enc_days + self.decoder_days
+        for i in range(n):
+            st = self.stations[int(self.station_pos[i])]
+            s = int(self.start_rows[i])
+            tgt_all[i] = st.tgt_matrix[s + enc_days:s + total]
+            pers_all[i] = st.enc_matrix[s + enc_days - 1, st.target_indices_in_encoder]
+        return tgt_all, pers_all
+
+    def to_samples(self) -> List[WindowedSample]:
+        """Materialize WindowedSample objects (for evaluation, hindcast charts, or small splits)."""
+        out: List[WindowedSample] = []
+        for i in range(len(self)):
+            enc, dec, tgt, pers, si, bi, svec, seas, st = self._build_one(i)
+            out.append(WindowedSample(
+                encoder_X=enc.astype(float, copy=True),
+                decoder_X=dec.astype(float, copy=True),
+                target_Y=tgt.astype(float, copy=True),
+                persistence_anchor=pers.astype(float, copy=True),
+                station_idx=si,
+                basin_idx=bi,
+                site_id=st.site_id,
+                anchor_date=pd.Timestamp(self.anchor_ns[i]),
+                static_X=svec,
+                seasonal_X=seas,
+            ))
+        return out
+
+    def chronological_split(self, val_frac: float = 0.15, test_frac: float = 0.15,
+                            embargo_days: int = DECODER_DAYS) -> Tuple['IndexedWindowDataset', 'IndexedWindowDataset', 'IndexedWindowDataset']:
+        """Global chronological split matching `windowing.chronological_split` with zero array copies."""
+        if val_frac + test_frac >= 1.0:
+            raise ValueError("val_frac + test_frac must be < 1")
+        if len(self) == 0:
+            empty = np.zeros(0, dtype=np.int64)
+            return self.subset(empty), self.subset(empty), self.subset(empty)
+        train_frac = 1.0 - val_frac - test_frac
+        first_date = pd.Timestamp(self.anchor_ns.min())
+        last_date = pd.Timestamp(self.anchor_ns.max())
+        span = (last_date - first_date).days
+        train_end = np.datetime64(first_date + pd.Timedelta(days=int(span * train_frac)))
+        val_start = np.datetime64(first_date + pd.Timedelta(days=int(span * train_frac) + embargo_days))
+        val_end = np.datetime64(pd.Timestamp(val_start) + pd.Timedelta(days=int(span * val_frac)))
+        test_start = np.datetime64(pd.Timestamp(val_end) + pd.Timedelta(days=embargo_days))
+        tr_idx = np.flatnonzero(self.anchor_ns <= train_end)
+        va_idx = np.flatnonzero((self.anchor_ns >= val_start) & (self.anchor_ns <= val_end))
+        te_idx = np.flatnonzero(self.anchor_ns >= test_start)
+        return self.subset(tr_idx), self.subset(va_idx), self.subset(te_idx)
+
+    def to_tf_dataset(self, batch_size: int, sample_weights: Optional[np.ndarray] = None,
+                      has_band: bool = False, shuffle: bool = False, seed: Optional[int] = None,
+                      include_targets: bool = True):
+        """
+        Build a streaming `tf.data.Dataset` via `from_generator` that yields
+        pre-batched slices on the fly. Never hits TensorFlow's 2 GB protobuf
+        limit and keeps host RAM bounded to O(station tables + batch).
+        """
+        import tensorflow as tf
+        import model as model_mod
+
+        n = len(self)
+        input_sig = {
+            'encoder_input': tf.TensorSpec(shape=(None, self.encoder_days, self.enc_dim), dtype=tf.float32),
+            'decoder_input': tf.TensorSpec(shape=(None, self.decoder_days, self.dec_dim), dtype=tf.float32),
+            'persistence_input': tf.TensorSpec(shape=(None, self.tgt_dim), dtype=tf.float32),
+            'station_input': tf.TensorSpec(shape=(None,), dtype=tf.int32),
+            'basin_input': tf.TensorSpec(shape=(None,), dtype=tf.int32),
+        }
+        if self.has_static:
+            input_sig['static_input'] = tf.TensorSpec(shape=(None, self.static_dim), dtype=tf.float32)
+        if self.has_seasonal:
+            input_sig['seasonal_input'] = tf.TensorSpec(
+                shape=(None, self.seasonal_steps, self.seas_dim), dtype=tf.float32)
+
+        if not include_targets:
+            def _gen_x():
+                for start in range(0, n, batch_size):
+                    xb, _ = self.get_batch(np.arange(start, min(start + batch_size, n)))
+                    yield (xb,)
+            return tf.data.Dataset.from_generator(_gen_x, output_signature=(input_sig,)).prefetch(tf.data.AUTOTUNE)
+
+        y_spec = tf.TensorSpec(shape=(None, self.decoder_days, self.tgt_dim), dtype=tf.float32)
+        out_y_sig = ({model_mod.POINT_OUTPUT: y_spec, model_mod.QUANTILE_OUTPUT: y_spec}
+                     if has_band else y_spec)
+        if sample_weights is not None:
+            w_arr = np.asarray(sample_weights, dtype='float32')
+            w_spec = tf.TensorSpec(shape=(None,) + tuple(w_arr.shape[1:]), dtype=tf.float32)
+            out_w_sig = ({model_mod.POINT_OUTPUT: w_spec, model_mod.QUANTILE_OUTPUT: w_spec}
+                         if has_band else w_spec)
+            sig = (input_sig, out_y_sig, out_w_sig)
+        else:
+            w_arr = None
+            sig = (input_sig, out_y_sig)
+
+        epoch_counter = [0]
+
+        def _gen():
+            order = np.arange(n, dtype=np.int64)
+            if shuffle:
+                rng_seed = None if seed is None else int(seed) + epoch_counter[0]
+                epoch_counter[0] += 1
+                np.random.default_rng(rng_seed).shuffle(order)
+            for start in range(0, n, batch_size):
+                b_idx = order[start:start + batch_size]
+                xb, yb = self.get_batch(b_idx)
+                yt = {model_mod.POINT_OUTPUT: yb, model_mod.QUANTILE_OUTPUT: yb} if has_band else yb
+                if w_arr is not None:
+                    wb = w_arr[b_idx]
+                    wt = {model_mod.POINT_OUTPUT: wb, model_mod.QUANTILE_OUTPUT: wb} if has_band else wb
+                    yield xb, yt, wt
+                else:
+                    yield xb, yt
+
+        return tf.data.Dataset.from_generator(_gen, output_signature=sig).prefetch(tf.data.AUTOTUNE)
+
+
+def build_indexed_windows(
+    df: pd.DataFrame,
+    encoder_days: int = ENCODER_DAYS,
+    decoder_days: int = DECODER_DAYS,
+    scalers: Optional[dict] = None,
+    hold_upstream_beyond_known: bool = True,
+    forecast_table: Optional[pd.DataFrame] = None,
+    static_vectors: Optional[Dict[str, np.ndarray]] = None,
+    encoder_features: Optional[List[str]] = None,
+    decoder_features: Optional[List[str]] = None,
+    seasonal_features: Optional[List[str]] = None,
+    seasonal_steps: int = SEASONAL_STEPS,
+    seasonal_block_days: int = SEASONAL_BLOCK_DAYS,
+) -> IndexedWindowDataset:
+    """
+    Build a zero-copy `IndexedWindowDataset` producing bit-for-bit identical
+    windows to `build_windows()` using ~50x less host RAM.
+    """
+    enc_features = list(encoder_features) if encoder_features is not None else list(ENCODER_FEATURES)
+    dec_features = list(decoder_features) if decoder_features is not None else list(DECODER_FEATURES)
+    seas_features = list(seasonal_features) if seasonal_features else None
+    required = ((set(enc_features) | set(dec_features) | set(TARGET_FEATURES) | {
+        'Date', 'site_id', 'station_idx'})
+        - set(WINDOW_BUILT_DECODER_FEATURES)
+        - set(OPTIONAL_DATASET_FEATURES))
+    missing = sorted(required - set(df.columns))
+    if missing:
+        raise ValueError(f"Missing required columns for windowing: {missing}")
+
+    static_dim = None
+    if static_vectors:
+        first_vec = next(iter(static_vectors.values()), None)
+        if first_vec is not None:
+            static_dim = int(np.asarray(first_vec).shape[0])
+
+    stations: List[_StationBlock] = []
+    pos_parts: List[np.ndarray] = []
+    start_parts: List[np.ndarray] = []
+    anchor_parts: List[np.ndarray] = []
+    total = encoder_days + decoder_days
+    target_indices_in_encoder = [enc_features.index(c) for c in TARGET_FEATURES]
+
+    for site_id, station_df in df.groupby('site_id'):
+        sdf = station_df.sort_values('Date').reset_index(drop=True)
+        if len(sdf) < total:
+            continue
+        for col in OPTIONAL_DATASET_FEATURES:
+            if col not in sdf.columns:
+                sdf[col] = 0.0
+        dates = pd.to_datetime(sdf['Date']).to_numpy()
+        day_gaps = np.diff(dates).astype('timedelta64[D]').astype(int)
+        enc_matrix = sdf[enc_features].to_numpy(dtype='float32')
+        dec_frame = sdf.reindex(columns=dec_features)
+        for col in WINDOW_BUILT_DECODER_FEATURES:
+            if col in dec_frame.columns:
+                dec_frame[col] = 0.0
+        dec_base = dec_frame.to_numpy(dtype='float32')
+        tgt_matrix = sdf[TARGET_FEATURES].to_numpy(dtype='float32')
+
+        seas_matrix = None
+        seas_cal_offsets = None
+        if seas_features:
+            raw_seas = sdf.reindex(columns=seas_features, fill_value=0.0).to_numpy(dtype='float32')
+            if len(day_gaps) and (day_gaps != 1).any():
+                d_ts = pd.to_datetime(dates)
+                offsets = ((d_ts - d_ts[0]).days).to_numpy(dtype=int)
+                cal_len = int(offsets[-1]) + 1
+                if cal_len <= 50000:
+                    cal_mat = np.full((cal_len, raw_seas.shape[1]), np.nan, dtype='float32')
+                    cal_mat[offsets] = raw_seas
+                    seas_matrix = cal_mat
+                    seas_cal_offsets = offsets
+                else:
+                    seas_matrix = raw_seas
+            else:
+                seas_matrix = raw_seas
+
+        svec = None
+        if static_vectors is not None:
+            svec = static_vectors.get(site_id)
+            if svec is None and static_dim is not None:
+                svec = np.zeros((static_dim,), dtype='float32')
+            elif svec is not None:
+                svec = np.asarray(svec, dtype='float32')
+
+        has_up = ('upstream_flow' in dec_features and 'upstream_known' in dec_features)
+        has_bp = (all(c in dec_features for c in BASIN_PRECIP_FEATURES)
+                  and 'basin_precip_known' in dec_features)
+        has_en = (all(c in dec_features for c in ENERGY_FEATURES)
+                  and 'energy_known' in dec_features)
+        has_int = (all(c in dec_features for c in INTENSITY_FEATURES)
+                   and 'precip_intensity_known' in dec_features)
+        has_pr = all(c in dec_features for c in ('prior_flow', 'prior_known', 'prior_change'))
+
+        block = _StationBlock(
+            site_id=str(site_id),
+            station_idx=int(sdf['station_idx'].iloc[0]),
+            basin_idx=int(sdf['basin_idx'].iloc[0]) if 'basin_idx' in sdf.columns else 0,
+            dates=dates,
+            enc_matrix=enc_matrix,
+            dec_base=dec_base,
+            tgt_matrix=tgt_matrix,
+            target_indices_in_encoder=target_indices_in_encoder,
+            enc_features=enc_features,
+            dec_features=dec_features,
+            seas_matrix=seas_matrix,
+            seas_cal_offsets=seas_cal_offsets,
+            static_arr=svec,
+            up_values=sdf['upstream_flow'].to_numpy(dtype=float) if has_up else None,
+            up_observed=sdf['upstream_observed'].to_numpy(dtype=float) if has_up else None,
+            known_days=(int(sdf[UPSTREAM_KNOWN_DAYS_COLUMN].iloc[0])
+                        if (has_up and UPSTREAM_KNOWN_DAYS_COLUMN in sdf.columns) else 0),
+            dec_up_col=dec_features.index('upstream_flow') if has_up else None,
+            dec_known_col=dec_features.index('upstream_known') if has_up else None,
+            dec_change_col=(dec_features.index('upstream_change')
+                            if (has_up and 'upstream_change' in dec_features) else None),
+            bp_cols=[dec_features.index(c) for c in BASIN_PRECIP_FEATURES] if has_bp else None,
+            bp_known_col=dec_features.index('basin_precip_known') if has_bp else None,
+            bp_observed=sdf['basin_precip_observed'].to_numpy(dtype=float) if has_bp else None,
+            en_cols=[dec_features.index(c) for c in ENERGY_FEATURES] if has_en else None,
+            en_known_col=dec_features.index('energy_known') if has_en else None,
+            en_observed=sdf['energy_observed'].to_numpy(dtype=float) if has_en else None,
+            int_cols=[dec_features.index(c) for c in INTENSITY_FEATURES] if has_int else None,
+            int_known_col=dec_features.index('precip_intensity_known') if has_int else None,
+            int_observed=sdf['precip_intensity_observed'].to_numpy(dtype=float) if has_int else None,
+            pr_col=dec_features.index('prior_flow') if has_pr else None,
+            pr_known_col=dec_features.index('prior_known') if has_pr else None,
+            pr_change_col=dec_features.index('prior_change') if has_pr else None,
+            pr_values=sdf['prior_flow'].to_numpy(dtype=float) if has_pr else None,
+            pr_observed=sdf['prior_observed'].to_numpy(dtype=float) if has_pr else None,
+            lead_col=dec_features.index('lead_day_norm') if 'lead_day_norm' in dec_features else None,
+            site_fc_lookup=_index_reforecast_for_site(forecast_table, str(site_id)) or None,
+        )
+
+        # Vectorized contiguity + finiteness check across candidate start indices.
+        n_cand = len(sdf) - total + 1
+        bad_gap = (day_gaps != 1).astype(np.int32)
+        gap_cs = np.concatenate(([0], np.cumsum(bad_gap)))
+        contig_ok = (gap_cs[total - 1:] - gap_cs[:n_cand]) == 0
+
+        enc_bad = (~np.isfinite(enc_matrix).all(axis=1)).astype(np.int32)
+        enc_cs = np.concatenate(([0], np.cumsum(enc_bad)))
+        enc_ok = (enc_cs[encoder_days:encoder_days + n_cand] - enc_cs[:n_cand]) == 0
+
+        tgt_bad = (~np.isfinite(tgt_matrix).all(axis=1)).astype(np.int32)
+        tgt_cs = np.concatenate(([0], np.cumsum(tgt_bad)))
+        tgt_ok = (tgt_cs[total:] - tgt_cs[encoder_days:encoder_days + n_cand]) == 0
+
+        # Non-window-built decoder columns that stay unmasked must also be finite.
+        masked_dec_cols = set(WINDOW_BUILT_DECODER_FEATURES)
+        if has_up:
+            masked_dec_cols.add('upstream_flow')
+        if has_bp:
+            masked_dec_cols.update(BASIN_PRECIP_FEATURES)
+        if has_en:
+            masked_dec_cols.update(ENERGY_FEATURES)
+        if has_int:
+            masked_dec_cols.update(INTENSITY_FEATURES)
+        if has_pr:
+            masked_dec_cols.add('prior_flow')
+        unmasked_dec_idx = [i for i, c in enumerate(dec_features) if c not in masked_dec_cols]
+        if unmasked_dec_idx:
+            dec_bad = (~np.isfinite(dec_base[:, unmasked_dec_idx]).all(axis=1)).astype(np.int32)
+            dec_cs = np.concatenate(([0], np.cumsum(dec_bad)))
+            dec_ok = (dec_cs[total:] - dec_cs[encoder_days:encoder_days + n_cand]) == 0
+        else:
+            dec_ok = np.ones(n_cand, dtype=bool)
+
+        valid_starts = np.flatnonzero(contig_ok & enc_ok & tgt_ok & dec_ok).astype(np.int32)
+        if len(valid_starts):
+            s_pos = len(stations)
+            stations.append(block)
+            pos_parts.append(np.full(len(valid_starts), s_pos, dtype=np.int32))
+            start_parts.append(valid_starts)
+            anchor_parts.append(dates[valid_starts].astype('datetime64[ns]'))
+
+    if not pos_parts:
+        return IndexedWindowDataset(
+            stations, np.zeros(0, dtype=np.int32), np.zeros(0, dtype=np.int32),
+            np.zeros(0, dtype='datetime64[ns]'),
+            encoder_days=encoder_days, decoder_days=decoder_days,
+            scalers=scalers, hold_upstream_beyond_known=hold_upstream_beyond_known,
+            seasonal_steps=seasonal_steps, seasonal_block_days=seasonal_block_days,
+        )
+    return IndexedWindowDataset(
+        stations,
+        np.concatenate(pos_parts),
+        np.concatenate(start_parts),
+        np.concatenate(anchor_parts),
+        encoder_days=encoder_days,
+        decoder_days=decoder_days,
+        scalers=scalers,
+        hold_upstream_beyond_known=hold_upstream_beyond_known,
+        seasonal_steps=seasonal_steps,
+        seasonal_block_days=seasonal_block_days,
+    )

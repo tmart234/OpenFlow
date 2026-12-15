@@ -132,10 +132,11 @@ def cross_validate(data: pd.DataFrame, scalers: dict, num_stations: int, num_bas
         scalers=scalers, forecast_table=forecast_table, static_vectors=base_static,
         encoder_features=active_enc_features, decoder_features=active_dec_features,
         seasonal_features=seasonal_features)
+    seas_lookback = n_seas_steps * windowing.SEASONAL_BLOCK_DAYS if seasonal_features else 0
     if mode == 'leave-basin-out':
         base_splits = windowing.leave_basin_out_folds(base_samples, n_folds=folds)
     else:
-        base_splits = windowing.water_year_folds(base_samples, folds)
+        base_splits = windowing.water_year_folds(base_samples, folds, seasonal_days=seas_lookback)
 
     raw_wy = (pd.to_datetime(raw_data['Date']).map(windowing.water_year)
               if raw_data is not None and not raw_data.empty else None)
@@ -178,7 +179,7 @@ def cross_validate(data: pd.DataFrame, scalers: dict, num_stations: int, num_bas
                 seasonal_features=seasonal_features)
             fold_split = (windowing.leave_basin_out_folds(fold_samples, n_folds=folds)[k]
                           if mode == 'leave-basin-out'
-                          else windowing.water_year_folds(fold_samples, folds)[k])
+                          else windowing.water_year_folds(fold_samples, folds, seasonal_days=seas_lookback)[k])
         elif mode == 'leave-basin-out' and use_static and fold_static is not None:
             fold_samples = windowing.build_windows(
                 data, windowing.ENCODER_DAYS, windowing.DECODER_DAYS,
@@ -215,7 +216,9 @@ def cross_validate(data: pd.DataFrame, scalers: dict, num_stations: int, num_bas
         point, band = model_mod.point_forecast(pred), model_mod.band_forecast(pred)
         fc = evaluate.forecasts(
             fold_split.test, point, fold_scalers, band=band, quantiles=train.QUANTILES,
-            station_areas_km2=station_areas_km2)
+            station_areas_km2=station_areas_km2,
+            encoder_features=active_enc_features,
+            decoder_features=active_dec_features)
         fold_report = evaluate.build_report(fc)
         entry = {
             'fold': k,

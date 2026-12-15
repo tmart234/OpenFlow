@@ -142,7 +142,7 @@ def _flow(site_id: str, start, end, nws_lid: Optional[str] = None,
     if prefix == 'DWR':
         df = get_CODWR_flow.get_historical_data(sid, start, end)
     else:
-        df = get_flow.get_daily_flow_data(sid, start, end)
+        df = get_flow.get_daily_flow_data(sid, start, end, prefer_dv=True)
     if not nws_lid:
         return df
     last = pd.to_datetime(df['Date']).max() if df is not None and len(df) else pd.Timestamp(start)
@@ -157,9 +157,13 @@ def _flow(site_id: str, start, end, nws_lid: Optional[str] = None,
     local = obs.set_index('time')['flow_cfs'].tz_convert(tz)
     daily = local.groupby(local.index.date).agg(['min', 'max', 'mean'])
     daily.index = pd.DatetimeIndex(daily.index)
-    if prefix == 'DWR':
-        # The DWR archive the model trained on is one daily mean per day
-        # (Min Flow == Max Flow); top-up days must look the same.
+    mean_only_archive = (prefix == 'DWR')
+    if not mean_only_archive and df is not None and len(df):
+        recent = df.tail(30)
+        mean_only_archive = not bool((recent['Max Flow'] > recent['Min Flow'] + 1e-6).any())
+    if mean_only_archive:
+        # Mean-only archives (CO DWR or USGS 00003-only DV) have Min Flow == Max Flow;
+        # top-up days must look the same so persistence_input never jumps.
         daily['min'] = daily['max'] = daily['mean']
     # Rescale NWPS top-up days onto the archive's training scale whenever
     # enough overlapping days exist to measure a rating-curve shift (e.g.
@@ -174,7 +178,7 @@ def _flow(site_id: str, start, end, nws_lid: Optional[str] = None,
         if len(both) >= MIN_FLOW_SPLICE_OVERLAP_DAYS:
             ratio_min = float(np.median(both['Min Flow'] / both['min']))
             ratio_max = float(np.median(both['Max Flow'] / both['max']))
-            if prefix == 'DWR':
+            if mean_only_archive:
                 ratio_min = ratio_max = 0.5 * (ratio_min + ratio_max)
             if abs(ratio_max - 1.0) > 0.05:
                 logger.info("Rescaling %s NWPS top-up by %.3f (%.0f overlap days)",
@@ -371,12 +375,18 @@ def prepare_inputs(site_id: str, art: dict, today=None, tz: Optional[str] = None
     seas_block = int(cfg_tc.get('seasonal_block_days') or windowing.SEASONAL_BLOCK_DAYS)
     all_model_cols = set(enc_cols) | set(dec_cols) | set(seasonal_feats)
 
-    # Save/restore env vars for optional sources so alternating legacy and
-    # new models within one process never leaks disable flags across calls.
+    # Save/restore env vars for optional sources and physics toggles so
+    # alternating legacy and new models within one process never leaks flags.
     saved_env = {f'OPENFLOW_DISABLE_{k}': os.environ.get(f'OPENFLOW_DISABLE_{k}')
                  for k in ('SMAP', 'DROUGHT', 'RESERVOIR', 'UPSTREAM', 'BASIN_PRECIP',
                            'ENERGY', 'HYDRO_FORCING', 'GRIDDED_SWE', 'GROUNDWATER', 'PRIOR')}
+    saved_env['OPENFLOW_SEASONAL_SNOW_DENSITY'] = os.environ.get('OPENFLOW_SEASONAL_SNOW_DENSITY')
+    saved_env['OPENFLOW_HYDRO_MULTICOORD'] = os.environ.get('OPENFLOW_HYDRO_MULTICOORD')
     _mirror_disabled_sources(cfg_tc, scalers)
+    if 'seasonal_snow_density' in cfg_tc:
+        os.environ['OPENFLOW_SEASONAL_SNOW_DENSITY'] = '1' if cfg_tc['seasonal_snow_density'] else '0'
+    if 'hydro_multicoord' in cfg_tc:
+        os.environ['OPENFLOW_HYDRO_MULTICOORD'] = '1' if cfg_tc['hydro_multicoord'] else '0'
     try:
         enc_days, dec_days = cfg_tc['encoder_days'], cfg_tc['decoder_days']
         reg = art['registry'].get(site_id)
@@ -384,6 +394,10 @@ def prepare_inputs(site_id: str, art: dict, today=None, tz: Optional[str] = None
         now = pd.Timestamp.now(tz=tz) if today is None else pd.Timestamp(today)
         today = (now.tz_convert(tz).tz_localize(None) if now.tzinfo else now).normalize()
         hist_days = max(enc_days, seas_steps * seas_block) if seasonal_feats else enc_days
+        if 'wb_365d' in all_model_cols and 'wb_365d' in scalers:
+            hist_days = max(hist_days, enc_days + 365)
+        elif 'wb_90d' in all_model_cols and 'wb_90d' in scalers:
+            hist_days = max(hist_days, enc_days + 90)
         start = today - pd.Timedelta(days=hist_days + HISTORY_PAD_DAYS)
         prefix, sid = site_id.split(':', 1)
         coords = _coords(site_id)
@@ -394,12 +408,20 @@ def prepare_inputs(site_id: str, art: dict, today=None, tz: Optional[str] = None
             raise InferenceError(f"no recent flow for {site_id}")
         wx_source = cfg_tc.get('weather_source', 'noaa')
         hydro_source = cfg_tc.get('hydro_source')
+        gw_baselines = cfg_tc.get('gw_baselines')
+        want_long_gw = bool(
+            'gw_storage_index' in all_model_cols
+            and 'gw_storage_index' in scalers
+            and not gw_baselines
+        )
         fetched = combine_data.fetch_and_process_data(
             prefix, sid, start.to_pydatetime(), today.to_pydatetime(), flow,
             noaa_fallback=gridmet_point_weather, coords=coords,
             weather_source_override=wx_source,
             hydro_source_override=hydro_source,
-            include_historical_prior=False)
+            include_historical_prior=False,
+            gw_baselines=gw_baselines,
+            fetch_long_gw_baseline=want_long_gw)
         if not fetched or fetched.get('noaa_data') is None or fetched['noaa_data'].empty:
             raise InferenceError(f"no weather data for {site_id} (NOAA GHCND and the gridMET fallback both empty)")
 
@@ -570,7 +592,11 @@ def prepare_inputs(site_id: str, art: dict, today=None, tz: Optional[str] = None
         dec_X = dec_df.to_numpy(dtype=float)
 
         t_idx = [enc_cols.index(c) for c in target_cols]
-        known_days = int(cfg_tc.get('upstream_known_days', {}).get(site_id, 0))
+        known_map = cfg_tc.get('upstream_known_days') or {}
+        if site_id in known_map:
+            known_days = int(known_map[site_id])
+        else:
+            known_days = get_upstream.known_days(up_cfg, dec_days)
         if 'upstream_flow' in dec_cols and 'upstream_known' in dec_cols:
             up_col = dec_cols.index('upstream_flow')
             up_known_col = dec_cols.index('upstream_known')

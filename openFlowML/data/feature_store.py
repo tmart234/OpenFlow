@@ -31,6 +31,7 @@ import argparse
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
+import threading
 import logging
 import os
 import sys
@@ -48,7 +49,7 @@ from data import basin_zones, get_upstream  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 DEFAULT_CACHE_DIR = os.path.expanduser('~/.cache/openflow/dataset')
 DEFAULT_REFRESH_DAYS = 14
 # Boundary buffer on incremental splices: keep freshly fetched rows starting
@@ -69,7 +70,6 @@ _FEATURE_TOGGLE_VARS = (
     'OPENFLOW_DISABLE_GRIDDED_SWE',
     'OPENFLOW_DISABLE_PRIOR',
     'OPENFLOW_DISABLE_GROUNDWATER',
-    'OPENFLOW_SEASONAL_SNOW_DENSITY',
 )
 
 
@@ -119,20 +119,28 @@ def station_fingerprint(site_id: str,
     z_cfg = basin_zones.station_zones(site_id, zones)
     z_meta = None
     if z_cfg:
+        z_areas = {
+            z: (z_cfg.get('zones') or {}).get(z, {}).get('area_km2')
+            for z in ('local', 'mid', 'far')
+        }
         z_meta = {
             'generated': z_cfg.get('generated'),
             'contributing_area_km2': z_cfg.get('contributing_area_km2'),
             'zone_km': z_cfg.get('zone_km'),
+            'zone_areas': z_areas,
             'ungauged_area_km2': (z_cfg.get('ungauged') or {}).get('area_km2'),
             'ungauged_gauges': (z_cfg.get('ungauged') or {}).get('gauges'),
         }
     hydro_multicoord = os.getenv('OPENFLOW_HYDRO_MULTICOORD', '1').strip() not in ('0', 'false', 'False')
+    from data import get_gridded_swe
+    seasonal_snow_density = get_gridded_swe._seasonal_density_enabled()
     payload = {
         'schema_version': SCHEMA_VERSION,
         'site_id': site_id,
         'weather_source': weather_source,
         'hydro_source': hydro_source,
         'hydro_multicoord': hydro_multicoord,
+        'seasonal_snow_density': seasonal_snow_density,
         'disabled': disabled,
         'upstream': up_cfg,
         'basin_zones': z_meta,
@@ -284,6 +292,25 @@ def _splice_backfill(backfill: pd.DataFrame, existing: pd.DataFrame,
     return _clean_frame(pd.concat([older, existing], ignore_index=True))
 
 
+def _recompute_hydro_state_if_present(df: pd.DataFrame, site_id: str) -> pd.DataFrame:
+    """
+    Recompute stateful hydrologic memory columns (`baseflow_q`, `recession_*`,
+    `api_30`, `wb_90d`, `wb_365d`, etc.) across the full stitched station frame
+    after an incremental refresh or historical backfill so trailing rows never
+    carry truncated 14-day filter state.
+    """
+    from data import hydro_state
+    if df.empty or not {'Date', 'Min Flow', 'Max Flow'}.issubset(df.columns):
+        return df
+    if not any(c in df.columns for c in hydro_state.HYDRO_STATE_FEATURES):
+        return df
+    hs = hydro_state.compute_hydro_state(df, site_id=site_id)
+    out = df.copy()
+    for col in hydro_state.HYDRO_STATE_FEATURES:
+        out[col] = hs[col].to_numpy(dtype='float64')
+    return out
+
+
 def load_or_update_station(
     site_id: str,
     start_date,
@@ -316,58 +343,71 @@ def load_or_update_station(
             and entry.get('schema_version') == SCHEMA_VERSION):
         cached_df = _read_station_frame(cache_dir, site_id, fmt=entry.get('format'))
 
-    if cached_df is None or cached_df.empty:
-        logger.info("Feature store [%s]: cold fetch %s..%s", site_id, req_start.date(), req_end.date())
-        fresh = _clean_frame(fetch_fn(site_id, req_start.to_pydatetime(), req_end.to_pydatetime()))
-        if fresh.empty:
-            return fresh, 'empty'
-        _, fmt = _write_station_frame(cache_dir, site_id, fresh)
-        _update_manifest(cache_dir, manifest, site_id, fp, req_start, req_end, fresh, fmt)
-        return _slice_window(fresh, req_start, req_end), 'rebuilt'
+    # Expose cache-scoped GW baselines path during fetches so incremental 14-day
+    # refreshes standardize against the station's fixed multi-year well baseline.
+    gw_bpath = os.path.join(cache_dir, 'gw_baselines.json')
+    prev_gw_bpath = os.environ.get('OPENFLOW_GW_BASELINES_PATH')
+    if prev_gw_bpath is None:
+        os.environ['OPENFLOW_GW_BASELINES_PATH'] = gw_bpath
+    try:
+        if cached_df is None or cached_df.empty:
+            logger.info("Feature store [%s]: cold fetch %s..%s", site_id, req_start.date(), req_end.date())
+            fresh = _clean_frame(fetch_fn(site_id, req_start.to_pydatetime(), req_end.to_pydatetime()))
+            if fresh.empty:
+                return fresh, 'empty'
+            _, fmt = _write_station_frame(cache_dir, site_id, fresh)
+            _update_manifest(cache_dir, manifest, site_id, fp, req_start, req_end, fresh, fmt)
+            return _slice_window(fresh, req_start, req_end), 'rebuilt'
 
-    cached_df = _clean_frame(cached_df)
-    cached_req_start = _norm_day(entry.get('requested_start') or cached_df['Date'].min())
-    cached_req_end = _norm_day(entry.get('requested_end') or cached_df['Date'].max())
-    actions = []
-    updated = cached_df
-    new_req_start = cached_req_start
-    new_req_end = cached_req_end
+        cached_df = _clean_frame(cached_df)
+        cached_req_start = _norm_day(entry.get('requested_start') or cached_df['Date'].min())
+        cached_req_end = _norm_day(entry.get('requested_end') or cached_df['Date'].max())
+        actions = []
+        updated = cached_df
+        new_req_start = cached_req_start
+        new_req_end = cached_req_end
 
-    # 1. Backfill older years if caller asks for an earlier start date.
-    if req_start < cached_req_start - pd.Timedelta(days=1):
-        bf_end = min(req_end, cached_req_start + pd.Timedelta(days=refresh_days))
-        logger.info("Feature store [%s]: backfilling %s..%s", site_id, req_start.date(), bf_end.date())
-        bf = _clean_frame(fetch_fn(site_id, req_start.to_pydatetime(), bf_end.to_pydatetime()))
-        if not bf.empty:
-            updated = _splice_backfill(bf, updated, cached_req_start)
-            new_req_start = req_start
-            actions.append('backfill')
+        # 1. Backfill older years if caller asks for an earlier start date.
+        if req_start < cached_req_start - pd.Timedelta(days=1):
+            bf_end = min(req_end, cached_req_start + pd.Timedelta(days=refresh_days))
+            logger.info("Feature store [%s]: backfilling %s..%s", site_id, req_start.date(), bf_end.date())
+            bf = _clean_frame(fetch_fn(site_id, req_start.to_pydatetime(), bf_end.to_pydatetime()))
+            if not bf.empty:
+                updated = _splice_backfill(bf, updated, cached_req_start)
+                new_req_start = req_start
+                actions.append('backfill')
 
-    # 2. Refresh trailing window if caller asks for newer dates.
-    if req_end > cached_req_end:
-        anchor = min(updated['Date'].max(), cached_req_end)
-        tail_start = max(req_start, anchor - pd.Timedelta(days=refresh_days))
-        logger.info("Feature store [%s]: incremental refresh %s..%s",
-                    site_id, tail_start.date(), req_end.date())
-        tail = _clean_frame(fetch_fn(site_id, tail_start.to_pydatetime(), req_end.to_pydatetime()))
-        if not tail.empty:
-            updated = _splice_tail(updated, tail, tail_start, refresh_days)
-            new_req_end = max(cached_req_end, req_end)
-            actions.append('incremental')
+        # 2. Refresh trailing window if caller asks for newer dates.
+        if req_end > cached_req_end:
+            anchor = min(updated['Date'].max(), cached_req_end)
+            tail_start = max(req_start, anchor - pd.Timedelta(days=refresh_days))
+            logger.info("Feature store [%s]: incremental refresh %s..%s",
+                        site_id, tail_start.date(), req_end.date())
+            tail = _clean_frame(fetch_fn(site_id, tail_start.to_pydatetime(), req_end.to_pydatetime()))
+            if not tail.empty:
+                updated = _splice_tail(updated, tail, tail_start, refresh_days)
+                new_req_end = max(cached_req_end, req_end)
+                actions.append('incremental')
+            else:
+                logger.warning("Feature store [%s]: incremental refresh returned empty; keeping cached rows",
+                               site_id)
+
+        if actions:
+            updated = _recompute_hydro_state_if_present(updated, site_id)
+            _, fmt = _write_station_frame(cache_dir, site_id, updated)
+            _update_manifest(cache_dir, manifest, site_id, fp, new_req_start, new_req_end, updated, fmt)
+            status = '+'.join(actions)
         else:
-            logger.warning("Feature store [%s]: incremental refresh returned empty; keeping cached rows",
-                           site_id)
+            logger.info("Feature store [%s]: cache hit (%d rows, %s..%s)",
+                        site_id, len(updated), updated['Date'].min().date(), updated['Date'].max().date())
+            status = 'hit'
 
-    if actions:
-        _, fmt = _write_station_frame(cache_dir, site_id, updated)
-        _update_manifest(cache_dir, manifest, site_id, fp, new_req_start, new_req_end, updated, fmt)
-        status = '+'.join(actions)
-    else:
-        logger.info("Feature store [%s]: cache hit (%d rows, %s..%s)",
-                    site_id, len(updated), updated['Date'].min().date(), updated['Date'].max().date())
-        status = 'hit'
-
-    return _slice_window(updated, req_start, req_end), status
+        return _slice_window(updated, req_start, req_end), status
+    finally:
+        if prev_gw_bpath is None:
+            os.environ.pop('OPENFLOW_GW_BASELINES_PATH', None)
+        else:
+            os.environ['OPENFLOW_GW_BASELINES_PATH'] = prev_gw_bpath
 
 
 def _slice_window(df: pd.DataFrame, start: pd.Timestamp, end: pd.Timestamp) -> pd.DataFrame:
@@ -375,23 +415,33 @@ def _slice_window(df: pd.DataFrame, start: pd.Timestamp, end: pd.Timestamp) -> p
     return df.loc[mask].reset_index(drop=True)
 
 
+_MANIFEST_LOCK = threading.Lock()
+
+
 def _update_manifest(cache_dir: str, manifest: dict, site_id: str, fingerprint: str,
                      req_start: pd.Timestamp, req_end: pd.Timestamp,
                      df: pd.DataFrame, fmt: str) -> None:
-    manifest['schema_version'] = SCHEMA_VERSION
-    manifest['updated_utc'] = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
-    manifest.setdefault('stations', {})[site_id] = {
-        'schema_version': SCHEMA_VERSION,
-        'fingerprint': fingerprint,
-        'format': fmt,
-        'requested_start': str(req_start.date()),
-        'requested_end': str(req_end.date()),
-        'min_date': str(df['Date'].min().date()),
-        'max_date': str(df['Date'].max().date()),
-        'rows': int(len(df)),
-        'updated_utc': manifest['updated_utc'],
-    }
-    _atomic_write_json(_manifest_path(cache_dir), manifest)
+    with _MANIFEST_LOCK:
+        latest = load_manifest(cache_dir)
+        now_utc = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+        entry = {
+            'schema_version': SCHEMA_VERSION,
+            'fingerprint': fingerprint,
+            'format': fmt,
+            'requested_start': str(req_start.date()),
+            'requested_end': str(req_end.date()),
+            'min_date': str(df['Date'].min().date()),
+            'max_date': str(df['Date'].max().date()),
+            'rows': int(len(df)),
+            'updated_utc': now_utc,
+        }
+        latest['schema_version'] = SCHEMA_VERSION
+        latest['updated_utc'] = now_utc
+        latest.setdefault('stations', {})[site_id] = entry
+        manifest['schema_version'] = SCHEMA_VERSION
+        manifest['updated_utc'] = now_utc
+        manifest.setdefault('stations', {})[site_id] = entry
+        _atomic_write_json(_manifest_path(cache_dir), latest)
 
 
 def sync_all(cache_dir: str = DEFAULT_CACHE_DIR,
@@ -426,19 +476,31 @@ def sync_all(cache_dir: str = DEFAULT_CACHE_DIR,
         import time as _time
         from concurrent.futures import ThreadPoolExecutor, as_completed
         _t0 = _time.time()
-        with ThreadPoolExecutor(max_workers=int(workers)) as ex:
-            futs = [ex.submit(_one, sid) for sid in site_list]
-            done = 0
-            for fut in as_completed(futs):
-                sid, msg = fut.result()
-                results[sid] = msg
-                done += 1
-                if done % 5 == 0 or done == len(site_list):
-                    _el = _time.time() - _t0
-                    _eta = (_el / done) * (len(site_list) - done)
-                    logger.info("Feature store: %d/%d (%.1f%%) | elapsed=%.1fm | eta=%.1fm | last=%s: %s",
-                                done, len(site_list), 100.0 * done / len(site_list),
-                                _el / 60.0, _eta / 60.0, sid, msg)
+        # Pin OPENFLOW_GW_BASELINES_PATH once before worker threads spawn so
+        # concurrent load_or_update_station calls never race on os.environ.
+        _gw_bpath = os.path.join(cache_dir, 'gw_baselines.json')
+        _prev_gw = os.environ.get('OPENFLOW_GW_BASELINES_PATH')
+        if _prev_gw is None:
+            os.environ['OPENFLOW_GW_BASELINES_PATH'] = _gw_bpath
+        try:
+            with ThreadPoolExecutor(max_workers=int(workers)) as ex:
+                futs = [ex.submit(_one, sid) for sid in site_list]
+                done = 0
+                for fut in as_completed(futs):
+                    sid, msg = fut.result()
+                    results[sid] = msg
+                    done += 1
+                    if done % 5 == 0 or done == len(site_list):
+                        _el = _time.time() - _t0
+                        _eta = (_el / done) * (len(site_list) - done)
+                        logger.info("Feature store: %d/%d (%.1f%%) | elapsed=%.1fm | eta=%.1fm | last=%s: %s",
+                                    done, len(site_list), 100.0 * done / len(site_list),
+                                    _el / 60.0, _eta / 60.0, sid, msg)
+        finally:
+            if _prev_gw is None:
+                os.environ.pop('OPENFLOW_GW_BASELINES_PATH', None)
+            else:
+                os.environ['OPENFLOW_GW_BASELINES_PATH'] = _prev_gw
     else:
         for site_id in site_list:
             sid, msg = _one(site_id)
