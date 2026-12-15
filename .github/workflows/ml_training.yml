@@ -245,9 +245,9 @@ jobs:
       uses: actions/cache/restore@v4
       with:
         path: ${{ runner.temp }}/openflow_dataset_cache
-        key: openflow-feature-store-v4-${{ needs.resolve-config.outputs.profile }}-${{ needs.resolve-config.outputs.site_ids_file }}-${{ needs.resolve-config.outputs.hydro_source }}-${{ github.run_id }}
+        key: openflow-feature-store-v5-${{ needs.resolve-config.outputs.profile }}-${{ needs.resolve-config.outputs.site_ids_file }}-${{ needs.resolve-config.outputs.hydro_source }}-${{ github.run_id }}
         restore-keys: |
-          openflow-feature-store-v4-${{ needs.resolve-config.outputs.profile }}-${{ needs.resolve-config.outputs.site_ids_file }}-${{ needs.resolve-config.outputs.hydro_source }}-
+          openflow-feature-store-v5-${{ needs.resolve-config.outputs.profile }}-${{ needs.resolve-config.outputs.site_ids_file }}-${{ needs.resolve-config.outputs.hydro_source }}-
 
     - name: Restore feature store cache (if available)
       env:

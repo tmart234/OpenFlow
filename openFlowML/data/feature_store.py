@@ -48,7 +48,7 @@ from data import basin_zones, get_upstream  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 DEFAULT_CACHE_DIR = os.path.expanduser('~/.cache/openflow/dataset')
 DEFAULT_REFRESH_DAYS = 14
 # Boundary buffer on incremental splices: keep freshly fetched rows starting
@@ -118,10 +118,15 @@ def station_fingerprint(site_id: str,
     z_cfg = basin_zones.station_zones(site_id, zones)
     z_meta = None
     if z_cfg:
+        z_areas = {
+            z: (z_cfg.get('zones') or {}).get(z, {}).get('area_km2')
+            for z in ('local', 'mid', 'far')
+        }
         z_meta = {
             'generated': z_cfg.get('generated'),
             'contributing_area_km2': z_cfg.get('contributing_area_km2'),
             'zone_km': z_cfg.get('zone_km'),
+            'zone_areas': z_areas,
             'ungauged_area_km2': (z_cfg.get('ungauged') or {}).get('area_km2'),
             'ungauged_gauges': (z_cfg.get('ungauged') or {}).get('gauges'),
         }

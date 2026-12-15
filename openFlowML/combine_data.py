@@ -499,6 +499,7 @@ def fetch_and_process_data(prefix, site_id, start_date, end_date, flow_data, noa
     full_id = f"{prefix}:{site_id}"
     noaa_data = pd.DataFrame()
     precomputed_basin_precip = None
+    precomputed_zone_gridmet = None
 
     if wx_source == 'gridmet' and not _disabled('OPENFLOW_DISABLE_WEATHER_FILL'):
         # Collocated 4-km gridMET at the gauge coordinates eliminates elevation
@@ -517,6 +518,7 @@ def fetch_and_process_data(prefix, site_id, start_date, end_date, flow_data, noa
                 if pt_daily is not None and not pt_daily.empty:
                     noaa_data = pt_daily
                 if z_daily is not None and not z_daily.empty:
+                    precomputed_zone_gridmet = z_daily
                     precomputed_basin_precip = z_daily[get_basin_precip.FEATURE_COLUMNS].reset_index()
             except Exception as e:
                 logger.warning("Combined gridMET zone+point fetch failed for %s (%s); falling back",
@@ -705,6 +707,7 @@ def fetch_and_process_data(prefix, site_id, start_date, end_date, flow_data, noa
         'drought_data': drought_data,
         'reservoir_data': reservoir_data,
         'basin_precip_data': basin_precip_data,
+        'basin_zone_gridmet': precomputed_zone_gridmet,
         'upstream_data': upstream_data,
         'upstream_known_days': upstream_known_days,
         'energy_data': energy_data,
@@ -772,7 +775,10 @@ def fetch_station_merged(site_id, start_date, end_date):
     if prefix == "DWR":
         flow_dataframe = get_CODWR_flow.main(sid, start_date, end_date)
     elif prefix == "USGS":
-        flow_dataframe = get_flow.main(sid, start_date, end_date)
+        try:
+            flow_dataframe = get_flow.main(sid, start_date, end_date, prefer_dv=True)
+        except TypeError:
+            flow_dataframe = get_flow.main(sid, start_date, end_date)
     else:
         logger.warning(f"Unrecognized prefix for site ID {site_id}. Skipping...")
         return pd.DataFrame()

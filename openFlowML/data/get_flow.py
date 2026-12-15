@@ -353,8 +353,8 @@ def get_daily_mean_flow(flow_site_id, start_date, end_date):
     return daily.sort_values('Date').reset_index(drop=True)
 
 
-def main(flow_site_id, start_date, end_date):
-    df = get_daily_flow_data(flow_site_id, start_date, end_date)
+def main(flow_site_id, start_date, end_date, prefer_dv: bool = False):
+    df = get_daily_flow_data(flow_site_id, start_date, end_date, prefer_dv=prefer_dv)
     data_utils.preview_data(df)
     return df
 

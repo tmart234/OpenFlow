@@ -266,9 +266,8 @@ def fit_well_baselines(well_df: pd.DataFrame,
     """
     Compute robust `(median, iqr/1.349)` depth baselines per monitoring well.
     When `fit_end_date` is provided, fits strictly on rows `<= fit_end_date`
-    (falling back to the well's full series only when fewer than `min_samples`
-    observations exist before the cutoff) so val/test years cannot leak into
-    training anomalies.
+    and skips wells lacking `min_samples` pre-cutoff observations so val/test
+    years can never leak into well baselines.
     """
     stats: Dict[str, Dict[str, float]] = {}
     if well_df is None or well_df.empty:
@@ -277,9 +276,7 @@ def fit_well_baselines(well_df: pd.DataFrame,
     for sno, grp in well_df.groupby('site_no'):
         sub = grp
         if cutoff is not None and 'Date' in grp.columns:
-            early = grp[pd.to_datetime(grp['Date']) <= cutoff]
-            if len(pd.to_numeric(early['depth_ft'], errors='coerce').dropna()) >= min_samples:
-                sub = early
+            sub = grp[pd.to_datetime(grp['Date']) <= cutoff]
         d = pd.to_numeric(sub['depth_ft'], errors='coerce').dropna()
         if len(d) < min_samples:
             continue
