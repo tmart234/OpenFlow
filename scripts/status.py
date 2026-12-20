@@ -27,7 +27,7 @@ STAGES = [
     ("era5",   "2. Open-Meteo S3 ERA5/SWE",    r"Pre-extracting Open-Meteo S3 ERA5",   35.0),
     ("nwm",    "3. NOAA NWM v3.0 S3 Priors",   r"Pre-extracting NOAA NWM v3\.0",       75.0),
     ("fstore", "4. Feature Store Sync (210)",  r"Syncing Feature Store",               80.0),
-    ("refc",   "5. Archived GFS Reforecasts",  r"get_gefs_reforecast|\(issue_date",     5.0),
+    ("refc",   "5. Archived Weather Forecasts", r"get_gefs_reforecast|\(issue_date",     5.0),
     ("train",  "6. RTX 6000 Ada Training",     r"Compute configured:|PyTorch compute:|Training member|Epoch 1/", 20.0),
     ("export", "7. Quality Gate & Export",     r"Running held-out quality gate|Exporting CoreML|ONNX export verified|CoreML export complete", 5.0),
 ]

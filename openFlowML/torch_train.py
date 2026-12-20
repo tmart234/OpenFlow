@@ -118,6 +118,9 @@ def configure_torch_compute(force_cpu: bool = False) -> dict:
         batch_size = 512 if use_gpu else 64
 
     compile_flag = _env_bool('OPENFLOW_TORCH_COMPILE', False) and use_gpu
+    # scripts/status.py uses this line to tell that training has started.
+    logger.info("PyTorch compute: %s bf16=%s compile=%s batch=%d",
+                gpu_name or 'CPU', use_bf16, compile_flag, batch_size)
     return {
         'backend': 'torch',
         'torch_version': torch.__version__,
@@ -393,6 +396,7 @@ def fit_member(
             underpredict_weight=underpredict_weight, quantiles=quantiles,
         )
         hist['loss'].append(tr_loss)
+        va_loss = None
 
         if va_loader is not None:
             va_loss = _run_epoch(
@@ -401,6 +405,9 @@ def fit_member(
                 underpredict_weight=underpredict_weight, quantiles=quantiles,
             )
             hist['val_loss'].append(va_loss)
+        logger.info("Epoch %d/%d loss=%.5f%s lr=%.2e", ep + 1, n_epochs, tr_loss,
+                    '' if va_loss is None else f' val_loss={va_loss:.5f}', cur_lr)
+        if va_loader is not None:
             if scheduler is not None:
                 scheduler.step(va_loss)
             if va_loss < best_val - 1e-6:
@@ -447,6 +454,7 @@ def fit_members(
     histories = []
     for i in range(int(size)):
         sched = lr_schedules[i] if lr_schedules is not None else None
+        logger.info("%s member %d/%d", 'Training' if sched is None else 'Refit', i + 1, int(size))
         net, h = fit_member(
             model_kwargs, train_ds, train_w, val_ds=val_ds, val_w=val_w,
             seed=int(seed) + i, epochs=epochs, patience=patience,
