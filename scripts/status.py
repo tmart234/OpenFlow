@@ -16,9 +16,8 @@ import argparse
 import os
 import re
 import subprocess
-import sys
 import time
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, Optional
 
 DEFAULT_LOG = os.path.expanduser("~/openflow_rtx6000.log")
 
@@ -29,8 +28,8 @@ STAGES = [
     ("nwm",    "3. NOAA NWM v3.0 S3 Priors",   r"Pre-extracting NOAA NWM v3\.0",       75.0),
     ("fstore", "4. Feature Store Sync (210)",  r"Syncing Feature Store",               80.0),
     ("refc",   "5. Archived GFS Reforecasts",  r"get_gefs_reforecast|\(issue_date",     5.0),
-    ("train",  "6. RTX 6000 Ada Training",     r"Compute configured:|Training member|Epoch 1/", 20.0),
-    ("export", "7. Quality Gate & Export",     r"Running held-out quality gate|Exporting CoreML", 5.0),
+    ("train",  "6. RTX 6000 Ada Training",     r"Compute configured:|PyTorch compute:|Training member|Epoch 1/", 20.0),
+    ("export", "7. Quality Gate & Export",     r"Running held-out quality gate|Exporting CoreML|ONNX export verified|CoreML export complete", 5.0),
 ]
 
 
@@ -67,7 +66,7 @@ def _gpu_line() -> str:
 
 def _tmux_running() -> bool:
     try:
-        out = subprocess.check_output(["tmux", "has-session", "-t", "openflow"], stderr=subprocess.DEVNULL)
+        subprocess.check_output(["tmux", "has-session", "-t", "openflow"], stderr=subprocess.DEVNULL)
         return True
     except Exception:
         return False
@@ -79,8 +78,9 @@ def parse_log(log_path: str) -> dict:
     text = open(log_path, errors="replace").read()
     lines = text.splitlines()
 
-    # Check if SMAP was skipped
+    # Check if optional prefetch stages were skipped (e.g. disable_smap / disable_prior=true)
     smap_enabled = bool(re.search(r"Pre-extracting NASA Earthdata SMAP", text))
+    nwm_enabled = bool(re.search(r"Pre-extracting NOAA NWM v3\.0", text))
     done_all = bool(re.search(r"==> Done! Artifacts written", text))
 
     # Determine highest stage reached
@@ -98,6 +98,9 @@ def parse_log(log_path: str) -> dict:
 
     for idx, (key, _, _, _) in enumerate(STAGES):
         if key == "smap" and not smap_enabled:
+            pcts[key] = 100.0
+            details[key] = "skipped"
+        elif key == "nwm" and not nwm_enabled and active_idx >= 3:
             pcts[key] = 100.0
             details[key] = "skipped"
         elif idx < active_idx:
@@ -170,7 +173,6 @@ def parse_log(log_path: str) -> dict:
 
     # Stage 6: Training (5 ensemble members + 5 refit members = 10 training passes)
     if active_idx == 5:
-        n_members = len(re.findall(r"Training ensemble member|Member \d+/\d+|Refit member \d+/\d+", text))
         n_epochs = len(re.findall(r"Epoch \d+/\d+", text))
         # Rough estimate: ~10 passes x ~15 epochs avg = ~150 epochs total
         pcts["train"] = min(98.0, 100.0 * n_epochs / 150.0) if n_epochs else 2.0
@@ -188,7 +190,7 @@ def parse_log(log_path: str) -> dict:
     done_weight = 0.0
     total_eta_min = 0.0
     for key, _, _, w in STAGES:
-        if key == "smap" and not smap_enabled:
+        if (key == "smap" and not smap_enabled) or (key == "nwm" and not nwm_enabled):
             continue
         # Dynamically replace default weight with measured total for active stage if known
         eff_w = w

@@ -31,9 +31,10 @@ usage() {
   cat <<EOF
 Usage: $0 [options]
   --setup                   Create/update GPU virtualenv at \$OPENFLOW_GPU_VENV ($VENV)
-  --profile NAME            Profile from openflow_config.json (active_config, rtx6000_core, rtx6000_regional, rtx6000_ada_torch)
+  --profile NAME            Profile from openflow_config.json (active_config, rtx6000_core, rtx6000_regional, rtx6000_ada_torch, rtx6000_global_triple_clock)
   --backend torch|tf        Force PyTorch 2.x (CUDA 12.x + CoreML 8+/ONNX) or TensorFlow 2.13 backend
-  --mode core|regional      Shorthand for --profile rtx6000_core | rtx6000_regional
+  --mode core|regional|ada|global
+                            Shorthand for rtx6000_core | rtx6000_regional | rtx6000_ada_torch | rtx6000_global_triple_clock
   --sync-cache              Download latest 'dataset-cache' GitHub Release via gh CLI first
   --crossval MODE           Run crossval.py instead of train.py ('water-year' or 'leave-basin-out')
   --ablation                Run Phase B Leave-One-Group-Out feature ablation (ablation.py)
@@ -54,7 +55,8 @@ while [[ $# -gt 0 ]]; do
         core) PROFILE="rtx6000_core" ;;
         regional) PROFILE="rtx6000_regional" ;;
         ada|torch) PROFILE="rtx6000_ada_torch" ;;
-        *) echo "Invalid --mode '$2' (expected 'core', 'regional', or 'ada')" >&2; exit 2 ;;
+        global|triple-clock) PROFILE="rtx6000_global_triple_clock" ;;
+        *) echo "Invalid --mode '$2' (expected 'core', 'regional', 'ada', or 'global')" >&2; exit 2 ;;
       esac
       shift 2
       ;;
@@ -199,9 +201,14 @@ if [[ "$BACKEND" == "torch" ]]; then
   if [[ "$SKIP_EXPORT" -eq 0 ]]; then
     EXPORT_FLAG="--export"
   fi
+  TC_FLAG=""
+  if [[ "${OPENFLOW_TRIPLE_CLOCK:-0}" == "1" ]]; then
+    TC_FLAG="--triple-clock"
+  fi
   "$VENV/bin/python" openFlowML/torch_train.py --base-path "$REPO_ROOT" \
-    --feature-set "$OPENFLOW_FEATURE_SET" --steady-stride "$OPENFLOW_STEADY_STRIDE" $EXPORT_FLAG
-  echo "==> Done! Artifacts written to $REPO_ROOT (lstm_model.pt, lstm_model.onnx, lstm_model.mlpackage.zip, manifest.json, quality_report.md)"
+    --feature-set "$OPENFLOW_FEATURE_SET" --static-schema "${OPENFLOW_STATIC_SCHEMA:-streamcat}" \
+    --steady-stride "$OPENFLOW_STEADY_STRIDE" $TC_FLAG $EXPORT_FLAG
+  echo "==> Done! Artifacts written to $REPO_ROOT (lstm_model.pt / OpenFlowStudent, ONNX, CoreML, manifest.json, quality_report.md)"
   exit 0
 fi
 

@@ -22,7 +22,9 @@ import logging
 import math
 import os
 import random
+import shutil
 import sys
+import time
 from datetime import datetime, timezone
 from typing import Dict, List, Optional, Sequence, Tuple
 
@@ -459,55 +461,50 @@ def fit_members(
     return members, histories
 
 
-def train_pipeline(
+def _copy_release_metadata(base_path: str) -> None:
+    """
+    Copy inference & release-gate metadata JSON files (`upstream_gauges.json`,
+    `basin_zones.json`, `station_attributes.json`, `wildfire_burns.json`) into
+    `base_path` so `release_check.py` and inference pipelines have full parity
+    with TensorFlow `train.py`.
+    """
+    from data import basin_zones, build_station_attributes as bsa, get_upstream, hydro_state
+    for src, dst_name in (
+        (get_upstream.REGISTRY_PATH, 'upstream_gauges.json'),
+        (basin_zones.ZONES_PATH, 'basin_zones.json'),
+        (bsa.ATTRIBUTES_PATH, 'station_attributes.json'),
+        (hydro_state.WILDFIRE_BURNS_PATH, 'wildfire_burns.json'),
+    ):
+        if src and os.path.exists(src):
+            dst = os.path.join(base_path, dst_name)
+            if os.path.abspath(src) != os.path.abspath(dst):
+                shutil.copyfile(src, dst)
+
+
+def _prepare_training_windows(
     data: pd.DataFrame,
     scalers: dict,
-    station_index: dict,
-    basin_index: dict,
     *,
-    base_path: str,
-    station_attrs: Optional[dict] = None,
-    station_areas_km2: Optional[dict] = None,
-    forecast_table: Optional[pd.DataFrame] = None,
-    feature_set: str = 'full',
-    static_schema: str = 'streamcat',
-    disabled_sources: Sequence[str] = (),
-    prune_dead_features: bool = True,
-    use_static_attributes: bool = True,
-    use_seasonal_encoder: bool = False,
-    lstm_units: int = 64,
-    seasonal_units: int = 32,
-    station_dropout: float = 0.1,
-    forget_gate_bias: float = 3.0,
-    loss_type: str = 'huber',
-    huber_delta: float = DEFAULT_HUBER_DELTA,
-    underpredict_weight: float = 1.5,
-    quantiles: Sequence[float] = torch_model.DEFAULT_QUANTILES,
-    ensemble_size: int = 3,
-    epochs: int = DEFAULT_EPOCHS,
-    patience: int = DEFAULT_PATIENCE,
-    batch_size: Optional[int] = None,
-    learning_rate: float = DEFAULT_LR,
-    steady_stride: int = 1,
-    final_refit: bool = True,
-    seed: int = DEFAULT_SEED,
-    force_cpu: bool = False,
-    export_artifacts: bool = False,
+    station_attrs: Optional[dict],
+    forecast_table: Optional[pd.DataFrame],
+    feature_set: str,
+    static_schema: str,
+    disabled_sources: Sequence[str],
+    prune_dead_features: bool,
+    use_static_attributes: bool,
+    use_seasonal_encoder: bool,
+    steady_stride: int,
+    caravan_dir: Optional[str] = None,
 ) -> dict:
-    """
-    End-to-end PyTorch 2.x training, held-out evaluation, conformal band
-    calibration, step-matched final refit, and artifact persistence.
-    """
+    """Shared feature resolution, static schema scaling, windowing, and chronological split."""
     from data import build_station_attributes as bsa
     from data import global_catalog
 
-    cinfo = configure_torch_compute(force_cpu=force_cpu)
-    bs = int(batch_size or cinfo['batch_size'])
     schema_key = (static_schema or 'streamcat').strip().lower()
     if station_attrs is not None:
         attrs = station_attrs
     elif schema_key == 'global':
-        attrs = global_catalog.build_global_catalog(include_chile_flagships=True)
+        attrs = global_catalog.build_global_catalog(caravan_dir=caravan_dir, include_chile_flagships=True)
     else:
         attrs = bsa.load_station_attributes()
     all_sites = sorted(data['site_id'].dropna().unique())
@@ -517,7 +514,7 @@ def train_pipeline(
         use_seasonal_encoder=use_seasonal_encoder,
     )
     has_real_fc = bool(forecast_table is not None and not forecast_table.empty)
-    pruned = []
+    pruned: List[str] = []
     if prune_dead_features:
         enc_feats, dec_feats, pruned = windowing.prune_dead_features(
             enc_feats, dec_feats, scalers=scalers,
@@ -558,6 +555,107 @@ def train_pipeline(
     # Adaptive event-aware striding on training split only (val & test stay stride=1)
     tr_keep = adaptive_event_indices(tr_ds_raw, steady_stride=steady_stride)
     tr_ds = tr_ds_raw.subset(tr_keep)
+
+    return {
+        'schema_key': schema_key,
+        'enc_feats': enc_feats,
+        'dec_feats': dec_feats,
+        'seas_feats': seas_feats,
+        'has_real_fc': has_real_fc,
+        'pruned': pruned,
+        'static_feature_names': static_feature_names,
+        'static_scalers': static_scalers,
+        'idx_all': idx_all,
+        'tr_ds': tr_ds,
+        'va_ds': va_ds,
+        'te_ds': te_ds,
+    }
+
+
+def _write_common_artifacts(
+    base_path: str,
+    training_config: dict,
+    scalers: dict,
+    station_index: dict,
+    basin_index: dict,
+    quality_report: Optional[dict],
+) -> None:
+    """Persist training_config, scalers, index maps, quality report, and release metadata JSONs."""
+    os.makedirs(base_path, exist_ok=True)
+    for fname, obj in (
+        ('training_config.json', training_config),
+        ('scalers.json', scalers),
+        ('station_index.json', station_index),
+        ('basin_index.json', basin_index),
+    ):
+        with open(os.path.join(base_path, fname), 'w') as f:
+            json.dump(obj, f, indent=2)
+    _copy_release_metadata(base_path)
+
+    if quality_report is not None:
+        with open(os.path.join(base_path, 'quality_report.json'), 'w') as f:
+            json.dump(quality_report, f, indent=2)
+        try:
+            with open(os.path.join(base_path, 'quality_report.md'), 'w') as f:
+                f.write(evaluate.to_markdown(quality_report))
+        except Exception:
+            pass
+
+
+def train_pipeline(
+    data: pd.DataFrame,
+    scalers: dict,
+    station_index: dict,
+    basin_index: dict,
+    *,
+    base_path: str,
+    station_attrs: Optional[dict] = None,
+    station_areas_km2: Optional[dict] = None,
+    forecast_table: Optional[pd.DataFrame] = None,
+    feature_set: str = 'full',
+    static_schema: str = 'streamcat',
+    disabled_sources: Sequence[str] = (),
+    prune_dead_features: bool = True,
+    use_static_attributes: bool = True,
+    use_seasonal_encoder: bool = False,
+    lstm_units: int = 64,
+    seasonal_units: int = 32,
+    station_dropout: float = 0.1,
+    forget_gate_bias: float = 3.0,
+    loss_type: str = 'huber',
+    huber_delta: float = DEFAULT_HUBER_DELTA,
+    underpredict_weight: float = 1.5,
+    quantiles: Sequence[float] = torch_model.DEFAULT_QUANTILES,
+    ensemble_size: int = 3,
+    epochs: int = DEFAULT_EPOCHS,
+    patience: int = DEFAULT_PATIENCE,
+    batch_size: Optional[int] = None,
+    learning_rate: float = DEFAULT_LR,
+    steady_stride: int = 1,
+    final_refit: bool = True,
+    seed: int = DEFAULT_SEED,
+    force_cpu: bool = False,
+    export_artifacts: bool = False,
+) -> dict:
+    """
+    End-to-end PyTorch 2.x training, held-out evaluation, conformal band
+    calibration, step-matched final refit, and artifact persistence.
+    """
+    cinfo = configure_torch_compute(force_cpu=force_cpu)
+    bs = int(batch_size or cinfo['batch_size'])
+    prep = _prepare_training_windows(
+        data, scalers,
+        station_attrs=station_attrs, forecast_table=forecast_table,
+        feature_set=feature_set, static_schema=static_schema,
+        disabled_sources=disabled_sources, prune_dead_features=prune_dead_features,
+        use_static_attributes=use_static_attributes,
+        use_seasonal_encoder=use_seasonal_encoder, steady_stride=steady_stride,
+    )
+    schema_key = prep['schema_key']
+    enc_feats, dec_feats, seas_feats = prep['enc_feats'], prep['dec_feats'], prep['seas_feats']
+    has_real_fc, pruned = prep['has_real_fc'], prep['pruned']
+    static_feature_names, static_scalers = prep['static_feature_names'], prep['static_scalers']
+    idx_all, tr_ds, va_ds, te_ds = prep['idx_all'], prep['tr_ds'], prep['va_ds'], prep['te_ds']
 
     tr_y, tr_p = tr_ds.targets_and_persistence()
     va_y, va_p = va_ds.targets_and_persistence()
@@ -659,6 +757,8 @@ def train_pipeline(
             c for c in windowing.ALL_WINDOW_BUILT_DECODER_FEATURES if c in dec_feats
         ],
         'target_features': list(windowing.TARGET_FEATURES),
+        'num_stations': len(station_index),
+        'num_basins': len(basin_index),
         'static_schema': schema_key,
         'static_features': static_feature_names,
         'static_scalers': static_scalers,
@@ -668,6 +768,7 @@ def train_pipeline(
         'quantiles': [float(q) for q in (quantiles or ())],
         'lstm_units': int(lstm_units),
         'ensemble_size': int(ensemble_size),
+        'final_refit': bool(final_refit),
         'flow_units': 'mm_day' if station_areas_km2 else 'cfs',
         'station_areas_km2': station_areas_km2,
         'disabled_sources': list(disabled_sources),
@@ -677,26 +778,13 @@ def train_pipeline(
         'hydro_multicoord': _env_bool('OPENFLOW_HYDRO_MULTICOORD', True),
         'multimodel_forecast': _env_bool('OPENFLOW_MULTIMODEL_FORECAST', False),
         'upstream_change_mode': 'mass_balance_hold',
+        'upstream_registry': 'upstream_gauges.json',
+        'basin_zones': 'basin_zones.json',
+        'training_years': int(os.getenv('OPENFLOW_TRAINING_YEARS', '') or combine_data.TRAINING_YEARS),
         'steady_stride': int(steady_stride),
         'trained_at': datetime.now(timezone.utc).isoformat(),
     }
-    with open(os.path.join(base_path, 'training_config.json'), 'w') as f:
-        json.dump(training_config, f, indent=2)
-    with open(os.path.join(base_path, 'scalers.json'), 'w') as f:
-        json.dump(scalers, f, indent=2)
-    with open(os.path.join(base_path, 'station_index.json'), 'w') as f:
-        json.dump(station_index, f, indent=2)
-    with open(os.path.join(base_path, 'basin_index.json'), 'w') as f:
-        json.dump(basin_index, f, indent=2)
-
-    if quality_report is not None:
-        with open(os.path.join(base_path, 'quality_report.json'), 'w') as f:
-            json.dump(quality_report, f, indent=2)
-        try:
-            with open(os.path.join(base_path, 'quality_report.md'), 'w') as f:
-                f.write(evaluate.to_markdown(quality_report))
-        except Exception:
-            pass
+    _write_common_artifacts(base_path, training_config, scalers, station_index, basin_index, quality_report)
 
     exported = None
     if export_artifacts:
@@ -712,16 +800,379 @@ def train_pipeline(
     }
 
 
+def _wait_if_paused() -> None:
+    """Honor the `.pause_before_train` hold flag used by RTX 6000 runs and `scripts/status.py`."""
+    cache_dir = os.getenv('OPENFLOW_CACHE_DIR', '').strip() or os.path.expanduser('~/.cache/openflow_dataset_cache')
+    pause_flag = os.path.join(cache_dir, '.pause_before_train')
+    if os.path.exists(pause_flag):
+        logger.info("==> PAUSED BEFORE STAGE 6 (RTX 6000 Ada Training): waiting until %s is removed", pause_flag)
+        while os.path.exists(pause_flag):
+            time.sleep(5)
+        logger.info("==> Pause flag removed; resuming Stage 6 (RTX 6000 Ada Training)")
+
+
+def _build_triple_clock_split_dicts(
+    ds: windowing.IndexedWindowDataset,
+    hourly_by_site: Optional[Dict[str, pd.DataFrame]] = None,
+    *,
+    encoder_hours: int = 72,
+    decoder_hours: int = 96,
+    tail_days: int = 10,
+) -> Tuple[Dict[str, np.ndarray], Dict[str, np.ndarray]]:
+    """
+    Materialize Triple-Clock `(inputs, targets)` dicts from an `IndexedWindowDataset`
+    aligned to each window's **forecast origin date** (`start + encoder_days - 1`).
+    """
+    import hourly_windowing
+
+    daily_in, daily_tgt = ds.get_batch(np.arange(len(ds), dtype=np.int64))
+    site_ids = ds.site_ids()
+    origin_dates = [
+        pd.Timestamp(ds.stations[int(sp)].dates[int(sr) + ds.encoder_days - 1])
+        for sp, sr in zip(ds.station_pos, ds.start_rows)
+    ]
+    h_aligned = hourly_windowing.align_hourly_to_daily_anchors(
+        site_ids,
+        origin_dates,
+        hourly_by_site or {},
+        encoder_hours=encoder_hours,
+        decoder_hours=decoder_hours,
+        tail_days=tail_days,
+    )
+    inputs: Dict[str, np.ndarray] = {
+        'encoder_input': daily_in['encoder_input'],
+        'decoder_input': daily_in['decoder_input'],
+        'persistence_input': daily_in['persistence_input'],
+        'hourly_encoder_input': h_aligned['hourly_encoder_input'],
+        'hourly_decoder_input': h_aligned['hourly_decoder_input'],
+        'hourly_persistence_input': h_aligned['hourly_persistence_input'],
+    }
+    if 'static_input' in daily_in:
+        inputs['static_input'] = daily_in['static_input']
+    if 'seasonal_input' in daily_in:
+        inputs['seasonal_input'] = daily_in['seasonal_input']
+
+    targets: Dict[str, np.ndarray] = {
+        'daily_target': daily_tgt,
+        'hourly_target': h_aligned['hourly_target'],
+        'hourly_mask': h_aligned['hourly_mask'],
+        'tail_diurnal_target': h_aligned['tail_diurnal_target'],
+        'tail_diurnal_mask': h_aligned['tail_diurnal_mask'],
+    }
+    return inputs, targets
+
+
+def _predict_triple_clock_numpy(
+    net: torch.nn.Module,
+    inputs: Dict[str, np.ndarray],
+    *,
+    batch_size: int = 128,
+    device: str = 'cpu',
+) -> Dict[str, np.ndarray]:
+    """Run batched CPU/GPU inference on `TripleClockHydroModel` / `TripleClockEnsemble`."""
+    dev = torch.device(device)
+    net = net.to(dev)
+    net.eval()
+    n = len(inputs['encoder_input'])
+    parts: Dict[str, List[np.ndarray]] = {}
+    with torch.no_grad():
+        for s0 in range(0, n, int(batch_size)):
+            s1 = min(s0 + int(batch_size), n)
+            feed = {k: torch.from_numpy(np.asarray(v[s0:s1], dtype=np.float32)).to(dev) for k, v in inputs.items()}
+            out = net(feed)
+            for k, t in out.items():
+                parts.setdefault(k, []).append(t.detach().cpu().numpy())
+    return {k: np.concatenate(v, axis=0) for k, v in parts.items()}
+
+
+def train_triple_clock_pipeline(
+    data: pd.DataFrame,
+    scalers: dict,
+    station_index: dict,
+    basin_index: dict,
+    *,
+    base_path: str,
+    hourly_by_site: Optional[Dict[str, pd.DataFrame]] = None,
+    station_attrs: Optional[dict] = None,
+    station_areas_km2: Optional[dict] = None,
+    forecast_table: Optional[pd.DataFrame] = None,
+    feature_set: str = 'distilled',
+    static_schema: str = 'global',
+    disabled_sources: Sequence[str] = (),
+    prune_dead_features: bool = True,
+    use_static_attributes: bool = True,
+    use_seasonal_encoder: bool = True,
+    lstm_units: int = 384,
+    seasonal_units: int = 64,
+    hourly_units: int = 128,
+    student_lstm_units: int = 128,
+    student_seasonal_units: int = 32,
+    student_hourly_units: int = 64,
+    use_hydro_moe: bool = True,
+    distill_student: bool = True,
+    quantiles: Optional[Sequence[float]] = torch_model.DEFAULT_QUANTILES,
+    ensemble_size: int = 3,
+    epochs: int = DEFAULT_EPOCHS,
+    student_epochs: Optional[int] = None,
+    meta_epochs: int = 60,
+    batch_size: Optional[int] = None,
+    learning_rate: float = DEFAULT_LR,
+    steady_stride: int = 1,
+    seed: int = DEFAULT_SEED,
+    force_cpu: bool = False,
+    export_artifacts: bool = False,
+    export_coreml: bool = True,
+    caravan_dir: Optional[str] = None,
+) -> dict:
+    """
+    End-to-end Phases C + D + E Triple-Clock pipeline (`rtx6000_global_triple_clock`):
+      1. Build daily + aligned native hourly windows (daily-only basins masked seamlessly)
+      2. Train Teacher `TripleClockEnsemble` (with Soft Hydro-MoE decoder)
+      3. Knowledge-distill Teacher -> ONE compact mobile `OpenFlowStudent` + calibrate bands
+      4. Train Level-1C `TabularGBDTSpecialist` and Level-2 `MetaStackerNet` on held-out val
+      5. Evaluate on chronological held-out test split and save `quality_report.json`/`.md`
+      6. Optionally package & verify Phase E mobile bundle (`OpenFlowStudent`, `OpenFlowMeta`,
+         `basins.sqlite`, `mobile_contract.json`, `golden_parity_vectors.json`, `manifest.json`).
+    """
+    import distill
+    import hourly_windowing
+    import meta_stacker
+    import tabular_specialist
+    import triple_clock_model as tcm
+
+    cinfo = configure_torch_compute(force_cpu=force_cpu)
+    bs = int(batch_size or cinfo['batch_size'])
+    prep = _prepare_training_windows(
+        data, scalers,
+        station_attrs=station_attrs, forecast_table=forecast_table,
+        feature_set=feature_set, static_schema=static_schema or 'global',
+        disabled_sources=disabled_sources, prune_dead_features=prune_dead_features,
+        use_static_attributes=use_static_attributes,
+        use_seasonal_encoder=use_seasonal_encoder, steady_stride=steady_stride,
+        caravan_dir=caravan_dir,
+    )
+    schema_key = prep['schema_key']
+    enc_feats, dec_feats, seas_feats = prep['enc_feats'], prep['dec_feats'], prep['seas_feats']
+    has_real_fc, pruned = prep['has_real_fc'], prep['pruned']
+    static_feature_names, static_scalers = prep['static_feature_names'], prep['static_scalers']
+    tr_ds, va_ds, te_ds = prep['tr_ds'], prep['va_ds'], prep['te_ds']
+
+    enc_h = hourly_windowing.HOURLY_ENCODER_HOURS
+    dec_h = hourly_windowing.HOURLY_DECODER_HOURS
+    tail_d = max(DECODER_DAYS - dec_h // 24, 1)
+
+    tr_in, tr_tgt = _build_triple_clock_split_dicts(
+        tr_ds, hourly_by_site, encoder_hours=enc_h, decoder_hours=dec_h, tail_days=tail_d)
+    va_in, va_tgt = _build_triple_clock_split_dicts(
+        va_ds, hourly_by_site, encoder_hours=enc_h, decoder_hours=dec_h, tail_days=tail_d)
+
+    tc_kwargs = {
+        'encoder_features': len(enc_feats),
+        'decoder_features': len(dec_feats),
+        'target_features': len(windowing.TARGET_FEATURES),
+        'encoder_days': ENCODER_DAYS,
+        'decoder_days': DECODER_DAYS,
+        'static_features': len(static_feature_names),
+        'seasonal_features': len(seas_feats) if seas_feats else 0,
+        'seasonal_steps': windowing.SEASONAL_STEPS if seas_feats else 0,
+        'hourly_encoder_features': len(hourly_windowing.HOURLY_ENCODER_FEATURES),
+        'hourly_decoder_features': len(hourly_windowing.HOURLY_DECODER_FEATURES),
+        'hourly_encoder_hours': enc_h,
+        'hourly_decoder_hours': dec_h,
+        'tail_days': tail_d,
+        'lstm_units': int(lstm_units),
+        'seasonal_units': int(seasonal_units),
+        'hourly_units': int(hourly_units),
+        'use_hydro_moe': bool(use_hydro_moe),
+        'quantiles': tuple(quantiles) if quantiles else None,
+        'forget_gate_bias': float(_env_float('OPENFLOW_FORGET_GATE_BIAS', 3.0)),
+    }
+
+    members = []
+    for m_idx in range(max(int(ensemble_size), 1)):
+        m_net, _ = distill.fit_triple_clock_member(
+            tr_in, tr_tgt, tc_kwargs,
+            val_inputs=va_in, val_targets=va_tgt,
+            epochs=int(epochs), batch_size=bs, lr=learning_rate,
+            seed=int(seed) + m_idx * 97, device=cinfo['device'],
+        )
+        members.append(m_net)
+    teacher: torch.nn.Module = tcm.TripleClockEnsemble(members) if len(members) > 1 else members[0]
+
+    os.makedirs(base_path, exist_ok=True)
+    teacher_path = os.path.join(base_path, 'OpenFlowTeacher.pt')
+    tcm.save_triple_clock_checkpoint(teacher, teacher_path, extra_meta={'compute': cinfo})
+
+    kd_stats: Dict[str, float] = {}
+    if distill_student:
+        student, kd_stats = distill.distill_teacher_to_student(
+            teacher, tr_in, tr_tgt,
+            val_inputs=va_in, val_targets=va_tgt,
+            student_lstm_units=int(student_lstm_units),
+            student_seasonal_units=int(student_seasonal_units),
+            student_hourly_units=int(student_hourly_units),
+            epochs=int(student_epochs if student_epochs is not None else max(epochs, 1)),
+            batch_size=bs, lr=min(learning_rate * 2.0, 5e-3),
+            seed=int(seed) + 1001, device=cinfo['device'],
+        )
+    else:
+        student = members[0]
+        if quantiles:
+            kd_stats.update(distill.calibrate_student_bands(student, va_in, va_tgt, device=cinfo['device']))
+    student_path = os.path.join(base_path, 'OpenFlowStudent.pt')
+    tcm.save_triple_clock_checkpoint(student, student_path, extra_meta={'kd_stats': kd_stats})
+
+    # Level-1C Tabular GBDT Specialist (uses daily windows)
+    gbdt = tabular_specialist.TabularGBDTSpecialist(random_state=int(seed))
+    gbdt.fit(
+        tr_in['encoder_input'], tr_in['decoder_input'],
+        tr_in['persistence_input'], tr_tgt['daily_target'],
+        static_X=tr_in.get('static_input'),
+        enc_features=enc_feats, dec_features=dec_feats,
+    )
+    gbdt_path = os.path.join(base_path, 'tabular_gbdt.pkl')
+    gbdt.save(gbdt_path)
+
+    # Level-2 Meta-Stacker trained + split-conformal calibrated on held-out val split
+    va_neural_out = _predict_triple_clock_numpy(student, va_in, batch_size=max(bs, 128), device=cinfo['device'])
+    va_q_neural = va_neural_out['daily_flow'].mean(axis=-1)
+    va_q_gbdt = gbdt.predict(
+        va_in['encoder_input'], va_in['decoder_input'],
+        va_in['persistence_input'], static_X=va_in.get('static_input'),
+    )
+    n_va, n_dec = va_q_neural.shape
+    l1_preds = np.zeros((n_va, n_dec, meta_stacker.NUM_SPECIALISTS), dtype='float32')
+    l1_mask = np.zeros((n_va, n_dec, meta_stacker.NUM_SPECIALISTS), dtype='float32')
+    l1_preds[:, :, 0] = va_q_neural
+    l1_mask[:, :, 0] = 1.0
+    l1_preds[:, :, 2] = va_q_gbdt
+    l1_mask[:, :, 2] = 1.0
+    if 'prior_flow' in dec_feats and 'prior_known' in dec_feats:
+        p_idx = dec_feats.index('prior_flow')
+        pk_idx = dec_feats.index('prior_known')
+        l1_preds[:, :, 3] = va_in['decoder_input'][:, :, p_idx]
+        l1_mask[:, :, 3] = (va_in['decoder_input'][:, :, pk_idx] > 0.5).astype('float32')
+
+    neural_width = None
+    if 'daily_quantiles' in va_neural_out:
+        dq = va_neural_out['daily_quantiles'].mean(axis=2)  # (N_va, D, Q)
+        neural_width = np.maximum(dq[:, :, -1] - dq[:, :, 0], 0.0)
+    va_ctx = meta_stacker.build_meta_context(l1_preds, l1_mask, neural_width=neural_width)
+    meta_net, meta_stats = meta_stacker.fit_meta_stacker(
+        l1_preds, l1_mask, va_tgt['daily_target'], context=va_ctx,
+        epochs=int(meta_epochs), seed=int(seed),
+    )
+    meta_path = os.path.join(base_path, 'OpenFlowMeta.pt')
+    meta_stacker.save_meta_stacker(meta_net, meta_path)
+
+    # Evaluate distilled Student on chronological held-out test split
+    quality_report = None
+    if len(te_ds) > 0:
+        te_in, _ = _build_triple_clock_split_dicts(
+            te_ds, hourly_by_site, encoder_hours=enc_h, decoder_hours=dec_h, tail_days=tail_d)
+        te_out = _predict_triple_clock_numpy(student, te_in, batch_size=max(bs, 128), device=cinfo['device'])
+        fc = evaluate.forecasts(
+            te_ds.to_samples(),
+            te_out['daily_flow'],
+            scalers,
+            band=te_out.get('daily_quantiles'),
+            quantiles=quantiles,
+            station_areas_km2=station_areas_km2,
+            encoder_features=enc_feats,
+            decoder_features=dec_feats,
+        )
+        quality_report = evaluate.build_report(fc)
+
+    training_config = {
+        'backend': 'torch',
+        'architecture': 'triple_clock_mts_lstm',
+        'torch_version': torch.__version__,
+        'feature_set': feature_set,
+        'encoder_days': ENCODER_DAYS,
+        'decoder_days': DECODER_DAYS,
+        'hourly_encoder_hours': enc_h,
+        'hourly_decoder_hours': dec_h,
+        'tail_days': tail_d,
+        'encoder_features': enc_feats,
+        'decoder_features': dec_feats,
+        'window_built_decoder_features': [
+            c for c in windowing.ALL_WINDOW_BUILT_DECODER_FEATURES if c in dec_feats
+        ],
+        'target_features': list(windowing.TARGET_FEATURES),
+        'num_stations': len(station_index),
+        'num_basins': len(basin_index),
+        'static_schema': schema_key,
+        'static_features': static_feature_names,
+        'static_scalers': static_scalers,
+        'seasonal_features': list(seas_feats) if seas_feats else [],
+        'seasonal_steps': windowing.SEASONAL_STEPS if seas_feats else 0,
+        'seasonal_block_days': windowing.SEASONAL_BLOCK_DAYS if seas_feats else 0,
+        'quantiles': [float(q) for q in (quantiles or ())],
+        'lstm_units': int(lstm_units),
+        'student_lstm_units': int(student_lstm_units),
+        'student_hourly_units': int(student_hourly_units),
+        'ensemble_size': int(ensemble_size),
+        'use_hydro_moe': bool(use_hydro_moe),
+        'distill_student': bool(distill_student),
+        'kd_stats': kd_stats,
+        'meta_stats': meta_stats,
+        'flow_units': 'mm_day' if station_areas_km2 else 'cfs',
+        'station_areas_km2': station_areas_km2,
+        'disabled_sources': list(disabled_sources),
+        'pruned_features': pruned,
+        'real_forecast_training': has_real_fc,
+        'upstream_registry': 'upstream_gauges.json',
+        'basin_zones': 'basin_zones.json',
+        'training_years': int(os.getenv('OPENFLOW_TRAINING_YEARS', '') or combine_data.TRAINING_YEARS),
+        'trained_at': datetime.now(timezone.utc).isoformat(),
+    }
+    _write_common_artifacts(base_path, training_config, scalers, station_index, basin_index, quality_report)
+
+    exported = None
+    if export_artifacts:
+        import export_mobile_bundle
+        exported = export_mobile_bundle.build_mobile_bundle(
+            base_path,
+            student,
+            meta_net,
+            export_coreml=export_coreml,
+            caravan_dir=caravan_dir,
+            scalers=scalers,
+            static_scalers=static_scalers if schema_key == 'global' else None,
+            encoder_features=enc_feats,
+            decoder_features=dec_feats,
+            seasonal_features=list(seas_feats) if seas_feats else None,
+        )
+        exported['verification'] = export_mobile_bundle.verify_mobile_bundle(base_path)
+
+    return {
+        'model_path': student_path,
+        'teacher_path': teacher_path,
+        'meta_path': meta_path,
+        'gbdt_path': gbdt_path,
+        'training_config': training_config,
+        'quality_report': quality_report,
+        'kd_stats': kd_stats,
+        'meta_stats': meta_stats,
+        'compute': cinfo,
+        'exported': exported,
+    }
+
+
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(description='Train OpenFlow Seq2Seq model with PyTorch 2.x (RTX 6000 Ada)')
+    parser = argparse.ArgumentParser(description='Train OpenFlow Seq2Seq / Triple-Clock model with PyTorch 2.x (RTX 6000 Ada)')
     parser.add_argument('--base-path', default=combine_data.get_base_path())
     parser.add_argument('--feature-set', default=os.getenv('OPENFLOW_FEATURE_SET', 'full'))
     parser.add_argument('--static-schema', default=os.getenv('OPENFLOW_STATIC_SCHEMA', 'streamcat'))
     parser.add_argument('--epochs', type=int, default=_env_int('OPENFLOW_EPOCHS', DEFAULT_EPOCHS))
     parser.add_argument('--steady-stride', type=int, default=_env_int('OPENFLOW_STEADY_STRIDE', 1))
+    parser.add_argument('--triple-clock', action='store_true', default=_env_bool('OPENFLOW_TRIPLE_CLOCK', False),
+                        help='Run Phase C+D+E Triple-Clock Teacher->Student KD + Meta-Stacker pipeline')
     parser.add_argument('--export', action='store_true', help='Run ONNX + CoreML 8+ export after saving')
     parser.add_argument('--cpu', action='store_true', help='Force CPU training')
     args = parser.parse_args(argv)
+
+    _wait_if_paused()
 
     base_path = os.path.abspath(args.base_path)
     from data import build_station_attributes as bsa
@@ -775,33 +1226,62 @@ def main(argv=None) -> int:
     )
     quantiles = (torch_model.DEFAULT_QUANTILES if _env_bool('OPENFLOW_BAND', True) else ())
 
-    res = train_pipeline(
-        data, scalers, station_index, basin_index,
-        base_path=base_path,
-        station_attrs=station_attrs,
-        station_areas_km2=station_areas_km2,
-        forecast_table=forecast_table,
-        feature_set=args.feature_set,
-        static_schema=args.static_schema,
-        disabled_sources=disabled,
-        prune_dead_features=_env_bool('OPENFLOW_PRUNE_DEAD_FEATURES', True),
-        use_static_attributes=_env_bool('OPENFLOW_STATIC_ATTRIBUTES', True),
-        use_seasonal_encoder=_env_bool('OPENFLOW_SEASONAL_ENCODER', False),
-        lstm_units=_env_int('OPENFLOW_LSTM_UNITS', 64),
-        seasonal_units=_env_int('OPENFLOW_SEASONAL_UNITS', 32),
-        station_dropout=_env_float('OPENFLOW_STATION_DROPOUT', 0.1),
-        forget_gate_bias=_env_float('OPENFLOW_FORGET_GATE_BIAS', 3.0),
-        loss_type=os.getenv('OPENFLOW_LOSS', 'huber'),
-        underpredict_weight=_env_float('OPENFLOW_UNDERPREDICT_WEIGHT', 1.5),
-        quantiles=quantiles,
-        ensemble_size=_env_int('OPENFLOW_ENSEMBLE_SIZE', 3),
-        epochs=args.epochs,
-        learning_rate=_env_float('OPENFLOW_LEARNING_RATE', DEFAULT_LR),
-        steady_stride=args.steady_stride,
-        final_refit=_env_bool('OPENFLOW_FINAL_REFIT', True),
-        force_cpu=args.cpu,
-        export_artifacts=args.export,
-    )
+    if args.triple_clock:
+        res = train_triple_clock_pipeline(
+            data, scalers, station_index, basin_index,
+            base_path=base_path,
+            station_attrs=station_attrs,
+            station_areas_km2=station_areas_km2,
+            forecast_table=forecast_table,
+            feature_set=args.feature_set,
+            static_schema=args.static_schema,
+            disabled_sources=disabled,
+            prune_dead_features=_env_bool('OPENFLOW_PRUNE_DEAD_FEATURES', True),
+            use_static_attributes=_env_bool('OPENFLOW_STATIC_ATTRIBUTES', True),
+            use_seasonal_encoder=_env_bool('OPENFLOW_SEASONAL_ENCODER', True),
+            lstm_units=_env_int('OPENFLOW_LSTM_UNITS', 384),
+            seasonal_units=_env_int('OPENFLOW_SEASONAL_UNITS', 64),
+            hourly_units=_env_int('OPENFLOW_HOURLY_UNITS', 128),
+            student_lstm_units=_env_int('OPENFLOW_STUDENT_LSTM_UNITS', 128),
+            student_hourly_units=_env_int('OPENFLOW_STUDENT_HOURLY_UNITS', 64),
+            use_hydro_moe=_env_bool('OPENFLOW_HYDRO_MOE', True),
+            distill_student=_env_bool('OPENFLOW_DISTILL_STUDENT', True),
+            quantiles=quantiles,
+            ensemble_size=_env_int('OPENFLOW_ENSEMBLE_SIZE', 5),
+            epochs=args.epochs,
+            learning_rate=_env_float('OPENFLOW_LEARNING_RATE', DEFAULT_LR),
+            steady_stride=args.steady_stride,
+            force_cpu=args.cpu,
+            export_artifacts=args.export,
+        )
+    else:
+        res = train_pipeline(
+            data, scalers, station_index, basin_index,
+            base_path=base_path,
+            station_attrs=station_attrs,
+            station_areas_km2=station_areas_km2,
+            forecast_table=forecast_table,
+            feature_set=args.feature_set,
+            static_schema=args.static_schema,
+            disabled_sources=disabled,
+            prune_dead_features=_env_bool('OPENFLOW_PRUNE_DEAD_FEATURES', True),
+            use_static_attributes=_env_bool('OPENFLOW_STATIC_ATTRIBUTES', True),
+            use_seasonal_encoder=_env_bool('OPENFLOW_SEASONAL_ENCODER', False),
+            lstm_units=_env_int('OPENFLOW_LSTM_UNITS', 64),
+            seasonal_units=_env_int('OPENFLOW_SEASONAL_UNITS', 32),
+            station_dropout=_env_float('OPENFLOW_STATION_DROPOUT', 0.1),
+            forget_gate_bias=_env_float('OPENFLOW_FORGET_GATE_BIAS', 3.0),
+            loss_type=os.getenv('OPENFLOW_LOSS', 'huber'),
+            underpredict_weight=_env_float('OPENFLOW_UNDERPREDICT_WEIGHT', 1.5),
+            quantiles=quantiles,
+            ensemble_size=_env_int('OPENFLOW_ENSEMBLE_SIZE', 3),
+            epochs=args.epochs,
+            learning_rate=_env_float('OPENFLOW_LEARNING_RATE', DEFAULT_LR),
+            steady_stride=args.steady_stride,
+            final_refit=_env_bool('OPENFLOW_FINAL_REFIT', True),
+            force_cpu=args.cpu,
+            export_artifacts=args.export,
+        )
     logger.info("PyTorch training complete: %s", res['model_path'])
     return 0
 

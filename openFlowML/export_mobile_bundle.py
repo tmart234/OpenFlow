@@ -17,7 +17,6 @@ server cost** into a single versioned directory ready for GitHub Releases:
 
 import argparse
 from datetime import datetime, timezone
-import hashlib
 import json
 import logging
 import os
@@ -91,13 +90,7 @@ ON_DEVICE_API_ENDPOINTS: Dict[str, dict] = {
     },
 }
 
-
-def _sha256(path: str) -> str:
-    h = hashlib.sha256()
-    with open(path, 'rb') as f:
-        for chunk in iter(lambda: f.read(1 << 20), b''):
-            h.update(chunk)
-    return h.hexdigest()
+_sha256 = export_torch.sha256_file
 
 
 def build_mobile_bundle(

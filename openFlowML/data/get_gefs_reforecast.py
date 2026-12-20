@@ -48,6 +48,7 @@ ML_DIR = os.path.dirname(HERE)
 if ML_DIR not in sys.path:
     sys.path.insert(0, ML_DIR)
 
+from data.get_forecast import MULTIMODEL_NWP_MODELS  # noqa: E402
 from data.utils import data_utils  # noqa: E402
 
 logger = logging.getLogger(__name__)
@@ -59,7 +60,6 @@ GEFS_MEMBERS = ('c00', 'p01', 'p02', 'p03', 'p04')
 OPEN_METEO_HISTORICAL_START = '2018-01-01'
 OPEN_METEO_ARCHIVE_START = '2024-01-01'
 OPEN_METEO_LEADS = tuple(range(1, 8))
-MULTIMODEL_NWP_MODELS = ('ecmwf_ifs025', 'gfs_seamless', 'icon_seamless')
 
 REFORECAST_COLUMNS = [
     'site_id', 'issue_date', 'lead_day',

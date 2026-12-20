@@ -258,3 +258,103 @@ def test_phase_e_mobile_bundle_golden_vectors_tamper_gate_and_swift_contract(tmp
                 'scaleValue', 'invertValue', 'eckhardtBaseflow', 'glacierMeltIndex',
                 'synthesizeTailHourly', 'OpenFlowGoldenParityDocument'):
         assert sym in swift_src
+
+
+@pytest.mark.skipif(not _has_torch(), reason='PyTorch not installed')
+def test_post_integration_torch_triple_clock_pipeline_end_to_end(tmp_path):
+    """End-to-end smoke of torch_train.train_triple_clock_pipeline -> KD -> GBDT -> Meta -> Phase E verified bundle."""
+    import hourly_windowing
+    import normalize_data
+    import release_check
+    import torch_train
+    from data import global_catalog
+
+    dates = pd.date_range('2024-01-01', periods=320, freq='D')
+    doy = dates.day_of_year.to_numpy(dtype=float)
+    rows = []
+    for sid, huc, lat, base_q in (
+        ('USGS:09070500', '14010001', 39.64, 1400.0),
+        ('DGA:10704002', 'CL107', -43.18, 9500.0),
+    ):
+        q = base_q * (1.0 + 0.4 * np.sin(2.0 * np.pi * doy / 365.25))
+        rows.append(pd.DataFrame({
+            'site_id': sid,
+            'huc8': huc,
+            'latitude': lat,
+            'Date': dates,
+            'Min Flow': q * 0.92,
+            'Max Flow': q * 1.08,
+            'TMIN': 20.0 + 90.0 * np.sin(2.0 * np.pi * doy / 365.25),
+            'TMAX': 140.0 + 100.0 * np.sin(2.0 * np.pi * doy / 365.25),
+            'precipitation': np.maximum(0.0, 2.5 + 3.0 * np.cos(2.0 * np.pi * doy / 30.0)),
+            'SWE': np.maximum(0.0, 120.0 * np.cos(2.0 * np.pi * (doy - 90.0) / 365.25)),
+            'upstream_flow': 0.0,
+            'upstream_observed': 0,
+            'upstream_known_days': 0,
+        }))
+    raw = pd.concat(rows, ignore_index=True)
+
+    art_dir = str(tmp_path / 'tc_run')
+    norm = normalize_data.normalize_data(raw, artifacts_dir=art_dir)
+    with open(os.path.join(art_dir, 'scalers.json')) as f:
+        scalers = json.load(f)
+    with open(os.path.join(art_dir, 'station_index.json')) as f:
+        station_index = json.load(f)
+    with open(os.path.join(art_dir, 'basin_index.json')) as f:
+        basin_index = json.load(f)
+
+    # Provide native hourly obs for the US gauge only (Chile stays daily-only to test masked multi-task!)
+    hrs = pd.date_range('2024-01-01', periods=320 * 24, freq='h', tz='UTC')
+    h_df = pd.DataFrame({
+        'time_utc': hrs,
+        'flow_cfs': 1400.0 + 120.0 * np.sin(2.0 * np.pi * hrs.hour.to_numpy() / 24.0),
+        'precip_h': 0.1,
+        'temp_h': 10.0,
+        'srad_h': 200.0,
+    })
+    hourly_by_site = {
+        'USGS:09070500': hourly_windowing.build_station_hourly_index(h_df, flow_scaler=scalers.get('Max Flow')),
+    }
+
+    res = torch_train.train_triple_clock_pipeline(
+        norm, scalers, station_index, basin_index,
+        base_path=art_dir,
+        hourly_by_site=hourly_by_site,
+        station_attrs=global_catalog.build_global_catalog(include_chile_flagships=True),
+        feature_set='distilled',
+        static_schema='global',
+        use_seasonal_encoder=True,
+        lstm_units=16,
+        seasonal_units=8,
+        hourly_units=8,
+        student_lstm_units=12,
+        student_seasonal_units=8,
+        student_hourly_units=8,
+        use_hydro_moe=True,
+        distill_student=True,
+        ensemble_size=1,
+        epochs=1,
+        student_epochs=1,
+        meta_epochs=5,
+        batch_size=16,
+        force_cpu=True,
+        export_artifacts=True,
+        export_coreml=_has_coreml(),
+    )
+
+    for key in ('model_path', 'teacher_path', 'meta_path', 'gbdt_path'):
+        assert os.path.isfile(res[key])
+    for fname in ('training_config.json', 'upstream_gauges.json', 'basin_zones.json',
+                  'quality_report.json', 'manifest.json', 'basins.sqlite',
+                  'mobile_contract.json', 'golden_parity_vectors.json'):
+        assert os.path.isfile(os.path.join(art_dir, fname)), f"Missing {fname}"
+    assert res['training_config']['architecture'] == 'triple_clock_mts_lstm'
+    assert res['exported']['verification']['verified'] is True
+
+    # Verify release_check accepts the bundle schema & SHA-256 digests (ignoring only 1-epoch synthetic quality gate)
+    rc_issues = [p for p in release_check.problems(art_dir) if not p.startswith('quality gate failed')]
+    if _has_coreml():
+        assert rc_issues == []
+    else:
+        assert all(p.startswith('no mobile model') for p in rc_issues)
+

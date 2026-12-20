@@ -25,9 +25,8 @@ Implements the approved Level-1A neural forecaster from the architecture plan:
 """
 
 import logging
-import math
 import os
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Dict, Optional, Sequence, Tuple
 
 import numpy as np
 import torch

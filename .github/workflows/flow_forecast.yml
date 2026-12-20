@@ -59,11 +59,13 @@ jobs:
         if [ -n "$TAG" ]; then
           mkdir -p model_release
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir model_release \
-            --pattern lstm_model.h5 --pattern '*.json'
+            --pattern 'lstm_model.*' --pattern '*.onnx' --pattern '*.json'
           echo "dir=model_release" >> "$GITHUB_OUTPUT"
+          BACKEND=$(python -c "import json, os; cfg=json.load(open('model_release/training_config.json')); print('onnx' if (cfg.get('backend') == 'torch' and os.path.exists('model_release/lstm_model.onnx')) else 'tensorflow')")
+          echo "backend=$BACKEND" >> "$GITHUB_OUTPUT"
           NEEDS_SMAP=$(python -c "import json; cfg=json.load(open('model_release/training_config.json')); dis=cfg.get('disabled_sources') or []; print('1' if ('SMAP' not in dis or cfg.get('hydro_source') == 'nldas') else '')")
           echo "needs_smap=$NEEDS_SMAP" >> "$GITHUB_OUTPUT"
-          echo "Using model release $TAG (needs_earthdata=${NEEDS_SMAP:-0})"
+          echo "Using model release $TAG (backend=$BACKEND, needs_earthdata=${NEEDS_SMAP:-0})"
         else
           echo "No model-* release yet: charts show the routing / NWS forecast only"
         fi
@@ -71,12 +73,16 @@ jobs:
     - name: Install dependencies
       env:
         HAS_MODEL: ${{ steps.model.outputs.dir }}
+        MODEL_BACKEND: ${{ steps.model.outputs.backend }}
         NEEDS_SMAP: ${{ steps.model.outputs.needs_smap }}
         HAS_EARTHDATA: ${{ secrets.EARTHDATA_USERNAME != '' && '1' || '' }}
       run: |
         python -m pip install --upgrade pip
-        if [ -n "$HAS_MODEL" ]; then
-          # Full training env (tensorflow) to run the ML model for the overlay.
+        if [ -n "$HAS_MODEL" ] && [ "$MODEL_BACKEND" = "onnx" ]; then
+          # Zero-TF CPU ONNX Runtime inference stack for Phase B+ releases.
+          pip install "requests>=2.31.0" "pandas>=2.1.1" "numpy>=1.26" "matplotlib>=3.7" "scikit-learn>=1.4" scipy h5py "onnxruntime>=1.18"
+        elif [ -n "$HAS_MODEL" ]; then
+          # Legacy TensorFlow runtime for .h5 releases.
           pip install -r openFlowML/requirements.txt scipy h5py -c openFlowML/constraints-train.txt
           if [ -n "$NEEDS_SMAP" ] && [ -n "$HAS_EARTHDATA" ]; then
             pip install earthaccess shapely -c openFlowML/constraints-train.txt

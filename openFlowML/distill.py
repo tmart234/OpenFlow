@@ -14,20 +14,19 @@ held-out validation set.
 """
 
 import logging
-from typing import Dict, Optional, Sequence, Tuple
+from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-import torch_model
 import triple_clock_model as tcm
 
 logger = logging.getLogger(__name__)
 
 
-def _to_device_dict(d: Dict[str, np.ndarray], device: torch.device, idx: np.ndarray) -> Dict[str, torch.Tensor]:
+def _slice_batch_to_device(d: Dict[str, np.ndarray], device: torch.device, idx: np.ndarray) -> Dict[str, torch.Tensor]:
     out: Dict[str, torch.Tensor] = {}
     for k, v in d.items():
         arr = np.asarray(v[idx], dtype=np.float32)
@@ -109,8 +108,8 @@ def fit_triple_clock_member(
         order = rng.permutation(n)
         for s0 in range(0, n, int(batch_size)):
             idx = order[s0:s0 + int(batch_size)]
-            bx = _to_device_dict(train_inputs, dev, idx)
-            by = _to_device_dict(train_targets, dev, idx)
+            bx = _slice_batch_to_device(train_inputs, dev, idx)
+            by = _slice_batch_to_device(train_targets, dev, idx)
             opt.zero_grad(set_to_none=True)
             out = net(bx)
             loss, m = criterion(out, by)
@@ -123,8 +122,8 @@ def fit_triple_clock_member(
             net.eval()
             with torch.no_grad():
                 vidx = np.arange(len(val_inputs['encoder_input']))
-                vx = _to_device_dict(val_inputs, dev, vidx)
-                vy = _to_device_dict(val_targets, dev, vidx)
+                vx = _slice_batch_to_device(val_inputs, dev, vidx)
+                vy = _slice_batch_to_device(val_targets, dev, vidx)
                 vloss, vm = criterion(net(vx), vy)
                 vval = float(vloss.cpu())
                 if vval < best_val:
@@ -195,7 +194,7 @@ def distill_teacher_to_student(
     with torch.no_grad():
         for s0 in range(0, n, int(batch_size)):
             idx = np.arange(s0, min(s0 + int(batch_size), n))
-            bx = _to_device_dict(train_inputs, dev, idx)
+            bx = _slice_batch_to_device(train_inputs, dev, idx)
             tout = teacher(bx)
             for k in ('daily_flow', 'daily_quantiles', 'hourly_flow', 'hourly_quantiles', 'tail_diurnal'):
                 if k in tout:
@@ -213,7 +212,7 @@ def distill_teacher_to_student(
         order = rng.permutation(n)
         for s0 in range(0, n, int(batch_size)):
             idx = order[s0:s0 + int(batch_size)]
-            bx = _to_device_dict(train_inputs, dev, idx)
+            bx = _slice_batch_to_device(train_inputs, dev, idx)
             st_out = student(bx)
 
             # Soft-target KD loss across every output head
@@ -249,7 +248,7 @@ def distill_teacher_to_student(
 
             loss = kd_weight * kd_loss
             if gt_weight > 0.0 and train_targets is not None:
-                by = _to_device_dict(train_targets, dev, idx)
+                by = _slice_batch_to_device(train_targets, dev, idx)
                 gt_l, _ = gt_crit(st_out, by)
                 loss = loss + gt_weight * gt_l
 
@@ -268,7 +267,7 @@ def distill_teacher_to_student(
     check_in = val_inputs if (val_inputs is not None and len(val_inputs['encoder_input']) > 0) else train_inputs
     with torch.no_grad():
         cidx = np.arange(len(check_in['encoder_input']))
-        cx = _to_device_dict(check_in, dev, cidx)
+        cx = _slice_batch_to_device(check_in, dev, cidx)
         t_out = teacher(cx)
         s_out = student(cx)
         cal_stats['teacher_student_daily_mae'] = float(
@@ -299,7 +298,7 @@ def calibrate_student_bands(
     n = len(val_inputs['encoder_input'])
     idx = np.arange(n)
     with torch.no_grad():
-        vx = _to_device_dict(val_inputs, dev, idx)
+        vx = _slice_batch_to_device(val_inputs, dev, idx)
         out = student(vx)
 
     stats: Dict[str, float] = {}
