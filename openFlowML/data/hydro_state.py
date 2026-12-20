@@ -574,3 +574,45 @@ def compute_physics_interactions(df: pd.DataFrame,
     out['sm_deep_anom'] = sm_deep_anom
     return out
 
+
+def compute_glacier_melt_index(
+    temp_mean_c,
+    srad_wm2,
+    glacier_pct: float = 0.0,
+) -> np.ndarray:
+    """
+    Causal thermal-radiative glacial ablation proxy (Phase C — Chile/Patagonia):
+        G_melt = max(T_mean, 0) * (1 + max(srad, 0) / 250) * (glacier_pct / 100)
+
+    Unlike snowmelt (`melt_potential_idx`), glacial ablation persists through
+    late austral summer even after seasonal `swe_basin` hits zero.
+    """
+    gfrac = float(np.clip(glacier_pct, 0.0, 100.0)) / 100.0
+    t_pos = np.maximum(np.nan_to_num(np.asarray(temp_mean_c, dtype='float64'), nan=0.0), 0.0)
+    sr_pos = np.maximum(np.nan_to_num(np.asarray(srad_wm2, dtype='float64'), nan=0.0), 0.0)
+    return t_pos * (1.0 + sr_pos / 250.0) * gfrac
+
+
+def compute_spei_proxy(
+    precip_mm,
+    pet_mm,
+    window: int = 90,
+    min_baseline_days: int = 60,
+) -> np.ndarray:
+    """
+    Strictly causal Standardized Precipitation-Evapotranspiration Index (SPEI)
+    proxy replacing US-only USDM drought severity globally.
+    """
+    wb = rolling_water_balance(precip_mm, pet_mm, window=int(window))
+    n = len(wb)
+    if n == 0:
+        return np.zeros(0, dtype='float64')
+    csum = np.cumsum(wb)
+    csum2 = np.cumsum(wb * wb)
+    counts = np.arange(1, n + 1, dtype='float64')
+    means = csum / counts
+    stds = np.sqrt(np.maximum(csum2 / counts - means * means, 0.0))
+    valid = (counts >= float(min_baseline_days)) & (stds > 1e-6)
+    return np.where(valid, np.clip((wb - means) / np.where(stds > 1e-6, stds, 1.0), -4.0, 4.0), 0.0)
+
+

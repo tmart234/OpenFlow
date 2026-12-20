@@ -184,7 +184,16 @@ FALLBACK_COORDS = {
 
 def _coords(site_id: str) -> dict:
     prefix, sid = site_id.split(':', 1)
-    c = get_usgs_coordinates(sid) if prefix == 'USGS' else get_dwr_coordinates(sid)
+    if prefix == 'USGS':
+        c = get_usgs_coordinates(sid)
+    elif prefix == 'DWR':
+        c = get_dwr_coordinates(sid)
+    else:
+        from data import gauge_providers
+        gc = gauge_providers.get_coordinates(site_id)
+        if gc:
+            return {'lat': float(gc['lat']), 'lon': float(gc['lon'])}
+        c = None
     if c:
         return {'lat': float(c['latitude']), 'lon': float(c['longitude'])}
     if site_id in FALLBACK_COORDS:
@@ -202,8 +211,11 @@ def _flow(site_id: str, start, end, nws_lid: Optional[str] = None,
     prefix, sid = site_id.split(':', 1)
     if prefix == 'DWR':
         df = get_CODWR_flow.get_historical_data(sid, start, end)
-    else:
+    elif prefix == 'USGS':
         df = get_flow.get_daily_flow_data(sid, start, end, prefer_dv=True)
+    else:
+        from data import gauge_providers
+        df = gauge_providers.fetch_daily_flow(site_id, start, end)
     if not nws_lid:
         return df
     last = pd.to_datetime(df['Date']).max() if df is not None and len(df) else pd.Timestamp(start)
@@ -567,24 +579,34 @@ def prepare_inputs(site_id: str, art: dict, today=None, tz: Optional[str] = None
                 bridged.append(str(d.date()))
         noaa_df = noaa.reset_index()
 
-        # Live RFC / NWM prior when the loaded model was trained with prior_flow.
+        # Live RFC/NWM (US) or GloFAS v4 (Global) prior when the model uses prior_flow.
         prior_live = pd.DataFrame(columns=['Date', 'prior_flow'])
         want_prior = ('prior_flow' in all_model_cols and 'prior_flow' in scalers
                       and not combine_data._disabled('OPENFLOW_DISABLE_PRIOR'))
         if want_prior:
             try:
-                from data import get_nwm_prior
-                try:
-                    prior_live = get_nwm_prior.fetch_live_prior(
-                        site_id, nws_lid=(reg or {}).get('nws_lid'),
+                from data import gauge_providers, get_glofas_prior, get_nwm_prior
+                is_us = gauge_providers.is_us_site(site_id, lat=coords['lat'], lon=coords['lon'])
+                psrc = get_glofas_prior.prior_source(cfg_tc.get('prior_source'))
+                if is_us and psrc != 'glofas':
+                    try:
+                        prior_live = get_nwm_prior.fetch_live_prior(
+                            site_id, nws_lid=(reg or {}).get('nws_lid'),
+                            usgs_id=(reg or {}).get('usgs_id'), tz=tz,
+                            observed_flow=flow)
+                    except TypeError:
+                        prior_live = get_nwm_prior.fetch_live_prior(
+                            site_id, nws_lid=(reg or {}).get('nws_lid'),
+                            usgs_id=(reg or {}).get('usgs_id'), tz=tz)
+                else:
+                    prior_live = get_glofas_prior.fetch_global_prior_live(
+                        site_id, coords['lat'], coords['lon'],
+                        nws_lid=(reg or {}).get('nws_lid'),
                         usgs_id=(reg or {}).get('usgs_id'), tz=tz,
-                        observed_flow=flow)
-                except TypeError:
-                    prior_live = get_nwm_prior.fetch_live_prior(
-                        site_id, nws_lid=(reg or {}).get('nws_lid'),
-                        usgs_id=(reg or {}).get('usgs_id'), tz=tz)
+                        observed_flow=flow, forecast_days=dec_days,
+                        source_override=psrc)
             except Exception as e:
-                logger.warning("Live RFC/NWM prior unavailable for %s: %s", site_id, e)
+                logger.warning("Live hydrological prior unavailable for %s: %s", site_id, e)
 
         merged = combine_data.merge_dataframes(
             noaa_df, flow, site_id, start.to_pydatetime(), today.to_pydatetime(),
@@ -659,7 +681,7 @@ def prepare_inputs(site_id: str, art: dict, today=None, tz: Optional[str] = None
             dec[c] = zd[c].to_numpy()
         dec['basin_precip_observed'] = zd['basin_precip_observed'].fillna(0).astype(int).to_numpy()
 
-        # Decoder physics/operator prior (RFC + NWM).
+        # Decoder physics/operator prior (RFC + NWM or GloFAS).
         if not prior_live.empty:
             pr_s = (prior_live.assign(Date=pd.to_datetime(prior_live['Date']).dt.normalize())
                     .groupby('Date')['prior_flow'].mean().reindex(dates))
@@ -681,7 +703,7 @@ def prepare_inputs(site_id: str, art: dict, today=None, tz: Optional[str] = None
             raise InferenceError(f"Model expects specific discharge (mm/day) but area_km2 missing for {site_id}")
 
         def _scale_frame(df_in: pd.DataFrame) -> pd.DataFrame:
-            f = normalize_data.add_day_of_year_features(df_in.copy())
+            f = normalize_data.add_day_of_year_features(df_in.copy(), latitudes=coords['lat'])
             for c in ('upstream_flow', 'prior_flow', *get_basin_precip.FEATURE_COLUMNS,
                       *windowing.ENERGY_FEATURES, *windowing.INTENSITY_FEATURES):
                 if c in f.columns:
@@ -848,8 +870,16 @@ def prepare_inputs(site_id: str, art: dict, today=None, tz: Optional[str] = None
         }
         static_feats = cfg_tc.get('static_features') or []
         if static_feats:
-            svec = bsa.station_static_vector(
-                site_id, station_attrs, cfg_tc.get('static_scalers'), static_feats)
+            from data import global_catalog
+            if (cfg_tc.get('static_schema') == 'global'
+                    or list(static_feats) == list(global_catalog.GLOBAL_STATIC_FEATURE_NAMES)):
+                cat = dict(global_catalog.build_chile_flagship_catalog())
+                cat.update(station_attrs)
+                svec = global_catalog.station_global_static_vector(
+                    site_id, cat, cfg_tc.get('static_scalers'), static_feats)
+            else:
+                svec = bsa.station_static_vector(
+                    site_id, station_attrs, cfg_tc.get('static_scalers'), static_feats)
             inputs['static_input'] = svec[None].astype('float32')
         if seasonal_feats:
             seas_days = seas_steps * seas_block
