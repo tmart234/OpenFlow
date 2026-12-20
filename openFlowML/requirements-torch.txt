@@ -23,6 +23,10 @@ pyarrow>=14.0.0
 requests>=2.31.0
 pyyaml>=6.0
 
+# Phase C & D global timezone & Level-1C GBDT specialist
+lightgbm>=4.0.0
+timezonefinder>=6.5.0
+
 # Optional remote archive / geospatial extras
 earthaccess>=0.9.0
 h5py>=3.10.0

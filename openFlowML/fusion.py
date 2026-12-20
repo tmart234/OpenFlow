@@ -85,9 +85,18 @@ def blend_forecasts(grid: pd.DatetimeIndex,
                     min_lag_hours: Optional[float] = None,
                     has_rfc: bool = False,
                     tau_hours: Optional[float] = None,
-                    has_routing_band: bool = True) -> Optional[dict]:
+                    has_routing_band: bool = True,
+                    meta_stacker=None,
+                    gbdt_hourly: Optional[np.ndarray] = None,
+                    prior_hourly: Optional[np.ndarray] = None,
+                    dor: float = 0.0) -> Optional[dict]:
     """
     Blend hourly `routing_ef` and daily `ml_daily` on `grid[inow:]`.
+
+    When `meta_stacker` (a trained Phase D `MetaStackerNet`) is supplied, uses
+    learned regime- and lead-aware convex weights + split-conformal bands over
+    all available Level-1 specialists `[neural, routing, gbdt, prior]`.
+    Otherwise uses the classic exponential e-folding blend `w(h) = exp(-h/tau)`.
 
     Returns None when `ml_daily` is empty; otherwise returns:
       {
@@ -113,8 +122,8 @@ def blend_forecasts(grid: pd.DatetimeIndex,
 
     tau = float(tau_hours) if tau_hours is not None else choose_tau_hours(mode, min_lag_hours, has_rfc)
     tau = max(tau, 1.0)
-    lead_h = np.arange(len(grid) - inow, dtype=float)
-    w = np.exp(-lead_h / tau)
+    n_fc = len(grid) - inow
+    lead_h = np.arange(n_fc, dtype=float)
 
     r_mid = np.maximum(np.asarray(routing_ef.central[inow:], dtype=float), 0.0)
     r_lo = np.maximum(np.asarray(routing_ef.low[inow:], dtype=float), 0.0)
@@ -122,20 +131,55 @@ def blend_forecasts(grid: pd.DatetimeIndex,
 
     lr = np.log1p(r_mid)
     lm = np.log1p(np.maximum(ml_mid, 0.0))
-    lf = w * lr + (1.0 - w) * lm
 
-    # Mixture-variance half-widths in log1p space (asymmetric lower/upper).
-    dr_lo = np.maximum(lr - np.log1p(r_lo), 0.0) if has_routing_band else np.zeros_like(lr)
-    dr_hi = np.maximum(np.log1p(r_hi) - lr, 0.0) if has_routing_band else np.zeros_like(lr)
-    dm_lo = np.maximum(lm - np.log1p(np.maximum(ml_lo, 0.0)), 0.0)
-    dm_hi = np.maximum(np.log1p(np.maximum(ml_hi, 0.0)) - lm, 0.0)
-    disagree_sq = w * (1.0 - w) * (lr - lm) ** 2
-    df_lo = np.sqrt(w * dr_lo ** 2 + (1.0 - w) * dm_lo ** 2 + disagree_sq)
-    df_hi = np.sqrt(w * dr_hi ** 2 + (1.0 - w) * dm_hi ** 2 + disagree_sq)
+    if meta_stacker is not None:
+        import meta_stacker as ms_mod
+        l1_p = np.zeros((1, n_fc, 4), dtype='float32')
+        l1_m = np.zeros((1, n_fc, 4), dtype='float32')
+        l1_p[0, :, 0] = lm.astype('float32')
+        l1_m[0, :, 0] = 1.0
+        l1_p[0, :, 1] = lr.astype('float32')
+        l1_m[0, :, 1] = 1.0 if mode != 'recession' else 0.0
+        if gbdt_hourly is not None and len(gbdt_hourly) >= n_fc:
+            g_arr = np.asarray(gbdt_hourly[:n_fc], dtype=float)
+            ok_g = np.isfinite(g_arr) & (g_arr >= 0.0)
+            l1_p[0, ok_g, 2] = np.log1p(g_arr[ok_g]).astype('float32')
+            l1_m[0, ok_g, 2] = 1.0
+        if prior_hourly is not None and len(prior_hourly) >= n_fc:
+            p_arr = np.asarray(prior_hourly[:n_fc], dtype=float)
+            ok_p = np.isfinite(p_arr) & (p_arr >= 0.0)
+            l1_p[0, ok_p, 3] = np.log1p(p_arr[ok_p]).astype('float32')
+            l1_m[0, ok_p, 3] = 1.0
+        ml_w = np.maximum(np.log1p(np.maximum(ml_hi, 0.0)) - np.log1p(np.maximum(ml_lo, 0.0)), 0.0).astype('float32')
+        ctx = ms_mod.build_meta_context(
+            l1_p, l1_m,
+            neural_width=ml_w[None, :],
+            dor=np.array([float(dor)], dtype='float32'),
+            upstream_known=np.array([1.0 if mode == 'routing' else 0.0], dtype='float32'),
+        )
+        ms_out = ms_mod.predict_meta_stacker(meta_stacker, l1_p, l1_m, ctx)
+        lf = ms_out['fused_pred'][0].astype(float)
+        lq = ms_out['fused_quantiles'][0].astype(float)
+        w = ms_out['fused_weights'][0, :, 1].astype(float)
+        fc_central = np.maximum(np.expm1(lf), 0.0)
+        fc_low = np.maximum(np.expm1(lq[:, 0]), 0.0)
+        fc_high = np.maximum(np.expm1(lq[:, 2]), fc_central)
+    else:
+        w = np.exp(-lead_h / tau)
+        lf = w * lr + (1.0 - w) * lm
 
-    fc_central = np.maximum(np.expm1(lf), 0.0)
-    fc_low = np.maximum(np.expm1(lf - df_lo), 0.0)
-    fc_high = np.maximum(np.expm1(lf + df_hi), fc_central)
+        # Mixture-variance half-widths in log1p space (asymmetric lower/upper).
+        dr_lo = np.maximum(lr - np.log1p(r_lo), 0.0) if has_routing_band else np.zeros_like(lr)
+        dr_hi = np.maximum(np.log1p(r_hi) - lr, 0.0) if has_routing_band else np.zeros_like(lr)
+        dm_lo = np.maximum(lm - np.log1p(np.maximum(ml_lo, 0.0)), 0.0)
+        dm_hi = np.maximum(np.log1p(np.maximum(ml_hi, 0.0)) - lm, 0.0)
+        disagree_sq = w * (1.0 - w) * (lr - lm) ** 2
+        df_lo = np.sqrt(w * dr_lo ** 2 + (1.0 - w) * dm_lo ** 2 + disagree_sq)
+        df_hi = np.sqrt(w * dr_hi ** 2 + (1.0 - w) * dm_hi ** 2 + disagree_sq)
+
+        fc_central = np.maximum(np.expm1(lf), 0.0)
+        fc_low = np.maximum(np.expm1(lf - df_lo), 0.0)
+        fc_high = np.maximum(np.expm1(lf + df_hi), fc_central)
 
     central = np.asarray(routing_ef.central, dtype=float).copy()
     low = np.asarray(routing_ef.low, dtype=float).copy()

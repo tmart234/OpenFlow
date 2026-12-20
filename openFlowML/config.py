@@ -41,6 +41,9 @@ BOOL_KEYS = frozenset({
     'bf16',
     'torch_compile',
     'multimodel_forecast',
+    'triple_clock',
+    'hydro_moe',
+    'distill_student',
 })
 
 INT_KEYS = frozenset({
@@ -48,6 +51,9 @@ INT_KEYS = frozenset({
     'lstm_units',
     'ensemble_size',
     'seasonal_units',
+    'hourly_units',
+    'student_lstm_units',
+    'student_hourly_units',
     'smap_cache_max_mb',
     'steady_stride',
 })
@@ -139,6 +145,8 @@ def profile_to_env(profile: Dict[str, Any]) -> Dict[str, str]:
         'OPENFLOW_PROFILE': str(profile.get('profile', '')),
         'OPENFLOW_BACKEND': str(profile.get('backend', 'tensorflow')),
         'OPENFLOW_FEATURE_SET': str(profile.get('feature_set', 'full')),
+        'OPENFLOW_STATIC_SCHEMA': str(profile.get('static_schema', 'streamcat')),
+        'OPENFLOW_PRIOR_SOURCE': str(profile.get('prior_source', 'auto')),
         'OPENFLOW_SITE_IDS_FILE': str(profile.get('site_ids_file', '.github/site_ids_cpu.txt')),
         'OPENFLOW_TRAINING_YEARS': str(profile.get('training_years', 15)),
         'OPENFLOW_REFORECAST_START': str(profile.get('reforecast_start', '2024-01-01')),
@@ -160,11 +168,17 @@ def profile_to_env(profile: Dict[str, Any]) -> Dict[str, str]:
         'OPENFLOW_DISABLE_PRIOR': disable_flag('disable_prior'),
         'OPENFLOW_DISABLE_SMAP': disable_flag('disable_smap'),
         'OPENFLOW_SEASONAL_UNITS': str(profile.get('seasonal_units', 32)),
+        'OPENFLOW_HOURLY_UNITS': str(profile.get('hourly_units', 64)),
+        'OPENFLOW_STUDENT_LSTM_UNITS': str(profile.get('student_lstm_units', 128)),
+        'OPENFLOW_STUDENT_HOURLY_UNITS': str(profile.get('student_hourly_units', 64)),
         'OPENFLOW_SMAP_CACHE_MAX_MB': str(profile.get('smap_cache_max_mb', 1024)),
         'OPENFLOW_STEADY_STRIDE': str(profile.get('steady_stride', 1)),
         'OPENFLOW_BF16': b('bf16', True),
         'OPENFLOW_TORCH_COMPILE': b('torch_compile', False),
         'OPENFLOW_MULTIMODEL_FORECAST': b('multimodel_forecast', False),
+        'OPENFLOW_TRIPLE_CLOCK': b('triple_clock', False),
+        'OPENFLOW_HYDRO_MOE': b('hydro_moe', False),
+        'OPENFLOW_DISTILL_STUDENT': b('distill_student', False),
     }
     return env
 
