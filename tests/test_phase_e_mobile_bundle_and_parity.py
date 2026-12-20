@@ -269,8 +269,8 @@ def test_post_integration_torch_triple_clock_pipeline_end_to_end(tmp_path):
     import torch_train
     from data import global_catalog
 
-    dates = pd.date_range('2024-01-01', periods=220, freq='D')
-    doy = dates.dayofyear.to_numpy(dtype=float)
+    dates = pd.date_range('2024-01-01', periods=320, freq='D')
+    doy = dates.day_of_year.to_numpy(dtype=float)
     rows = []
     for sid, huc, lat, base_q in (
         ('USGS:09070500', '14010001', 39.64, 1400.0),
@@ -288,6 +288,9 @@ def test_post_integration_torch_triple_clock_pipeline_end_to_end(tmp_path):
             'TMAX': 140.0 + 100.0 * np.sin(2.0 * np.pi * doy / 365.25),
             'precipitation': np.maximum(0.0, 2.5 + 3.0 * np.cos(2.0 * np.pi * doy / 30.0)),
             'SWE': np.maximum(0.0, 120.0 * np.cos(2.0 * np.pi * (doy - 90.0) / 365.25)),
+            'upstream_flow': 0.0,
+            'upstream_observed': 0,
+            'upstream_known_days': 0,
         }))
     raw = pd.concat(rows, ignore_index=True)
 
@@ -301,7 +304,7 @@ def test_post_integration_torch_triple_clock_pipeline_end_to_end(tmp_path):
         basin_index = json.load(f)
 
     # Provide native hourly obs for the US gauge only (Chile stays daily-only to test masked multi-task!)
-    hrs = pd.date_range('2024-01-01', periods=220 * 24, freq='h', tz='UTC')
+    hrs = pd.date_range('2024-01-01', periods=320 * 24, freq='h', tz='UTC')
     h_df = pd.DataFrame({
         'time_utc': hrs,
         'flow_cfs': 1400.0 + 120.0 * np.sin(2.0 * np.pi * hrs.hour.to_numpy() / 24.0),

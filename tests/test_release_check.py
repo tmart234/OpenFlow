@@ -141,26 +141,39 @@ def test_status_dashboard_skips_disabled_nwm_and_tracks_torch(tmp_path):
     status_mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(status_mod)
 
-    log_path = str(tmp_path / 'rtx6000.log')
-    with open(log_path, 'w') as f:
+    # Mid-run PyTorch training log with NWM skipped (OPENFLOW_DISABLE_PRIOR=1)
+    mid_log = str(tmp_path / 'rtx6000_mid.log')
+    with open(mid_log, 'w') as f:
         f.write(
             "==> Pre-extracting NASA Earthdata SMAP L3 Enhanced\n"
-            "SMAP progress: 100/100\n"
+            "SMAP prefetch complete\n"
             "==> Pre-extracting Open-Meteo S3 ERA5-Land + ERA5 daily series\n"
-            "ERA5 S3 progress: 210/210 sites\n"
+            "ERA5 S3 prefetch complete\n"
             "==> Syncing Feature Store & archived weather forecasts\n"
-            "Feature store sync complete: 210/210 sites synced\n"
-            "get_gefs_reforecast complete: 210/210 sites\n"
             "PyTorch compute: NVIDIA RTX 6000 Ada\n"
-            "Training member 3/3\n"
-            "ONNX export verified (max_abs_diff=1.0e-6)\n"
-            "CoreML export complete: lstm_model.mlpackage.zip\n"
-            "==> Done! Artifacts written to /repo\n"
+            "Training member 1/3\n"
+            "Epoch 1/50\n"
         )
-    st = status_mod.parse_log(log_path)
-    assert st['done'] is True
-    assert st['stages']['nwm']['status'] == 'skipped'
-    assert st['stages']['train']['status'] == 'done'
-    assert st['stages']['export']['status'] == 'done'
+    st_mid = status_mod.parse_log(mid_log)
+    assert st_mid['done_all'] is False
+    assert st_mid['active_idx'] == 5
+    assert st_mid['details']['nwm'] == 'skipped'
+    assert 'RTX 6000 Ada active' in st_mid['details']['train']
+
+    # Completed run log with ONNX + CoreML export
+    done_log = str(tmp_path / 'rtx6000_done.log')
+    with open(done_log, 'w') as f:
+        f.write(
+            open(mid_log).read()
+            + "ONNX export verified (max_abs_diff=1.0e-6)\n"
+            + "CoreML export complete: lstm_model.mlpackage.zip\n"
+            + "==> Done! Artifacts written to /repo\n"
+        )
+    st = status_mod.parse_log(done_log)
+    assert st['done_all'] is True
+    assert st['details']['nwm'] == 'skipped'
+    assert st['details']['train'] == 'done'
+    assert st['details']['export'] == 'done'
     assert st['overall_pct'] == 100.0
+
 
