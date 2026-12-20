@@ -17,7 +17,6 @@ replacing hardcoded `'America/Denver'` across global basins.
 """
 
 from abc import ABC, abstractmethod
-from datetime import datetime
 import glob
 import logging
 import os
@@ -26,11 +25,11 @@ from typing import Dict, List, Optional, Sequence, Tuple
 import numpy as np
 import pandas as pd
 
+from data.get_nwm_prior import M3S_TO_CFS
 from data.utils import data_utils
 
 logger = logging.getLogger(__name__)
 
-M3S_TO_CFS = 35.3146667
 CFS_TO_MM_DAY_PER_KM2 = 2.446575545
 
 # Curated flagship Chilean Andes & Patagonia rivers (DGA codes + CAMELS-CL IDs).
@@ -935,7 +934,7 @@ class CaravanProvider(GaugeProvider):
         hs = hydro_state.compute_hydro_state(out, site_id=site_id)
         for col in hs.columns:
             out[col] = hs[col].to_numpy()
-        pi = hydro_state.compute_physics_interactions(out)
+        pi = hydro_state.compute_physics_interactions(out, site_id=site_id)
         for col in pi.columns:
             out[col] = pi[col].to_numpy()
         return out

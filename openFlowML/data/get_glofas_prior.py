@@ -24,12 +24,12 @@ import numpy as np
 import pandas as pd
 
 from data import gauge_providers
+from data.get_nwm_prior import M3S_TO_CFS
 from data.utils import data_utils
 
 logger = logging.getLogger(__name__)
 
 GLOFAS_API_URL = "https://flood-api.open-meteo.com/v1/flood"
-M3S_TO_CFS = 35.3146667
 GLOFAS_CHUNK_DAYS = 365 * 5
 
 

@@ -22,6 +22,11 @@ from typing import Dict, List, Optional, Tuple
 import numpy as np
 import pandas as pd
 
+from data.hydro_state import (
+    HYDRO_STATE_FEATURES,
+    PHYSICS_DISTILLED_FEATURES,
+)
+
 logger = logging.getLogger(__name__)
 
 # Encoder window: everything we know up to the prediction time.
@@ -55,19 +60,9 @@ HYDRO_SM_FEATURES = ['sm_surface', 'sm_rootzone']
 DEEP_SOIL_FEATURES = ['sm_deep', 'soil_temp_surf', 'soil_frozen_frac']
 GRIDDED_SWE_FEATURES = ['swe_low', 'swe_mid', 'swe_high',
                         'delta_swe_mid', 'delta_swe_high']
-HYDRO_STATE_FEATURES = [
-    'baseflow_q', 'quickflow_frac', 'recession_7d', 'recession_30d',
-    'api_30', 'wb_90d', 'wb_365d', 'sm_effective_sat', 'sm_sat_deficit_mm',
-    'burn_severity_index',
-]
 GROUNDWATER_FEATURES = ['gw_storage_index']
 ENSEMBLE_SPREAD_FEATURES = ['precip_ens_std', 'precip_ens_p90', 'temp_ens_std']
 INTERMODEL_SPREAD_FEATURES = ['precip_spread_intermodel', 'temp_spread_intermodel']
-PHYSICS_DISTILLED_FEATURES = [
-    'temp_mean', 'temp_range',
-    'rain_near', 'rain_far', 'snow_basin', 'swe_basin',
-    'melt_potential_idx', 'rain_on_snow_idx', 'sm_deep_anom',
-]
 
 # Phase 8 Dual-Clock Seasonal Encoder: 36 x 10-day causal block means (~360 days)
 # giving the encoder full water-year snowpack, aquifer, and soil carryover context.

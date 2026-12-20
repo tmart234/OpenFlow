@@ -20,10 +20,9 @@ Key guarantees:
   3. **Ultra-Compact Mobile Footprint:** < 30 KB weights, < 0.5 ms on CPU / ANE.
 """
 
-import json
 import logging
 import os
-from typing import Dict, Optional, Sequence, Tuple
+from typing import Dict, Optional, Tuple
 
 import numpy as np
 import torch

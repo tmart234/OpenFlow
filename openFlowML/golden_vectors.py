@@ -17,13 +17,12 @@ parity against Python:
 
 import json
 import os
-from typing import Dict, List, Optional, Sequence
+from typing import Dict, Optional, Sequence
 
 import numpy as np
 import pandas as pd
 
 import normalize_data
-import windowing
 from data import gauge_providers, global_catalog, hydro_state
 
 PARITY_SPEC_VERSION = 'openflow_parity_v3'

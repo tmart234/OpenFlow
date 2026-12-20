@@ -61,3 +61,106 @@ def test_missing_required_file_blocks_release(tmp_path):
     d = _model_dir(tmp_path)
     os.remove(os.path.join(d, 'basin_zones.json'))
     assert 'missing basin_zones.json' in release_check.problems(d)
+
+
+def test_pytorch_v2_dict_manifest_passes_and_detects_tamper(tmp_path):
+    d = str(tmp_path)
+    files = {
+        'lstm_model.pt': 'pt-weights',
+        'lstm_model.onnx': 'onnx-graph',
+        'lstm_model.mlpackage.zip': 'coreml-fp16-zip',
+        'scalers.json': '{}',
+        'station_index.json': '{}',
+        'basin_index.json': '{}',
+        'upstream_gauges.json': '{}',
+        'basin_zones.json': '{}',
+        'training_config.json': json.dumps({
+            'backend': 'torch', 'num_stations': 19, 'training_years': 25,
+            'ensemble_size': 3, 'final_refit': True, 'disabled_sources': ['PRIOR'],
+        }),
+    }
+    for name, data in files.items():
+        _write(d, name, data)
+    manifest = {
+        'format': 'openflow_release_v2_torch',
+        'backend': 'torch',
+        'files': {
+            n: {'bytes': len(v), 'sha256': hashlib.sha256(v.encode()).hexdigest()}
+            for n, v in files.items()
+        },
+    }
+    _write(d, 'manifest.json', json.dumps(manifest))
+    _write(d, 'quality_report.json', json.dumps({'gate': {'passed': True, 'checks': []}}))
+
+    assert release_check.problems(d) == []
+    notes = release_check.release_notes(d, commit='1234567890ab', branch='dev')
+    assert '| Backend | torch |' in notes
+    assert 'lstm_model.onnx' in notes and 'lstm_model.mlpackage.zip' in notes
+
+    # Tampering must be caught on dict-format manifests too
+    _write(d, 'lstm_model.onnx', 'corrupted')
+    assert 'sha256 mismatch for lstm_model.onnx' in release_check.problems(d)
+
+
+def test_v3_triple_clock_mobile_bundle_passes_release_check(tmp_path):
+    d = str(tmp_path)
+    files = {
+        'OpenFlowStudent.onnx': 'student-onnx',
+        'OpenFlowStudent.mlpackage.zip': 'student-coreml',
+        'OpenFlowMeta.onnx': 'meta-onnx',
+        'OpenFlowMeta.mlpackage.zip': 'meta-coreml',
+        'basins.sqlite': 'sqlite-db',
+        'mobile_contract.json': '{}',
+        'golden_parity_vectors.json': '{}',
+    }
+    for name, data in files.items():
+        _write(d, name, data)
+    manifest = {
+        'format': 'openflow_mobile_v3_triple_clock',
+        'model_version': 'v3.0.0',
+        'files': {
+            n: {'bytes': len(v), 'sha256': hashlib.sha256(v.encode()).hexdigest()}
+            for n, v in files.items()
+        },
+    }
+    _write(d, 'manifest.json', json.dumps(manifest))
+    assert release_check.problems(d) == []
+    notes = release_check.release_notes(d, commit='fedcba987654', branch='dev')
+    assert '| Model version (manifest) | v3.0.0 |' in notes
+    assert 'OpenFlowStudent.mlpackage.zip' in notes
+
+    os.remove(os.path.join(d, 'golden_parity_vectors.json'))
+    issues = release_check.problems(d)
+    assert 'missing golden_parity_vectors.json' in issues
+
+
+def test_status_dashboard_skips_disabled_nwm_and_tracks_torch(tmp_path):
+    import importlib.util
+    repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    spec = importlib.util.spec_from_file_location('openflow_status', os.path.join(repo_root, 'scripts', 'status.py'))
+    status_mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(status_mod)
+
+    log_path = str(tmp_path / 'rtx6000.log')
+    with open(log_path, 'w') as f:
+        f.write(
+            "==> Pre-extracting NASA Earthdata SMAP L3 Enhanced\n"
+            "SMAP progress: 100/100\n"
+            "==> Pre-extracting Open-Meteo S3 ERA5-Land + ERA5 daily series\n"
+            "ERA5 S3 progress: 210/210 sites\n"
+            "==> Syncing Feature Store & archived weather forecasts\n"
+            "Feature store sync complete: 210/210 sites synced\n"
+            "get_gefs_reforecast complete: 210/210 sites\n"
+            "PyTorch compute: NVIDIA RTX 6000 Ada\n"
+            "Training member 3/3\n"
+            "ONNX export verified (max_abs_diff=1.0e-6)\n"
+            "CoreML export complete: lstm_model.mlpackage.zip\n"
+            "==> Done! Artifacts written to /repo\n"
+        )
+    st = status_mod.parse_log(log_path)
+    assert st['done'] is True
+    assert st['stages']['nwm']['status'] == 'skipped'
+    assert st['stages']['train']['status'] == 'done'
+    assert st['stages']['export']['status'] == 'done'
+    assert st['overall_pct'] == 100.0
+

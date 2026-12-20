@@ -125,12 +125,7 @@ CHILE_FLAGSHIP_GLOBAL_ATTRIBUTES: Dict[str, Dict[str, float]] = {
 }
 
 
-def _sf(val, default: float = 0.0) -> float:
-    try:
-        v = float(val)
-        return v if np.isfinite(v) else float(default)
-    except (TypeError, ValueError):
-        return float(default)
+_sf = bsa._safe_float
 
 
 def _estimate_snow_frac(tmean_c: float, elev_mean_m: float) -> float:

@@ -30,7 +30,7 @@ in mm, flows in cfs. Output: daily Min/Max Flow (cfs) for the decoder days.
 import json
 import logging
 import os
-from typing import Dict, Optional
+from typing import Optional
 
 import numpy as np
 import pandas as pd
