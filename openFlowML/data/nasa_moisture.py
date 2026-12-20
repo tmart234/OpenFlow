@@ -23,10 +23,12 @@ OPENFLOW_SMAP_CACHE_DIR to a persistent path to keep granules across runs.
 """
 
 import argparse
+import json
 import logging
 import os
 import shutil
 import tempfile
+import threading
 from datetime import date, datetime
 from typing import Optional
 
@@ -60,6 +62,42 @@ MIN_FREE_DISK_MB = 2048
 # same global daily granule for every basin. Keyed by granule filename.
 _GRANULE_PATH_CACHE: dict = {}
 
+# One lock per granule so parallel station workers never download the same file
+# twice or read it while another thread is still writing it.
+_GRANULE_LOCKS: dict = {}
+_GRANULE_LOCKS_GUARD = threading.Lock()
+
+# (connect, read) timeouts in seconds. earthaccess sets none, so a dropped
+# connection would otherwise block a worker forever.
+DOWNLOAD_TIMEOUT = (30, 120)
+
+
+def _granule_lock(key: str):
+    with _GRANULE_LOCKS_GUARD:
+        return _GRANULE_LOCKS.setdefault(key, threading.Lock())
+
+
+def _apply_download_timeout(auth) -> None:
+    """Make every session created by this earthaccess Auth use DOWNLOAD_TIMEOUT."""
+    get_session = getattr(auth, 'get_session', None)
+    if get_session is None or getattr(auth, '_openflow_timeout', False):
+        return
+
+    def _get_session(*args, **kwargs):
+        session = get_session(*args, **kwargs)
+        request = session.request
+
+        def _request(method, url, **kw):
+            if kw.get('timeout') is None:
+                kw['timeout'] = DOWNLOAD_TIMEOUT
+            return request(method, url, **kw)
+
+        session.request = _request
+        return session
+
+    auth.get_session = _get_session
+    auth._openflow_timeout = True
+
 
 def _empty() -> pd.DataFrame:
     return pd.DataFrame(columns=['Date', 'soil_moisture'])
@@ -90,6 +128,7 @@ def _login_earthdata():
             try:
                 auth = earthaccess.login(strategy=strat)
                 if auth is not None and getattr(auth, 'authenticated', False):
+                    _apply_download_timeout(auth)
                     return auth
             except Exception:
                 continue
@@ -343,6 +382,15 @@ def _evict_cache(cache_dir: str, max_bytes: int, preserve: Optional[str] = None)
 
 
 def _download_granule(granule, cache_dir):
+    """Thread-safe wrapper: one download at a time per granule."""
+    key = _granule_cache_key(granule)
+    if not key:
+        return _download_granule_unlocked(granule, cache_dir)
+    with _granule_lock(key):
+        return _download_granule_unlocked(granule, cache_dir)
+
+
+def _download_granule_unlocked(granule, cache_dir):
     """
     Download `granule` into `cache_dir`, or return its cached path. Enforces
     the bounded disk cache (OPENFLOW_SMAP_CACHE_MAX_MB) and MIN_FREE_DISK_MB
@@ -383,19 +431,37 @@ def _download_granule(granule, cache_dir):
         import earthaccess
     except ImportError:
         return None
+    # Download into a private directory and rename on success, so an interrupted
+    # transfer never leaves a truncated file that looks like a cache hit.
+    tmp_dir = tempfile.mkdtemp(prefix='.partial_', dir=cache_dir)
     try:
-        files = earthaccess.download([granule], local_path=cache_dir)
+        files = earthaccess.download([granule], local_path=tmp_dir)
+        # earthaccess can return exception objects in place of paths.
+        if not files or not os.path.isfile(str(files[0])):
+            logger.warning("Granule download failed: %s", files[0] if files else "no file returned")
+            return None
+        path = os.path.join(cache_dir, os.path.basename(str(files[0])))
+        os.replace(str(files[0]), path)
     except Exception as e:
         logger.warning("Granule download failed: %s", e)
         return None
-    if not files:
-        return None
-    path = str(files[0])
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
     if key:
         _GRANULE_PATH_CACHE[key] = path
     if max_bytes > 0:
         _evict_cache(cache_dir, max_bytes, preserve=path)
     return path
+
+
+def _prefetch_attempted(series_dir: str, huc8: str) -> bool:
+    """True if prefetch_smap.py has already processed granules for this HUC8."""
+    try:
+        with open(os.path.join(series_dir, "_done_dates.json")) as f:
+            meta = json.load(f)
+        return bool(meta.get("dates")) and huc8 in meta.get("huc8s", [])
+    except (OSError, ValueError):
+        return False
 
 
 def main(lat: float, lon: float, start_date, end_date) -> pd.DataFrame:
@@ -441,6 +507,13 @@ def main(lat: float, lon: float, start_date, end_date) -> pd.DataFrame:
                         _sub = _sub.dropna(subset=["soil_moisture"]).sort_values("Date").reset_index(drop=True)
                         logger.info("Loaded %d SMAP rows for HUC8 %s from pre-extracted cache", len(_sub), _huc8)
                         return _sub[["Date", "soil_moisture"]]
+                # An empty result is a real answer once the prefetch has covered this
+                # HUC8 (no recommended-quality retrievals, e.g. frozen or forested
+                # ground). Falling through would download ~650 MB per day of history.
+                if _prefetch_attempted(series_dir, _huc8):
+                    logger.info("No usable SMAP retrievals for HUC8 %s in [%s, %s]",
+                                _huc8, start_date, end_date)
+                    return _empty()
         except Exception as _e:
             logger.debug("SMAP pre-extracted cache lookup failed: %s", _e)
 
