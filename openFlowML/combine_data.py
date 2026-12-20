@@ -628,15 +628,22 @@ def fetch_and_process_data(prefix, site_id, start_date, end_date, flow_data, noa
         logger.warning("Upstream fetch failed for %s: %s", site_id, e)
 
     # Basin precipitation by travel-time zone (gridMET over basin_zones.json).
+    basin_precip_data = pd.DataFrame(columns=['Date'] + get_basin_precip.FEATURE_COLUMNS)
     if precomputed_basin_precip is not None:
         basin_precip_data = precomputed_basin_precip
-    else:
+    elif not _disabled('OPENFLOW_DISABLE_BASIN_PRECIP'):
         try:
-            basin_precip_data = get_basin_precip.get_zone_precip_daily(
-                full_id, start_date, end_date)
+            zone_cfg = get_basin_precip.basin_zones.station_zones(full_id)
+            if zone_cfg is not None:
+                z_daily = get_basin_precip.gridmet_zone_daily(zone_cfg, start_date, end_date)
+                if z_daily is not None and not z_daily.empty:
+                    precomputed_zone_gridmet = z_daily
+                    basin_precip_data = z_daily[get_basin_precip.FEATURE_COLUMNS].reset_index()
+            else:
+                basin_precip_data = get_basin_precip.get_zone_precip_daily(
+                    full_id, start_date, end_date)
         except Exception as e:
             logger.warning("Basin precip fetch failed for %s: %s", site_id, e)
-            basin_precip_data = pd.DataFrame(columns=['Date'] + get_basin_precip.FEATURE_COLUMNS)
 
     # Phase 1 + Phase 7: Watershed-averaged gridMET solar radiation / PET / VPD
     # (falls back to gauge-point energy for unmapped stations).

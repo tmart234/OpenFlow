@@ -217,7 +217,8 @@ def nws_point_daily(lat: float, lon: float, tz: str) -> pd.DataFrame:
     return out
 
 
-def forecast_weather(lat: float, lon: float, tz: str, days: int = 16) -> pd.DataFrame:
+def forecast_weather(lat: float, lon: float, tz: str, days: int = 16,
+                     site_id: Optional[str] = None) -> pd.DataFrame:
     """
     Daily forecast weather in training units; Open-Meteo extended forecast
     (TMIN/TMAX tenths deg C, precipitation mm, srad MJ/m^2/day, pet mm/day,
@@ -225,9 +226,23 @@ def forecast_weather(lat: float, lon: float, tz: str, days: int = 16) -> pd.Data
     available, falling back cleanly to basic Open-Meteo or NWS gridpoints.
     """
     try:
-        from data import get_forecast
-        om = get_forecast.get_open_meteo_extended_forecast(
-            lat, lon, days=days, temperature_unit='celsius', timezone=tz)
+        from data import get_forecast, get_hydro_forcing
+        want_band_energy = not combine_data._disabled('OPENFLOW_DISABLE_ENERGY')
+        multicoord_int = (
+            os.getenv('OPENFLOW_HYDRO_MULTICOORD', '1').strip() not in ('0', 'false', 'False')
+            and not combine_data._disabled('OPENFLOW_DISABLE_HYDRO_FORCING')
+        )
+        extra_coords = (
+            get_hydro_forcing._resolve_watershed_coords(site_id, lat, lon)
+            if (site_id and (want_band_energy or multicoord_int)) else None
+        )
+        try:
+            om = get_forecast.get_open_meteo_extended_forecast(
+                lat, lon, days=days, temperature_unit='celsius', timezone=tz,
+                extra_coords=extra_coords, multicoord_intensity=multicoord_int)
+        except TypeError:
+            om = get_forecast.get_open_meteo_extended_forecast(
+                lat, lon, days=days, temperature_unit='celsius', timezone=tz)
         if om is None or om.empty:
             om = get_forecast.get_open_meteo_forecast(lat, lon, days=days, temperature_unit='celsius')
         if om is not None and not om.empty:
@@ -431,9 +446,38 @@ def prepare_inputs(site_id: str, art: dict, today=None, tz: Optional[str] = None
         noaa['Date'] = pd.to_datetime(noaa['Date'])
         noaa = noaa.groupby('Date')[['TMIN', 'TMAX', 'precipitation']].mean()
         noaa_last = noaa.dropna(subset=['TMIN', 'TMAX']).index.max()
-        weather_fc = forecast_weather(coords['lat'], coords['lon'], tz)
-        zones_daily = get_basin_precip.inference_daily(site_id, today=today, encoder_days=enc_days,
-                                                       decoder_days=dec_days, tz=tz)
+        try:
+            weather_fc = forecast_weather(coords['lat'], coords['lon'], tz, site_id=site_id)
+        except TypeError:
+            weather_fc = forecast_weather(coords['lat'], coords['lon'], tz)
+        if combine_data._disabled('OPENFLOW_DISABLE_BASIN_PRECIP'):
+            _z_days = pd.date_range(today - pd.Timedelta(days=enc_days - 1),
+                                    today + pd.Timedelta(days=dec_days), name='Date')
+            zones_daily = pd.DataFrame(
+                np.nan, index=_z_days, columns=get_basin_precip.FEATURE_COLUMNS)
+            zones_daily['source'] = ''
+            zones_daily[get_basin_precip.OBSERVED_COLUMN] = 0
+        else:
+            pre_obs = None
+            pre_gm = fetched.get('basin_zone_gridmet')
+            if isinstance(pre_gm, pd.DataFrame) and not pre_gm.empty:
+                zone_cfg = get_basin_precip.basin_zones.station_zones(site_id)
+                if zone_cfg is not None:
+                    pre_obs = get_basin_precip.observed_daily(
+                        zone_cfg, today - pd.Timedelta(days=enc_days - 1), today, gridmet=pre_gm)
+            if pre_obs is not None:
+                try:
+                    zones_daily = get_basin_precip.inference_daily(
+                        site_id, today=today, encoder_days=enc_days,
+                        decoder_days=dec_days, tz=tz, observed=pre_obs)
+                except TypeError:
+                    zones_daily = get_basin_precip.inference_daily(
+                        site_id, today=today, encoder_days=enc_days,
+                        decoder_days=dec_days, tz=tz)
+            else:
+                zones_daily = get_basin_precip.inference_daily(
+                    site_id, today=today, encoder_days=enc_days,
+                    decoder_days=dec_days, tz=tz)
         bridged = []
         if pd.notna(noaa_last) and noaa_last < flow_last:
             gap = pd.date_range(noaa_last + pd.Timedelta(days=1), flow_last)
@@ -455,9 +499,15 @@ def prepare_inputs(site_id: str, art: dict, today=None, tz: Optional[str] = None
         if want_prior:
             try:
                 from data import get_nwm_prior
-                prior_live = get_nwm_prior.fetch_live_prior(
-                    site_id, nws_lid=(reg or {}).get('nws_lid'),
-                    usgs_id=(reg or {}).get('usgs_id'), tz=tz)
+                try:
+                    prior_live = get_nwm_prior.fetch_live_prior(
+                        site_id, nws_lid=(reg or {}).get('nws_lid'),
+                        usgs_id=(reg or {}).get('usgs_id'), tz=tz,
+                        observed_flow=flow)
+                except TypeError:
+                    prior_live = get_nwm_prior.fetch_live_prior(
+                        site_id, nws_lid=(reg or {}).get('nws_lid'),
+                        usgs_id=(reg or {}).get('usgs_id'), tz=tz)
             except Exception as e:
                 logger.warning("Live RFC/NWM prior unavailable for %s: %s", site_id, e)
 
@@ -701,9 +751,19 @@ def prepare_inputs(site_id: str, art: dict, today=None, tz: Optional[str] = None
                 site_id, station_attrs, cfg_tc.get('static_scalers'), static_feats)
             inputs['static_input'] = svec[None].astype('float32')
         if seasonal_feats:
+            seas_days = seas_steps * seas_block
+            cal_dates = pd.date_range(
+                anchor - pd.Timedelta(days=seas_days - 1), anchor, freq='D', name='Date')
             hist_full = pd.concat([merged.iloc[:-enc_days], tail], ignore_index=True)
+            hist_full['Date'] = pd.to_datetime(hist_full['Date']).dt.normalize()
+            hist_full = (hist_full.drop_duplicates(subset=['Date'], keep='last')
+                         .set_index('Date')
+                         .reindex(cal_dates)
+                         .rename_axis('Date')
+                         .reset_index())
             hist_scaled = _scale_frame(hist_full)
-            seas_mat = hist_scaled.reindex(columns=seasonal_feats, fill_value=0.0).to_numpy(dtype=float)
+            seas_mat = (hist_scaled.reindex(columns=seasonal_feats, fill_value=0.0)
+                        .fillna(0.0).to_numpy(dtype=float))
             seas_X = windowing.build_seasonal_blocks(
                 seas_mat, len(seas_mat) - 1, steps=seas_steps, block_days=seas_block)
             if not np.isfinite(seas_X).all():

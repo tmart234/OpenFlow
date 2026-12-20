@@ -127,16 +127,34 @@ def cross_validate(data: pd.DataFrame, scalers: dict, num_stations: int, num_bas
         base_sc = bsa.fit_static_scalers(station_attrs, all_sites, static_feature_names)
         base_static = bsa.build_static_vectors(all_sites, station_attrs, base_sc, static_feature_names)
 
-    base_samples = windowing.build_windows(
-        data, windowing.ENCODER_DAYS, windowing.DECODER_DAYS,
-        scalers=scalers, forecast_table=forecast_table, static_vectors=base_static,
-        encoder_features=active_enc_features, decoder_features=active_dec_features,
-        seasonal_features=seasonal_features)
+    idx_env = os.getenv('OPENFLOW_INDEXED_LOADER', '').strip().lower()
+    use_indexed = (idx_env in ('1', 'true', 'yes')) or (
+        idx_env not in ('0', 'false', 'no') and len(data) >= 150_000
+    )
+
     seas_lookback = n_seas_steps * windowing.SEASONAL_BLOCK_DAYS if seasonal_features else 0
-    if mode == 'leave-basin-out':
-        base_splits = windowing.leave_basin_out_folds(base_samples, n_folds=folds)
+    if use_indexed:
+        base_samples = windowing.build_indexed_windows(
+            data, windowing.ENCODER_DAYS, windowing.DECODER_DAYS,
+            scalers=scalers, forecast_table=forecast_table, static_vectors=base_static,
+            encoder_features=active_enc_features, decoder_features=active_dec_features,
+            seasonal_features=seasonal_features,
+            seasonal_steps=windowing.SEASONAL_STEPS,
+            seasonal_block_days=windowing.SEASONAL_BLOCK_DAYS)
+        if mode == 'leave-basin-out':
+            base_splits = base_samples.leave_basin_out_folds(n_folds=folds)
+        else:
+            base_splits = base_samples.water_year_folds(folds, seasonal_days=seas_lookback)
     else:
-        base_splits = windowing.water_year_folds(base_samples, folds, seasonal_days=seas_lookback)
+        base_samples = windowing.build_windows(
+            data, windowing.ENCODER_DAYS, windowing.DECODER_DAYS,
+            scalers=scalers, forecast_table=forecast_table, static_vectors=base_static,
+            encoder_features=active_enc_features, decoder_features=active_dec_features,
+            seasonal_features=seasonal_features)
+        if mode == 'leave-basin-out':
+            base_splits = windowing.leave_basin_out_folds(base_samples, n_folds=folds)
+        else:
+            base_splits = windowing.water_year_folds(base_samples, folds, seasonal_days=seas_lookback)
 
     raw_wy = (pd.to_datetime(raw_data['Date']).map(windowing.water_year)
               if raw_data is not None and not raw_data.empty else None)
@@ -148,11 +166,19 @@ def cross_validate(data: pd.DataFrame, scalers: dict, num_stations: int, num_bas
     for k, split in enumerate(base_splits):
         fold_scalers = scalers
         fold_split = split
-        test_sites = sorted({s.site_id for s in split.test})
-        test_years = sorted({windowing.water_year(s.anchor_date + pd.Timedelta(days=windowing.ENCODER_DAYS - 1))
-                             for s in split.test})
-        val_years = sorted({windowing.water_year(s.anchor_date + pd.Timedelta(days=windowing.ENCODER_DAYS - 1))
-                            for s in split.val})
+        if use_indexed:
+            _, va_base, te_base = split
+            test_sites = sorted(set(te_base.site_ids()))
+            te_issues = pd.DatetimeIndex(te_base.anchor_ns) + pd.Timedelta(days=windowing.ENCODER_DAYS - 1)
+            va_issues = pd.DatetimeIndex(va_base.anchor_ns) + pd.Timedelta(days=windowing.ENCODER_DAYS - 1)
+            test_years = sorted({int(y) for y in (te_issues.year + (te_issues.month >= 10).astype(int))})
+            val_years = sorted({int(y) for y in (va_issues.year + (va_issues.month >= 10).astype(int))})
+        else:
+            test_sites = sorted({s.site_id for s in split.test})
+            test_years = sorted({windowing.water_year(s.anchor_date + pd.Timedelta(days=windowing.ENCODER_DAYS - 1))
+                                 for s in split.test})
+            val_years = sorted({windowing.water_year(s.anchor_date + pd.Timedelta(days=windowing.ENCODER_DAYS - 1))
+                                for s in split.val})
 
         fold_static = base_static
         if use_static:
@@ -171,58 +197,109 @@ def cross_validate(data: pd.DataFrame, scalers: dict, num_stations: int, num_bas
                     station_areas_km2=station_areas_km2)
                 with open(os.path.join(td, 'scalers.json')) as f:
                     fold_scalers = json.load(f)
-            fold_samples = windowing.build_windows(
-                fold_df, windowing.ENCODER_DAYS, windowing.DECODER_DAYS,
-                scalers=fold_scalers, forecast_table=forecast_table,
-                static_vectors=fold_static,
-                encoder_features=active_enc_features, decoder_features=active_dec_features,
-                seasonal_features=seasonal_features)
-            fold_split = (windowing.leave_basin_out_folds(fold_samples, n_folds=folds)[k]
-                          if mode == 'leave-basin-out'
-                          else windowing.water_year_folds(fold_samples, folds, seasonal_days=seas_lookback)[k])
+            if use_indexed:
+                fold_samples = windowing.build_indexed_windows(
+                    fold_df, windowing.ENCODER_DAYS, windowing.DECODER_DAYS,
+                    scalers=fold_scalers, forecast_table=forecast_table,
+                    static_vectors=fold_static,
+                    encoder_features=active_enc_features, decoder_features=active_dec_features,
+                    seasonal_features=seasonal_features,
+                    seasonal_steps=windowing.SEASONAL_STEPS,
+                    seasonal_block_days=windowing.SEASONAL_BLOCK_DAYS)
+                fold_split = (fold_samples.leave_basin_out_folds(n_folds=folds)[k]
+                              if mode == 'leave-basin-out'
+                              else fold_samples.water_year_folds(folds, seasonal_days=seas_lookback)[k])
+            else:
+                fold_samples = windowing.build_windows(
+                    fold_df, windowing.ENCODER_DAYS, windowing.DECODER_DAYS,
+                    scalers=fold_scalers, forecast_table=forecast_table,
+                    static_vectors=fold_static,
+                    encoder_features=active_enc_features, decoder_features=active_dec_features,
+                    seasonal_features=seasonal_features)
+                fold_split = (windowing.leave_basin_out_folds(fold_samples, n_folds=folds)[k]
+                              if mode == 'leave-basin-out'
+                              else windowing.water_year_folds(fold_samples, folds, seasonal_days=seas_lookback)[k])
         elif mode == 'leave-basin-out' and use_static and fold_static is not None:
-            fold_samples = windowing.build_windows(
-                data, windowing.ENCODER_DAYS, windowing.DECODER_DAYS,
-                scalers=fold_scalers, forecast_table=forecast_table,
-                static_vectors=fold_static,
-                encoder_features=active_enc_features, decoder_features=active_dec_features,
-                seasonal_features=seasonal_features)
-            fold_split = windowing.leave_basin_out_folds(fold_samples, n_folds=folds)[k]
+            if use_indexed:
+                fold_samples = windowing.build_indexed_windows(
+                    data, windowing.ENCODER_DAYS, windowing.DECODER_DAYS,
+                    scalers=fold_scalers, forecast_table=forecast_table,
+                    static_vectors=fold_static,
+                    encoder_features=active_enc_features, decoder_features=active_dec_features,
+                    seasonal_features=seasonal_features,
+                    seasonal_steps=windowing.SEASONAL_STEPS,
+                    seasonal_block_days=windowing.SEASONAL_BLOCK_DAYS)
+                fold_split = fold_samples.leave_basin_out_folds(n_folds=folds)[k]
+            else:
+                fold_samples = windowing.build_windows(
+                    data, windowing.ENCODER_DAYS, windowing.DECODER_DAYS,
+                    scalers=fold_scalers, forecast_table=forecast_table,
+                    static_vectors=fold_static,
+                    encoder_features=active_enc_features, decoder_features=active_dec_features,
+                    seasonal_features=seasonal_features)
+                fold_split = windowing.leave_basin_out_folds(fold_samples, n_folds=folds)[k]
+
+        if use_indexed:
+            tr_ds, va_ds, te_ds = fold_split
+            n_tr, n_va, n_te = len(tr_ds), len(va_ds), len(te_ds)
+        else:
+            n_tr, n_va, n_te = len(fold_split.train), len(fold_split.val), len(fold_split.test)
 
         if mode == 'leave-basin-out':
             logger.info("Fold %d/%d (LBO): test sites %s; train %d, val %d, test %d windows",
-                        k + 1, len(base_splits), test_sites,
-                        len(fold_split.train), len(fold_split.val), len(fold_split.test))
+                        k + 1, len(base_splits), test_sites, n_tr, n_va, n_te)
         else:
             logger.info("Fold %d/%d: test water years %s; train %d, val %d, test %d windows",
-                        k + 1, len(base_splits), test_years,
-                        len(fold_split.train), len(fold_split.val), len(fold_split.test))
+                        k + 1, len(base_splits), test_years, n_tr, n_va, n_te)
 
-        tr_x, tr_y = windowing.stack(fold_split.train)
-        va_x, va_y = windowing.stack(fold_split.val)
-        te_x, _ = windowing.stack(fold_split.test)
-        nets, _ = train.fit_members(
-            num_stations, num_basins,
-            (tr_x, tr_y, train.sample_weights(tr_x, tr_y)),
-            (va_x, va_y, train.sample_weights(va_x, va_y)),
-            size=members, seed=train.SEED + 100 * k,
-            static_features=n_static,
-            encoder_features=active_enc_features, decoder_features=active_dec_features,
-            seasonal_steps=n_seas_steps, seasonal_features=n_seas_feats)
-        net = model_mod.average_ensemble(nets)
-        if model_mod.has_band(net):
-            model_mod.calibrate_band(net, va_x, va_y, train.QUANTILES)
-        pred = net.predict(te_x, verbose=0, batch_size=512)
+        if use_indexed:
+            tr_y, tr_p = tr_ds.targets_and_persistence()
+            va_y, va_p = va_ds.targets_and_persistence()
+            tr_w = train.sample_weights(
+                {'persistence_input': tr_p, 'station_input': tr_ds.station_indices()}, tr_y)
+            va_w = train.sample_weights(
+                {'persistence_input': va_p, 'station_input': va_ds.station_indices()}, va_y)
+            nets, _ = train.fit_members(
+                num_stations, num_basins,
+                (tr_ds, None, tr_w),
+                (va_ds, None, va_w),
+                size=members, seed=train.SEED + 100 * k,
+                static_features=n_static,
+                encoder_features=active_enc_features, decoder_features=active_dec_features,
+                seasonal_steps=n_seas_steps, seasonal_features=n_seas_feats)
+            net = model_mod.average_ensemble(nets)
+            if model_mod.has_band(net):
+                model_mod.calibrate_band(net, va_ds, va_y, train.QUANTILES)
+            pred = net.predict(te_ds.to_tf_dataset(batch_size=512, include_targets=False), verbose=0)
+            te_samples = te_ds.to_samples()
+        else:
+            tr_x, tr_y = windowing.stack(fold_split.train)
+            va_x, va_y = windowing.stack(fold_split.val)
+            te_x, _ = windowing.stack(fold_split.test)
+            nets, _ = train.fit_members(
+                num_stations, num_basins,
+                (tr_x, tr_y, train.sample_weights(tr_x, tr_y)),
+                (va_x, va_y, train.sample_weights(va_x, va_y)),
+                size=members, seed=train.SEED + 100 * k,
+                static_features=n_static,
+                encoder_features=active_enc_features, decoder_features=active_dec_features,
+                seasonal_steps=n_seas_steps, seasonal_features=n_seas_feats)
+            net = model_mod.average_ensemble(nets)
+            if model_mod.has_band(net):
+                model_mod.calibrate_band(net, va_x, va_y, train.QUANTILES)
+            pred = net.predict(te_x, verbose=0, batch_size=512)
+            te_samples = fold_split.test
+
         point, band = model_mod.point_forecast(pred), model_mod.band_forecast(pred)
         fc = evaluate.forecasts(
-            fold_split.test, point, fold_scalers, band=band, quantiles=train.QUANTILES,
+            te_samples, point, fold_scalers, band=band, quantiles=train.QUANTILES,
             station_areas_km2=station_areas_km2,
             encoder_features=active_enc_features,
             decoder_features=active_dec_features)
         fold_report = evaluate.build_report(fc)
         entry = {
             'fold': k,
-            'windows': len(fold_split.test),
+            'windows': n_te,
             'mean_error_pct': _mean_error(fold_report),
             'error_pct': fold_report['all']['error_pct'],
             'band': fold_report['all'].get('band'),
@@ -235,7 +312,7 @@ def cross_validate(data: pd.DataFrame, scalers: dict, num_stations: int, num_bas
         logger.info("Fold %d: mean error %.2f%% (persistence %.2f%%)", k + 1,
                     per_fold[-1]['mean_error_pct'], np.mean(fold_report['all']['error_pct']['persistence']))
         fold_fcs.append(fc)
-        total_windows += len(fold_split.test)
+        total_windows += n_te
     pooled = evaluate.build_report(_concat_forecasts(fold_fcs))
     return {'mode': mode, 'folds': per_fold, 'pooled': pooled, 'mean_error_pct': _mean_error(pooled),
             'n_folds': len(base_splits), 'members_per_fold': members, 'windows': total_windows,

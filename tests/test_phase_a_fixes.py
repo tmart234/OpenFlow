@@ -971,3 +971,509 @@ def test_b18_gpu_workflows_and_script_sync_venv_on_requirements_hash():
             txt = f.read()
         assert '.requirements.sha256' in txt, f"{p} missing .requirements.sha256 dependency sync guard"
         assert 'requirements-gpu.txt' in txt and 'constraints-train.txt' in txt
+
+
+# ---------------------------------------------------------------------------
+# Audit hardening regression tests (B3, B4, B5, B6, B12, B13, B16, B17, GFS)
+# ---------------------------------------------------------------------------
+
+def test_audit_b3_b6_feature_store_incremental_long_gw_baseline_and_mean_only_flow_splice(tmp_path, monkeypatch):
+    from data import feature_store, get_groundwater
+
+    # --- B3a: fit_well_baselines refuses future leakage when pre-cutoff has < min_samples ---
+    dates_short = pd.date_range('2022-01-01', periods=200, freq='D')
+    df_post = pd.DataFrame({
+        'Date': dates_short,
+        'site_no': 'W_LATE',
+        'depth_ft': np.linspace(10.0, 20.0, len(dates_short)),
+    })
+    fitted_post = get_groundwater.fit_well_baselines(
+        df_post, fit_end_date='2022-03-01', min_samples=120)
+    assert 'W_LATE' not in fitted_post
+
+    # --- B3b: incremental short-window fetch with baselines_path fits 10y causal baseline ---
+    #     and does NOT pollute _BASELINE_REGISTRY when short window runs without ref fetch.
+    monkeypatch.setattr(get_groundwater, '_BASELINE_REGISTRY', {})
+    monkeypatch.setattr(get_groundwater, 'find_basin_wells', lambda *a, **k: ['W1'])
+
+    long_dates = pd.date_range('2015-01-01', '2025-01-31', freq='D')
+    long_vals = 50.0 + 2.0 * np.sin(np.linspace(0, 20 * np.pi, len(long_dates)))
+    # Shift post-2023 depth deeper by +20 ft to verify causal 70% cutoff ignores late shift
+    long_vals[long_dates >= '2023-01-01'] += 20.0
+    full_df = pd.DataFrame({'Date': long_dates, 'site_no': 'W1', 'depth_ft': long_vals})
+
+    fetch_spans = []
+
+    def fake_fetch_frames(wells, start, end):
+        s_ts, e_ts = pd.Timestamp(start).normalize(), pd.Timestamp(end).normalize()
+        fetch_spans.append((e_ts - s_ts).days)
+        sub = full_df[(full_df['Date'] >= s_ts) & (full_df['Date'] <= e_ts)]
+        return sub[sub['site_no'].isin(wells)].copy()
+
+    monkeypatch.setattr(get_groundwater, '_fetch_well_dv_frames', fake_fetch_frames)
+    bpath = str(tmp_path / 'gw_baselines.json')
+    out = get_groundwater.get_groundwater_anomaly(
+        '10190001', '2025-01-01', '2025-01-31', lat=39.5, lon=-106.0,
+        baselines_path=bpath, fetch_long_baseline=False,
+    )
+    assert not out.empty
+    assert any(span >= 3600 for span in fetch_spans), f"Expected 10-year ref fetch, got spans={fetch_spans}"
+    assert os.path.exists(bpath)
+    with open(bpath) as f:
+        persisted = json.load(f)
+    assert 'W1' in persisted
+    # Causal 70% cutoff is ~2022-01 (pre-shift ~50 ft), so median stays near 50 rather than ~70.
+    assert abs(persisted['W1']['median'] - 50.0) < 3.0
+    # 2025 depth (~70 ft, deeper than ~50 ft baseline) -> negative anomaly (drier).
+    assert float(out['gw_storage_index'].mean()) < -1.0
+
+    # Short window without baselines_path and without fetch_long_baseline must not cache short fit.
+    monkeypatch.setattr(get_groundwater, '_BASELINE_REGISTRY', {})
+    _ = get_groundwater.get_groundwater_anomaly(
+        '10190001', '2025-01-01', '2025-01-31', lat=39.5, lon=-106.0,
+        baselines_path=None, fetch_long_baseline=False,
+    )
+    assert 'W1' not in get_groundwater._BASELINE_REGISTRY
+
+    # --- B6: _splice_tail collapses IV-fallback diurnal range on mean-only cached stations ---
+    cached_dates = pd.date_range('2025-01-01', periods=40, freq='D')
+    cached = pd.DataFrame({
+        'Date': cached_dates,
+        'Min Flow': np.full(40, 100.0),
+        'Max Flow': np.full(40, 100.0),
+    })
+    tail_dates = pd.date_range('2025-02-05', periods=10, freq='D')
+    tail = pd.DataFrame({
+        'Date': tail_dates,
+        'Min Flow': np.full(10, 90.0),
+        'Max Flow': np.full(10, 110.0),
+    })
+    spliced = feature_store._splice_tail(
+        cached, tail, tail_start=pd.Timestamp('2025-02-05'), refresh_days=5)
+    assert len(spliced) == 45
+    np.testing.assert_allclose(spliced['Min Flow'].to_numpy(), spliced['Max Flow'].to_numpy())
+    assert spliced['Max Flow'].iloc[-1] == pytest.approx(100.0)
+
+
+def test_audit_b12_b16_b17_ml_inference_seasonal_outage_grid_gridmet_reuse_and_watershed_forecast(
+    tmp_path, monkeypatch
+):
+    import combine_data
+    import ml_inference
+    import windowing
+    from data import basin_zones, get_basin_precip, get_forecast, get_hydro_forcing
+
+    # --- B16/B17a: forecast_weather batches watershed coords in ONE Open-Meteo call ---
+    om_calls = []
+    dates_fc = pd.date_range('2025-06-01', periods=3, freq='D')
+    hours_fc = pd.date_range('2025-06-01', periods=72, freq='h')
+
+    def _om_item(tmin, tmax, p_sum, srad, pet, vpd, p_hr):
+        return {
+            'daily': {
+                'time': [d.strftime('%Y-%m-%d') for d in dates_fc],
+                'temperature_2m_min': [tmin] * 3,
+                'temperature_2m_max': [tmax] * 3,
+                'precipitation_sum': [p_sum] * 3,
+                'shortwave_radiation_sum': [srad] * 3,
+                'et0_fao_evapotranspiration': [pet] * 3,
+            },
+            'hourly': {
+                'time': [h.strftime('%Y-%m-%dT%H:%M') for h in hours_fc],
+                'precipitation': [p_hr] * 72,
+                'vapour_pressure_deficit': [vpd] * 72,
+            },
+        }
+
+    class _FakeResp:
+        def json(self):
+            # 3 coords: gauge, low/mid band, high band
+            return [
+                _om_item(5.0, 20.0, 2.0, 10.0, 2.0, 0.8, 0.2),   # gauge
+                _om_item(1.0, 14.0, 6.0, 14.0, 4.0, 1.2, 1.0),   # band 1
+                _om_item(-2.0, 10.0, 10.0, 18.0, 6.0, 1.6, 3.0), # band 2
+            ]
+
+    def fake_om_req(url, params=None, **kw):
+        om_calls.append(params)
+        return _FakeResp()
+
+    monkeypatch.setattr(get_forecast.data_utils, 'request_with_retry', fake_om_req)
+    monkeypatch.setattr(get_forecast, 'get_open_meteo_ensemble', lambda *a, **k: pd.DataFrame())
+    monkeypatch.setattr(
+        get_hydro_forcing, '_resolve_watershed_coords',
+        lambda sid, lat, lon, zones=None: [(39.6, -106.1), (39.9, -106.4)],
+    )
+    monkeypatch.delenv('OPENFLOW_DISABLE_ENERGY', raising=False)
+    monkeypatch.delenv('OPENFLOW_DISABLE_HYDRO_FORCING', raising=False)
+    monkeypatch.setenv('OPENFLOW_HYDRO_MULTICOORD', '1')
+
+    fw = ml_inference.forecast_weather(39.5, -106.0, 'America/Denver', days=3, site_id='USGS:TEST')
+    assert len(om_calls) == 1
+    assert ',' in str(om_calls[0]['latitude'])
+    # Gauge-collocated temperature/precip preserved (tenths deg C for TMIN/TMAX)
+    assert fw['TMIN'].iloc[0] == pytest.approx(50.0)
+    assert fw['TMAX'].iloc[0] == pytest.approx(200.0)
+    assert fw['precipitation'].iloc[0] == pytest.approx(2.0)
+    # Watershed-averaged energy (mean of bands 14&18=16, 4&6=5, 1.2&1.6=1.4)
+    assert fw['srad'].iloc[0] == pytest.approx(16.0)
+    assert fw['pet'].iloc[0] == pytest.approx(5.0)
+    assert fw['vpd'].iloc[0] == pytest.approx(1.4)
+    # Multi-coord storm max (max of 1.0 and 3.0 mm/h)
+    assert fw['precip_max1h'].iloc[0] == pytest.approx(3.0)
+
+    # With OPENFLOW_HYDRO_MULTICOORD=0, energy still averages watershed while intensity stays at gauge
+    monkeypatch.setenv('OPENFLOW_HYDRO_MULTICOORD', '0')
+    fw_single_int = ml_inference.forecast_weather(39.5, -106.0, 'America/Denver', days=3, site_id='USGS:TEST')
+    assert fw_single_int['srad'].iloc[0] == pytest.approx(16.0)
+    assert fw_single_int['precip_max1h'].iloc[0] == pytest.approx(0.2)
+
+    # --- B12 + B17b: prepare_inputs reuses basin_zone_gridmet AND aligns seasonal grid across outages ---
+    anchor = pd.Timestamp('2025-07-01')
+    # Build 120 calendar days with a 20-day gauge outage in the older seasonal segment
+    # (contiguous last 60 days intact for encoder_days=20).
+    all_dates = pd.date_range(anchor - pd.Timedelta(days=119), anchor, freq='D')
+    outage_mask = (all_dates >= anchor - pd.Timedelta(days=65)) & (all_dates <= anchor - pd.Timedelta(days=46))
+    kept_dates = all_dates[~outage_mask]
+
+    flow_df = pd.DataFrame({
+        'Date': kept_dates.strftime('%Y-%m-%d'),
+        'Min Flow': np.linspace(50.0, 150.0, len(kept_dates)),
+        'Max Flow': np.linspace(60.0, 170.0, len(kept_dates)),
+    })
+    noaa_df = pd.DataFrame({
+        'Date': all_dates,
+        'TMIN': np.full(len(all_dates), 20.0),
+        'TMAX': np.full(len(all_dates), 150.0),
+        'precipitation': np.where(all_dates < anchor - pd.Timedelta(days=70), 25.0, 0.0),
+    })
+    pre_gm = pd.DataFrame(
+        {c: np.zeros(len(all_dates)) for c in get_basin_precip.FEATURE_COLUMNS},
+        index=pd.DatetimeIndex(all_dates, name='Date'),
+    )
+    pre_gm['tmean_local'] = 10.0
+
+    # Mock fetch_and_process_data to return precomputed basin_zone_gridmet
+    monkeypatch.setattr(ml_inference, '_coords', lambda sid: {'lat': 39.5, 'lon': -106.0})
+    monkeypatch.setattr(ml_inference, '_flow', lambda *a, **k: flow_df)
+    monkeypatch.setattr(
+        combine_data, 'fetch_and_process_data',
+        lambda *a, **k: {
+            'noaa_data': noaa_df,
+            'swe_data': pd.DataFrame(columns=['Date', 'SWE']),
+            'sm_data': pd.DataFrame(columns=['Date', 'soil_moisture']),
+            'drought_data': pd.DataFrame(columns=['Date', 'drought_index']),
+            'reservoir_data': pd.DataFrame(columns=['Date', 'reservoir_storage', 'reservoir_release']),
+            'huc8': '10190001',
+            'upstream_data': pd.DataFrame(columns=['Date', 'upstream_flow']),
+            'upstream_known_days': 0,
+            'basin_precip_data': pre_gm[get_basin_precip.FEATURE_COLUMNS].reset_index(),
+            'basin_zone_gridmet': pre_gm,
+            'energy_data': pd.DataFrame(columns=['Date', *get_basin_precip.ENERGY_COLUMNS]),
+            'hydro_data': pd.DataFrame(columns=['Date', *get_hydro_forcing.ALL_COLUMNS]),
+            'gridded_swe_data': pd.DataFrame(),
+            'prior_data': pd.DataFrame(columns=['Date', 'prior_flow']),
+            'gw_data': pd.DataFrame(columns=['Date', 'gw_storage_index']),
+        },
+    )
+    fc_idx = pd.date_range(anchor + pd.Timedelta(days=1), periods=7, name='Date')
+    monkeypatch.setattr(
+        ml_inference, 'forecast_weather',
+        lambda lat, lon, tz, site_id=None: pd.DataFrame(
+            {'TMIN': 20.0, 'TMAX': 150.0, 'precipitation': 0.0}, index=fc_idx),
+    )
+    monkeypatch.setattr(
+        get_basin_precip, 'gridmet_zone_daily',
+        lambda *a, **k: pytest.fail('gridmet_zone_daily must NOT be re-fetched when basin_zone_gridmet is present!'),
+    )
+    monkeypatch.setattr(get_basin_precip, 'fetch_stage4', lambda *a, **k: None)
+    monkeypatch.setattr(get_basin_precip, 'nws_points_hourly', lambda *a, **k: {})
+    monkeypatch.setattr(
+        basin_zones, 'station_zones',
+        lambda sid, zones=None: {'points': [], 'weights': {z: [] for z in basin_zones.ZONES}},
+    )
+
+    observed_passed = []
+    orig_inf_daily = get_basin_precip.inference_daily
+
+    def spy_inf_daily(*a, **k):
+        observed_passed.append(k.get('observed'))
+        return orig_inf_daily(*a, **k)
+
+    monkeypatch.setattr(get_basin_precip, 'inference_daily', spy_inf_daily)
+
+    enc_cols = ['Min Flow', 'Max Flow', 'TMIN', 'TMAX', 'precipitation']
+    dec_cols = ['TMIN', 'TMAX', 'precipitation']
+    seas_cols = ['precipitation']
+    scalers = {
+        'Min Flow': {'mean': 0.0, 'scale': 100.0},
+        'Max Flow': {'mean': 0.0, 'scale': 100.0},
+        'TMIN': {'mean': 0.0, 'scale': 100.0},
+        'TMAX': {'mean': 0.0, 'scale': 100.0},
+        'precipitation': {'mean': 0.0, 'scale': 10.0},
+    }
+    art = {
+        'scalers': scalers,
+        'station_index': {'USGS:TEST': 1},
+        'basin_index': {'10190001': 1},
+        'registry': {},
+        'station_attributes': {},
+        'training_config': {
+            'encoder_days': 20,
+            'decoder_days': 5,
+            'encoder_features': enc_cols,
+            'decoder_features': dec_cols,
+            'target_features': ['Min Flow', 'Max Flow'],
+            'seasonal_features': seas_cols,
+            'seasonal_steps': 10,
+            'seasonal_block_days': 10,
+            'disabled_sources': ['SMAP', 'DROUGHT', 'RESERVOIR', 'UPSTREAM', 'ENERGY',
+                                 'HYDRO_FORCING', 'GRIDDED_SWE', 'GROUNDWATER', 'PRIOR'],
+        },
+    }
+    prep = ml_inference.prepare_inputs('USGS:TEST', art, today=anchor, tz='America/Denver')
+    assert len(observed_passed) == 1 and observed_passed[0] is not None
+    # Seasonal grid: 10 blocks x 10 days = 100 days ending at anchor (days -99..0).
+    # Storm (25.0 -> scaled 2.5) happened on days -119..-71, i.e., days -99..-71 = blocks 0, 1, 2.
+    # Outage was on days -65..-46 (blocks 3, 4, 5). Without calendar reindexing, blocks 0..2
+    # would shift forward by 20 days into blocks 2..4!
+    seas = prep['inputs']['seasonal_input'][0, :, 0]  # shape (10,)
+    assert seas[0] == pytest.approx(2.5)
+    assert seas[1] == pytest.approx(2.5)
+    assert seas[4] == pytest.approx(0.0)
+    assert seas[5] == pytest.approx(0.0)
+
+    # When BASIN_PRECIP is disabled, inference_daily is skipped entirely.
+    art['training_config']['disabled_sources'] = [
+        *art['training_config']['disabled_sources'], 'BASIN_PRECIP',
+    ]
+    observed_passed.clear()
+    _ = ml_inference.prepare_inputs('USGS:TEST', art, today=anchor, tz='America/Denver')
+    assert len(observed_passed) == 0
+
+
+def test_audit_b4_apply_reforecast_masks_missing_srad_and_unreplaced_prior():
+    import windowing
+
+    dec_cols = [
+        'TMIN', 'TMAX', 'precipitation',
+        'srad', 'pet', 'vpd', 'energy_known',
+        'prior_flow', 'prior_known', 'prior_change',
+        'forcing_is_forecast',
+    ]
+    scalers = {
+        c: {'mean': 0.0, 'scale': 1.0}
+        for c in ('TMIN', 'TMAX', 'precipitation', 'srad', 'pet', 'vpd', 'prior_flow')
+    }
+    issue = pd.Timestamp('2024-05-01')
+
+    def _base_dec():
+        arr = np.full((3, len(dec_cols)), 9.9, dtype=float)
+        arr[:, dec_cols.index('energy_known')] = 1.0
+        arr[:, dec_cols.index('prior_known')] = 1.0
+        arr[:, dec_cols.index('forcing_is_forecast')] = 0.0
+        return arr
+
+    # Case 1: fc_srad and fc_prior_flow both absent -> srad, pet, vpd, energy_known,
+    # prior_flow, prior_known, prior_change must ALL be masked to 0.0.
+    dec1 = _base_dec()
+    lookup1 = {
+        (issue, 1): {'fc_TMIN': 1.0, 'fc_TMAX': 2.0, 'fc_precipitation': 3.0},
+    }
+    windowing.apply_reforecast_to_window(dec1, issue, lookup1, scalers, dec_features=dec_cols)
+    assert dec1[0, dec_cols.index('forcing_is_forecast')] == 1.0
+    for c in ('srad', 'pet', 'vpd', 'energy_known', 'prior_flow', 'prior_known', 'prior_change'):
+        assert dec1[0, dec_cols.index(c)] == 0.0, f"{c} leaked observed future value"
+
+    # Case 2: fc_srad supplied (GEFS style), fc_pet/vpd and fc_prior_flow absent ->
+    # srad keeps forecast fc_srad, pet/vpd/energy_known and prior_* are masked to 0.0.
+    dec2 = _base_dec()
+    lookup2 = {
+        (issue, 1): {'fc_TMIN': 1.0, 'fc_TMAX': 2.0, 'fc_precipitation': 3.0, 'fc_srad': 4.5},
+    }
+    windowing.apply_reforecast_to_window(dec2, issue, lookup2, scalers, dec_features=dec_cols)
+    assert dec2[0, dec_cols.index('srad')] == pytest.approx(4.5)
+    for c in ('pet', 'vpd', 'energy_known', 'prior_flow', 'prior_known', 'prior_change'):
+        assert dec2[0, dec_cols.index(c)] == 0.0
+
+    # Case 3: genuine fc_prior_flow + fc_prior_change supplied -> replaced cleanly.
+    dec3 = _base_dec()
+    lookup3 = {
+        (issue, 1): {
+            'fc_TMIN': 1.0, 'fc_TMAX': 2.0, 'fc_precipitation': 3.0,
+            'fc_prior_flow': 5.2, 'fc_prior_change': 0.7,
+        },
+    }
+    windowing.apply_reforecast_to_window(dec3, issue, lookup3, scalers, dec_features=dec_cols)
+    assert dec3[0, dec_cols.index('prior_flow')] == pytest.approx(5.2)
+    assert dec3[0, dec_cols.index('prior_change')] == pytest.approx(0.7)
+    assert dec3[0, dec_cols.index('prior_known')] == 1.0
+
+
+def test_audit_b13_nwm_only_live_prior_gauge_alignment_and_config_default(monkeypatch):
+    from data import get_nwm_prior
+
+    with open(os.path.join(REPO_ROOT, 'openflow_config.json')) as f:
+        cfg = json.load(f)
+    for prof_name in ('github_cpu', 'rtx6000_core', 'rtx6000_regional'):
+        assert cfg['profiles'][prof_name]['disable_prior'] is True
+
+    # RFC absent; NWM reads 2x gauge on overlap days (Nov 1-2) and 600 cfs on forecast days (Nov 3-4).
+    nwm_series = pd.Series(
+        [400.0, 400.0, 600.0, 600.0],
+        index=pd.date_range('2026-11-01', periods=4, name='Date'),
+    )
+    obs_flow = pd.DataFrame({
+        'Date': ['2026-10-31', '2026-11-01', '2026-11-02'],
+        'Min Flow': [190.0, 180.0, 190.0],
+        'Max Flow': [210.0, 220.0, 210.0],
+    })
+    monkeypatch.delenv('OPENFLOW_DISABLE_PRIOR', raising=False)
+    monkeypatch.setattr(get_nwm_prior, 'resolve_reach_id', lambda *a, **k: 99999)
+    monkeypatch.setattr(get_nwm_prior, 'fetch_nwm_live_daily', lambda rid, tz='UTC': nwm_series)
+
+    df = get_nwm_prior.fetch_live_prior(
+        'USGS:08276500', nws_lid=None, tz='UTC', observed_flow=obs_flow
+    ).set_index('Date')
+    assert df.loc['2026-11-01', 'prior_flow'] == pytest.approx(200.0)
+    assert df.loc['2026-11-03', 'prior_flow'] == pytest.approx(300.0)
+    assert df.loc['2026-11-04', 'prior_flow'] == pytest.approx(300.0)
+
+
+def test_audit_b5_indexed_cv_folds_match_build_windows_and_crossval_indexed_path(tmp_path, monkeypatch):
+    import crossval
+    import windowing
+
+    # 4+ water years across 3 stations in 3 distinct HUC8 basins so both
+    # water_year_folds(n_folds=3) and leave_basin_out_folds(n_folds=3) exercise all branches.
+    raw, normalize_data = _synthetic_normalized_df(
+        n_days=1500, sites=('USGS:00000001', 'USGS:00000002', 'USGS:00000003'), seed=11)
+    norm = normalize_data.normalize_data(raw, artifacts_dir=str(tmp_path))
+    with open(tmp_path / 'scalers.json') as f:
+        scalers = json.load(f)
+
+    seas_feats = list(windowing.SEASONAL_FEATURES)
+    dense = windowing.build_windows(
+        norm, 30, 7, scalers=scalers, seasonal_features=seas_feats,
+        seasonal_steps=6, seasonal_block_days=10)
+    idx_ds = windowing.build_indexed_windows(
+        norm, 30, 7, scalers=scalers, seasonal_features=seas_feats,
+        seasonal_steps=6, seasonal_block_days=10)
+
+    # 1. water_year_folds bit-for-bit parity (including Dual-Clock seasonal lookback)
+    dense_wy = windowing.water_year_folds(dense, n_folds=3, encoder_days=30, decoder_days=7, seasonal_days=60)
+    idx_wy = idx_ds.water_year_folds(n_folds=3, seasonal_days=60)
+    assert len(dense_wy) == len(idx_wy) == 3
+    for d_fold, (i_tr, i_va, i_te) in zip(dense_wy, idx_wy):
+        for d_part, i_part in ((d_fold.train, i_tr), (d_fold.val, i_va), (d_fold.test, i_te)):
+            i_samples = i_part.to_samples()
+            assert len(d_part) == len(i_samples)
+            assert [(s.site_id, s.anchor_date) for s in d_part] == [
+                (s.site_id, s.anchor_date) for s in i_samples
+            ]
+            if d_part:
+                np.testing.assert_allclose(d_part[0].encoder_X, i_samples[0].encoder_X, atol=1e-6)
+                np.testing.assert_allclose(d_part[0].decoder_X, i_samples[0].decoder_X, atol=1e-6)
+                np.testing.assert_allclose(d_part[0].target_Y, i_samples[0].target_Y, atol=1e-6)
+                np.testing.assert_allclose(d_part[0].seasonal_X, i_samples[0].seasonal_X, atol=1e-6)
+
+    # 2. leave_basin_out_folds bit-for-bit parity (including zeroed station/basin overrides)
+    dense_lbo = windowing.leave_basin_out_folds(dense, n_folds=3, embargo_days=7)
+    idx_lbo = idx_ds.leave_basin_out_folds(n_folds=3, embargo_days=7)
+    assert len(dense_lbo) == len(idx_lbo) == 3
+    for d_fold, (i_tr, i_va, i_te) in zip(dense_lbo, idx_lbo):
+        for d_part, i_part in ((d_fold.train, i_tr), (d_fold.val, i_va), (d_fold.test, i_te)):
+            i_samples = i_part.to_samples()
+            assert len(d_part) == len(i_samples)
+            assert [(s.site_id, s.anchor_date, s.station_idx, s.basin_idx) for s in d_part] == [
+                (s.site_id, s.anchor_date, s.station_idx, s.basin_idx) for s in i_samples
+            ]
+        # Verify held-out test set zeroed station_idx and unseen basin_idx
+        assert (i_te.station_indices() == 0).all()
+        assert (i_te.basin_indices() == 0).all()
+
+
+def test_audit_b5_crossval_indexed_loader_end_to_end(tmp_path, monkeypatch):
+    pytest.importorskip('tensorflow')
+    import crossval
+    import train
+
+    raw, normalize_data = _synthetic_normalized_df(
+        n_days=1500, sites=('USGS:00000001', 'USGS:00000002', 'USGS:00000003'), seed=11)
+    norm = normalize_data.normalize_data(raw, artifacts_dir=str(tmp_path))
+    with open(tmp_path / 'scalers.json') as f:
+        scalers = json.load(f)
+
+    monkeypatch.setenv('OPENFLOW_INDEXED_LOADER', '1')
+    monkeypatch.setattr(train, 'EPOCHS', 1)
+    monkeypatch.setattr(train, 'LSTM_UNITS', 8)
+    monkeypatch.setattr(train, 'QUANTILES', ())
+    monkeypatch.setattr(train, 'USE_STATIC_ATTRIBUTES', False)
+    monkeypatch.setattr(train, 'USE_SEASONAL_ENCODER', False)
+    monkeypatch.setattr(train, 'TRAIN_REAL_FORECASTS', False)
+    monkeypatch.setattr(train, 'PRUNE_DEAD_FEATURES', False)
+
+    rep_wy = crossval.cross_validate(
+        norm, scalers, num_stations=4, num_basins=4, folds=2, members=1, mode='water-year')
+    assert rep_wy['n_folds'] == 2 and rep_wy['windows'] > 0
+    assert np.isfinite(rep_wy['mean_error_pct'])
+
+    rep_lbo = crossval.cross_validate(
+        norm, scalers, num_stations=4, num_basins=4, folds=2, members=1, mode='leave-basin-out')
+    assert rep_lbo['mode'] == 'leave-basin-out' and rep_lbo['n_folds'] == 2 and rep_lbo['windows'] > 0
+    assert np.isfinite(rep_lbo['mean_error_pct'])
+
+
+def test_audit_gfs_bridge_bias_aligns_soil_temp_and_frozen_frac(monkeypatch):
+    from data import get_hydro_forcing
+
+    today = pd.Timestamp.now().normalize()
+    start = today - pd.Timedelta(days=10)
+    era_dates = pd.date_range(start, today - pd.Timedelta(days=2), freq='D')
+    gfs_dates = pd.date_range(today - pd.Timedelta(days=5), today, freq='D')
+
+    # ERA5 archive has cold soil (-2.0 C, frozen_frac=1.0); GFS bridge has a +4.0 C warm bias
+    # (2.0 C, frozen_frac=0.5) on the 4-day overlap and (2.5 C, frozen_frac=0.4) on trailing days.
+    era_hours = pd.date_range(era_dates[0], era_dates[-1] + pd.Timedelta(hours=23), freq='h')
+    era_payload = {
+        'hourly': {
+            'time': [t.strftime('%Y-%m-%dT%H:%M') for t in era_hours],
+            'precipitation': [0.0] * len(era_hours),
+            'soil_moisture_0_to_7cm': [0.25] * len(era_hours),
+            'soil_moisture_7_to_28cm': [0.28] * len(era_hours),
+            'soil_moisture_28_to_100cm': [0.28] * len(era_hours),
+            'soil_moisture_100_to_255cm': [0.30] * len(era_hours),
+            'soil_temperature_0_to_7cm': [-2.0] * len(era_hours),
+            'soil_temperature_7_to_28cm': [-2.0] * len(era_hours),
+        }
+    }
+
+    class _EraResp:
+        def json(self):
+            return era_payload
+
+    gfs_df = pd.DataFrame({
+        'Date': gfs_dates,
+        'precip_max1h': np.zeros(len(gfs_dates)),
+        'precip_max3h': np.zeros(len(gfs_dates)),
+        'precip_wet_hours': np.zeros(len(gfs_dates)),
+        'sm_surface': np.full(len(gfs_dates), 0.35),
+        'sm_rootzone': np.full(len(gfs_dates), 0.38),
+        'sm_deep': np.full(len(gfs_dates), np.nan),
+        'soil_temp_surf': [2.0, 2.0, 2.0, 2.0, 2.5, 2.5],
+        'soil_frozen_frac': [0.5, 0.5, 0.5, 0.5, 0.4, 0.6],
+    })
+
+    monkeypatch.setattr(get_hydro_forcing.data_utils, 'request_with_retry', lambda *a, **k: _EraResp())
+    monkeypatch.setattr(get_hydro_forcing, 'fetch_gfs_recent_daily', lambda *a, **k: gfs_df.copy())
+
+    out = get_hydro_forcing.fetch_era5_daily(39.5, -106.0, start, today).set_index('Date')
+    # Overlap offset on soil_temp_surf = -2.0 - 2.0 = -4.0 -> trailing 2.5 becomes -1.5.
+    assert out.loc[today - pd.Timedelta(days=1), 'soil_temp_surf'] == pytest.approx(-1.5)
+    assert out.loc[today, 'soil_temp_surf'] == pytest.approx(-1.5)
+    # Overlap offset on soil_frozen_frac = 1.0 - 0.5 = +0.5 -> trailing 0.4 -> 0.9, 0.6 -> clipped 1.0.
+    assert out.loc[today - pd.Timedelta(days=1), 'soil_frozen_frac'] == pytest.approx(0.9)
+    assert out.loc[today, 'soil_frozen_frac'] == pytest.approx(1.0)
+    assert (out['soil_frozen_frac'].dropna() >= 0.0).all()
+    assert (out['soil_frozen_frac'].dropna() <= 1.0).all()
+

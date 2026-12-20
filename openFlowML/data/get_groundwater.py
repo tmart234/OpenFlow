@@ -407,12 +407,37 @@ def get_groundwater_anomaly(
 
     span_days = int((end_ts - start_ts).days)
     missing_wells = [str(w) for w in all_wells['site_no'].unique() if str(w) not in stats]
+    want_ref = (fetch_long_baseline or bool(bpath)) and span_days < 365
+    if missing_wells and want_ref:
+        ref_start_ts = end_ts - pd.Timedelta(days=10 * 365)
+        ref_df = _fetch_well_dv_frames(missing_wells, ref_start_ts.to_pydatetime(), end_ts.to_pydatetime())
+        if not ref_df.empty:
+            ref_cutoff = (
+                fit_end_date if fit_end_date is not None
+                else (ref_start_ts + pd.Timedelta(days=int(10 * 365 * 0.70)))
+            )
+            ref_fitted = fit_well_baselines(ref_df, fit_end_date=ref_cutoff)
+            if fit_end_date is None:
+                recent_multi = [w for w in missing_wells if str(w) not in ref_fitted]
+                if recent_multi:
+                    ref_fitted.update(
+                        fit_well_baselines(
+                            ref_df[ref_df['site_no'].astype(str).isin(recent_multi)],
+                            fit_end_date=None,
+                            min_samples=365,
+                        )
+                    )
+            if ref_fitted:
+                stats.update(ref_fitted)
+                _BASELINE_REGISTRY.update(ref_fitted)
+                if bpath:
+                    try:
+                        save_baselines(ref_fitted, bpath)
+                    except OSError as e:
+                        logger.warning("Failed saving GW baselines to %s: %s", bpath, e)
+        missing_wells = [str(w) for w in all_wells['site_no'].unique() if str(w) not in stats]
+
     if missing_wells:
-        if fetch_long_baseline and span_days < 365:
-            ref_start = (end_ts - pd.Timedelta(days=10 * 365)).to_pydatetime()
-            ref_df = _fetch_well_dv_frames(missing_wells, ref_start, end_ts.to_pydatetime())
-            if not ref_df.empty:
-                stats.update(fit_well_baselines(ref_df))
         eff_fit_end = fit_end_date
         if eff_fit_end is None and span_days >= 365:
             eff_fit_end = start_ts + pd.Timedelta(days=int(span_days * 0.70))
@@ -424,7 +449,7 @@ def get_groundwater_anomaly(
             stats.update(newly_fitted)
             # Only persist multi-year baselines to disk / process registry so a
             # short window never overwrites a long-term baseline.
-            if span_days >= 365 or fetch_long_baseline:
+            if span_days >= 365:
                 _BASELINE_REGISTRY.update(newly_fitted)
                 if bpath:
                     try:
