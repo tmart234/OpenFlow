@@ -382,6 +382,7 @@ def apply_reforecast_to_window(dec: np.ndarray, issue_date: pd.Timestamp,
         if row is None:
             continue
         replaced_any = False
+        replaced_cols = set()
         for fc_col, dec_col in (('fc_TMIN', 'TMIN'), ('fc_TMAX', 'TMAX'),
                                 ('fc_precipitation', 'precipitation'), ('fc_srad', 'srad')):
             val = row.get(fc_col)
@@ -389,32 +390,57 @@ def apply_reforecast_to_window(dec: np.ndarray, issue_date: pd.Timestamp,
                     and val is not None and np.isfinite(val)):
                 dec[d, f_idx[dec_col]] = _scale_value(float(val), scalers[dec_col])
                 replaced_any = True
+                replaced_cols.add(dec_col)
         if replaced_any:
             if 'forcing_is_forecast' in f_idx:
                 dec[d, f_idx['forcing_is_forecast']] = 1.0
             if mask_unreplaced_observed:
-                # Replace zone precip / sub-daily intensity / PET+VPD if forecast
-                # fields are provided; otherwise mask perfect observed future values.
+                # Replace zone precip / sub-daily intensity / energy (including
+                # srad when fc_srad is absent) if forecast fields are provided;
+                # otherwise mask perfect observed future values.
                 for group, known_flag in (
                     (BASIN_PRECIP_FEATURES, 'basin_precip_known'),
                     (INTENSITY_FEATURES, 'precip_intensity_known'),
-                    (('pet', 'vpd'), 'energy_known'),
+                    (ENERGY_FEATURES, 'energy_known'),
                 ):
                     present = [c for c in group if c in f_idx]
                     if not present:
                         continue
                     all_fc = all(
-                        row.get(f'fc_{c}') is not None and np.isfinite(row.get(f'fc_{c}')) and c in scalers
+                        c in replaced_cols or (
+                            row.get(f'fc_{c}') is not None
+                            and np.isfinite(row.get(f'fc_{c}'))
+                            and c in scalers
+                        )
                         for c in present
                     )
                     if all_fc:
                         for c in present:
-                            dec[d, f_idx[c]] = _scale_value(float(row[f'fc_{c}']), scalers[c])
+                            if c not in replaced_cols:
+                                dec[d, f_idx[c]] = _scale_value(float(row[f'fc_{c}']), scalers[c])
                     else:
                         for c in present:
-                            dec[d, f_idx[c]] = 0.0
+                            if c not in replaced_cols:
+                                dec[d, f_idx[c]] = 0.0
                         if known_flag in f_idx:
                             dec[d, f_idx[known_flag]] = 0.0
+                # Mask historical NWM reanalysis prior_flow unless genuine forecast
+                # prior values are provided in the reforecast row.
+                prior_present = [c for c in ('prior_flow', 'prior_known', 'prior_change') if c in f_idx]
+                if prior_present:
+                    fc_pr = row.get('fc_prior_flow')
+                    if (fc_pr is not None and np.isfinite(fc_pr)
+                            and 'prior_flow' in f_idx and 'prior_flow' in scalers):
+                        dec[d, f_idx['prior_flow']] = _scale_value(float(fc_pr), scalers['prior_flow'])
+                        fc_pc = row.get('fc_prior_change')
+                        if 'prior_change' in f_idx:
+                            if fc_pc is not None and np.isfinite(fc_pc):
+                                dec[d, f_idx['prior_change']] = float(fc_pc)
+                            else:
+                                dec[d, f_idx['prior_change']] = 0.0
+                    else:
+                        for c in prior_present:
+                            dec[d, f_idx[c]] = 0.0
         p_std = row.get('precip_ens_std')
         p_p90 = row.get('precip_ens_p90')
         t_std = row.get('temp_ens_std')
@@ -1345,10 +1371,117 @@ class IndexedWindowDataset:
         val_start = np.datetime64(first_date + pd.Timedelta(days=int(span * train_frac) + embargo_days))
         val_end = np.datetime64(pd.Timestamp(val_start) + pd.Timedelta(days=int(span * val_frac)))
         test_start = np.datetime64(pd.Timestamp(val_end) + pd.Timedelta(days=embargo_days))
-        tr_idx = np.flatnonzero(self.anchor_ns <= train_end)
-        va_idx = np.flatnonzero((self.anchor_ns >= val_start) & (self.anchor_ns <= val_end))
-        te_idx = np.flatnonzero(self.anchor_ns >= test_start)
-        return self.subset(tr_idx), self.subset(va_idx), self.subset(te_idx)
+        is_tr = self.anchor_ns <= train_end
+        is_va = (~is_tr) & (self.anchor_ns >= val_start) & (self.anchor_ns <= val_end)
+        is_te = (~is_tr) & (~is_va) & (self.anchor_ns >= test_start)
+        return (
+            self.subset(np.flatnonzero(is_tr)),
+            self.subset(np.flatnonzero(is_va)),
+            self.subset(np.flatnonzero(is_te)),
+        )
+
+    def water_year_folds(
+        self,
+        n_folds: int = 5,
+        seasonal_days: Optional[int] = None,
+    ) -> List[Tuple['IndexedWindowDataset', 'IndexedWindowDataset', 'IndexedWindowDataset']]:
+        """
+        Leave-water-years-out folds matching `windowing.water_year_folds` bit-for-bit
+        without materializing dense window tensors.
+        """
+        if seasonal_days is None:
+            seas_days = (self.seasonal_steps * self.seasonal_block_days) if self.has_seasonal else 0
+        else:
+            seas_days = max(int(seasonal_days), 0)
+        lookback_days = max(int(self.encoder_days), seas_days)
+
+        anchors = pd.DatetimeIndex(self.anchor_ns)
+        issues = anchors + pd.Timedelta(days=self.encoder_days - 1)
+        hist_starts = issues - pd.Timedelta(days=lookback_days - 1)
+        ends = issues + pd.Timedelta(days=self.decoder_days)
+
+        wy_start = (hist_starts.year + (hist_starts.month >= 10).astype(int)).to_numpy(dtype=np.int32)
+        wy_issue = (issues.year + (issues.month >= 10).astype(int)).to_numpy(dtype=np.int32)
+        wy_end = (ends.year + (ends.month >= 10).astype(int)).to_numpy(dtype=np.int32)
+
+        years = sorted(int(y) for y in np.unique(wy_issue))
+        if len(years) < n_folds + 1:
+            raise ValueError(f"{len(years)} water years cannot make {n_folds} folds plus a validation year")
+        blocks = [list(map(int, b)) for b in np.array_split(years, n_folds)]
+        folds = []
+        for k, block in enumerate(blocks):
+            test_years = np.array(block, dtype=np.int32)
+            val_year = (min(block) - 1) if k > 0 else (max(block) + 1)
+            val_years = np.array([val_year], dtype=np.int32)
+            held = sorted(set(block) | {val_year})
+
+            is_test = np.isin(wy_issue, test_years) & np.isin(wy_end, test_years)
+            is_val = (~is_test) & np.isin(wy_issue, val_years) & np.isin(wy_end, val_years)
+            touches_held = np.zeros(len(self), dtype=bool)
+            for h in held:
+                touches_held |= (wy_start <= h) & (wy_end >= h)
+            is_train = (~is_test) & (~is_val) & (~touches_held)
+            folds.append((
+                self.subset(np.flatnonzero(is_train)),
+                self.subset(np.flatnonzero(is_val)),
+                self.subset(np.flatnonzero(is_test)),
+            ))
+        return folds
+
+    def leave_basin_out_folds(
+        self,
+        n_folds: Optional[int] = None,
+        val_frac: float = 0.15,
+        embargo_days: int = DECODER_DAYS,
+    ) -> List[Tuple['IndexedWindowDataset', 'IndexedWindowDataset', 'IndexedWindowDataset']]:
+        """
+        Leave-basin-out (LBO) folds matching `windowing.leave_basin_out_folds`
+        bit-for-bit without materializing dense window tensors.
+        """
+        if len(self) == 0:
+            return []
+        ba_all = self.basin_indices()
+        sids_all = self.site_ids()
+        distinct_basins = sorted({int(b) for b in np.unique(ba_all) if int(b) > 0})
+        group_by_basin = len(distinct_basins) >= 2
+        groups: Dict[object, List[str]] = {}
+        for sid, b in zip(sids_all, ba_all):
+            b_int = int(b)
+            key = b_int if (group_by_basin and b_int > 0) else sid
+            groups.setdefault(key, [])
+            if sid not in groups[key]:
+                groups[key].append(sid)
+
+        group_keys = sorted(groups.keys(), key=lambda x: str(x))
+        if len(group_keys) < 2:
+            raise ValueError(f"Need at least 2 distinct stations/basins for leave-basin-out CV, got {len(group_keys)}")
+
+        k_folds = min(len(group_keys), 5) if n_folds is None else int(n_folds)
+        if k_folds < 2 or k_folds > len(group_keys):
+            raise ValueError(f"n_folds={k_folds} invalid for {len(group_keys)} basin/station groups")
+
+        buckets: List[List[object]] = [[] for _ in range(k_folds)]
+        for idx, gkey in enumerate(group_keys):
+            buckets[idx % k_folds].append(gkey)
+
+        folds = []
+        for bucket in buckets:
+            test_sites = {sid for gk in bucket for sid in groups[gk]}
+            is_test = np.array([sid in test_sites for sid in sids_all], dtype=bool)
+            kept_idx = np.flatnonzero(~is_test)
+            test_idx = np.flatnonzero(is_test)
+
+            kept_ds = self.subset(kept_idx)
+            train_basins = {int(b) for b in np.unique(kept_ds.basin_indices()) if int(b) > 0}
+            tr_ds, va_ds, _ = kept_ds.chronological_split(
+                val_frac=val_frac, test_frac=0.0, embargo_days=embargo_days)
+
+            held_ba = ba_all[test_idx]
+            st_ov = np.zeros(len(test_idx), dtype=np.int32)
+            ba_ov = np.where(np.isin(held_ba, list(train_basins)), held_ba, 0).astype(np.int32)
+            held_ds = self.subset(test_idx, station_idx_override=st_ov, basin_idx_override=ba_ov)
+            folds.append((tr_ds, va_ds, held_ds))
+        return folds
 
     def to_tf_dataset(self, batch_size: int, sample_weights: Optional[np.ndarray] = None,
                       has_band: bool = False, shuffle: bool = False, seed: Optional[int] = None,

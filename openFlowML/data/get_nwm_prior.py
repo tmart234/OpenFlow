@@ -205,13 +205,46 @@ def fetch_nwm_live_daily(reach_id: int, tz: str = 'America/Denver') -> pd.Series
     return combined[~combined.index.duplicated(keep='last')].sort_index()
 
 
+def _daily_gauge_flow(observed_flow) -> pd.Series:
+    """Extract a daily-mean gauge flow Series (cfs, normalized Date index)."""
+    if observed_flow is None:
+        return pd.Series(dtype=float)
+    if isinstance(observed_flow, pd.Series):
+        s = pd.to_numeric(observed_flow, errors='coerce').dropna()
+        if s.empty:
+            return pd.Series(dtype=float)
+        idx = pd.to_datetime(s.index, errors='coerce').normalize()
+        return s.groupby(idx).mean().dropna().sort_index()
+    if not isinstance(observed_flow, pd.DataFrame) or observed_flow.empty:
+        return pd.Series(dtype=float)
+    df = observed_flow.copy()
+    dates = (pd.to_datetime(df['Date'], errors='coerce')
+             if 'Date' in df.columns else pd.to_datetime(df.index, errors='coerce'))
+    if 'Min Flow' in df.columns and 'Max Flow' in df.columns:
+        lo = pd.to_numeric(df['Min Flow'], errors='coerce')
+        hi = pd.to_numeric(df['Max Flow'], errors='coerce')
+        val = 0.5 * (lo + hi)
+        val = val.where(val.notna(), lo.where(lo.notna(), hi))
+    elif 'flow_cfs' in df.columns:
+        val = pd.to_numeric(df['flow_cfs'], errors='coerce')
+    else:
+        return pd.Series(dtype=float)
+    out = pd.DataFrame({'Date': dates.dt.normalize(), 'flow': val}).dropna()
+    if out.empty:
+        return pd.Series(dtype=float)
+    return out.groupby('Date')['flow'].mean().sort_index()
+
+
 def fetch_live_prior(site_id: str, nws_lid: Optional[str] = None,
                      usgs_id: Optional[str] = None,
-                     tz: str = 'America/Denver') -> pd.DataFrame:
+                     tz: str = 'America/Denver',
+                     observed_flow: Optional[pd.DataFrame] = None) -> pd.DataFrame:
     """
     Live daily physics/operator prior DataFrame[Date, prior_flow] in cfs:
     prefers official NWS RFC forecast where current (captures planned dam
     releases), supplemented/extended by NOAA NWM v3 medium-range blend.
+    When RFC is unavailable and `observed_flow` is supplied, ratio-aligns
+    the NWM-only series against overlapping gauge observations.
     """
     if _disabled():
         return _empty()
@@ -239,6 +272,14 @@ def fetch_live_prior(site_id: str, nws_lid: Optional[str] = None,
         return _empty()
     if rfc_daily.empty:
         out = nwm_daily
+        obs_s = _daily_gauge_flow(observed_flow)
+        if not obs_s.empty:
+            both = pd.concat([obs_s, nwm_daily], axis=1, keys=['g', 'n']).dropna()
+            both = both[(both['g'] > 0) & (both['n'] > 0)]
+            if len(both):
+                ratio = float(np.median(both['g'] / both['n']))
+                if np.isfinite(ratio) and ratio > 0:
+                    out = nwm_daily * ratio
     elif nwm_daily.empty:
         out = rfc_daily
     else:

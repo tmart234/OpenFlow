@@ -276,6 +276,15 @@ def _splice_tail(existing: pd.DataFrame, tail: pd.DataFrame, tail_start: pd.Time
     right = tail[tail['Date'] >= cutoff]
     if right.empty:
         right = tail
+    if {'Min Flow', 'Max Flow'}.issubset(existing.columns) and {'Min Flow', 'Max Flow'}.issubset(right.columns):
+        recent_ex = existing.tail(30)
+        if (len(recent_ex) >= 5
+                and not bool((recent_ex['Max Flow'] > recent_ex['Min Flow'] + 1e-6).any())
+                and bool((right['Max Flow'] > right['Min Flow'] + 1e-6).any())):
+            right = right.copy()
+            mid = 0.5 * (right['Min Flow'] + right['Max Flow'])
+            right['Min Flow'] = mid
+            right['Max Flow'] = mid
     return _clean_frame(pd.concat([left, right], ignore_index=True))
 
 

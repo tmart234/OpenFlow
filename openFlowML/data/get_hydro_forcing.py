@@ -425,6 +425,14 @@ def fetch_era5_daily(lat: float, lon: float, start_date, end_date,
                         if len(ov) >= 2:
                             shift = float(np.median(ov[f'{col}_e'] - ov[f'{col}_g']))
                             bridge[col] = np.clip(bridge[col] + shift, 0.0, 1.0)
+                    for col, bounds in (('soil_temp_surf', None), ('soil_frozen_frac', (0.0, 1.0))):
+                        if f'{col}_e' in overlap.columns and f'{col}_g' in overlap.columns:
+                            ov = overlap[[f'{col}_e', f'{col}_g']].dropna()
+                            if len(ov) >= 2:
+                                shift = float(np.median(ov[f'{col}_e'] - ov[f'{col}_g']))
+                                shifted = bridge[col] + shift
+                                bridge[col] = (np.clip(shifted, bounds[0], bounds[1])
+                                               if bounds is not None else shifted)
                     # Carry slow-varying 100-255 cm deep vadose moisture forward from ERA5.
                     deep_valid = era['sm_deep'].dropna()
                     if len(deep_valid):

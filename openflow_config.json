@@ -22,7 +22,7 @@
       "loss_type": "huber",
       "forget_gate_bias": 3.0,
       "disable_groundwater": false,
-      "disable_prior": false,
+      "disable_prior": true,
       "disable_smap": true
     },
     "rtx6000_core": {
@@ -46,7 +46,7 @@
       "loss_type": "huber",
       "forget_gate_bias": 3.0,
       "disable_groundwater": false,
-      "disable_prior": false,
+      "disable_prior": true,
       "disable_smap": false,
       "smap_cache_max_mb": 50000
     },
@@ -71,7 +71,7 @@
       "loss_type": "huber",
       "forget_gate_bias": 3.0,
       "disable_groundwater": false,
-      "disable_prior": false,
+      "disable_prior": true,
       "seasonal_units": 64,
       "disable_smap": false,
       "smap_cache_max_mb": 50000

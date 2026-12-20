@@ -131,21 +131,60 @@ def _hourly_precip_intensity_daily(hourly: dict) -> pd.DataFrame:
     return g
 
 
+def _parse_extended_item(item: dict) -> pd.DataFrame:
+    daily = (item or {}).get('daily') or {}
+    dates = daily.get('time') or []
+    if not dates:
+        return pd.DataFrame()
+    n = len(dates)
+    out = pd.DataFrame({
+        'Date': dates,
+        'TMIN': pd.to_numeric(pd.Series(daily.get('temperature_2m_min') or [float('nan')] * n), errors='coerce'),
+        'TMAX': pd.to_numeric(pd.Series(daily.get('temperature_2m_max') or [float('nan')] * n), errors='coerce'),
+        'precipitation': pd.to_numeric(pd.Series(daily.get('precipitation_sum') or [0.0] * n), errors='coerce'),
+        'srad': pd.to_numeric(pd.Series(daily.get('shortwave_radiation_sum') or [float('nan')] * n), errors='coerce'),
+        'pet': pd.to_numeric(pd.Series(daily.get('et0_fao_evapotranspiration') or [float('nan')] * n), errors='coerce'),
+    })
+    hourly_df = _hourly_precip_intensity_daily((item or {}).get('hourly') or {})
+    if not hourly_df.empty:
+        out = out.merge(hourly_df, on='Date', how='left')
+    else:
+        for col in ('vpd', 'precip_max1h', 'precip_max3h', 'precip_wet_hours'):
+            out[col] = float('nan')
+    return out
+
+
 def get_open_meteo_extended_forecast(lat, lon, days=DEFAULT_HORIZON_DAYS,
                                      temperature_unit='celsius',
-                                     timezone='America/Denver') -> pd.DataFrame:
+                                     timezone='America/Denver',
+                                     extra_coords=None,
+                                     multicoord_intensity: bool = True) -> pd.DataFrame:
     """
     Single-call 14-day Open-Meteo forecast returning weather, energy balance
     (`srad` MJ/m^2/day, `pet` mm/day, `vpd` kPa), and sub-daily precipitation
     intensity (`precip_max1h`, `precip_max3h`, `precip_wet_hours`).
     Temperatures are in `temperature_unit` (caller multiplies celsius by 10
     for training tenths-of-deg-C units).
+
+    When `extra_coords` (list of `(lat, lon)` watershed elevation-band points)
+    is supplied, batches `(lat, lon)` + `extra_coords` into ONE Open-Meteo call,
+    keeps gauge-collocated `TMIN`/`TMAX`/`precipitation`, and averages
+    watershed `srad`/`pet`/`vpd` (plus elevation-band storm intensity when
+    `multicoord_intensity=True`) to match training.
     """
     if days < 1 or days > MAX_HORIZON_DAYS:
         raise ValueError(f"days must be in 1..{MAX_HORIZON_DAYS}")
+    gauge_key = (round(float(lat), 4), round(float(lon), 4))
+    all_coords = [gauge_key]
+    band_keys = []
+    if extra_coords:
+        band_keys = list(dict.fromkeys((round(float(a), 4), round(float(b), 4)) for a, b in extra_coords))
+        all_coords = list(dict.fromkeys([gauge_key, *band_keys]))
+    lats_param = ','.join(f"{a:.4f}" for a, _ in all_coords) if len(all_coords) > 1 else lat
+    lons_param = ','.join(f"{b:.4f}" for _, b in all_coords) if len(all_coords) > 1 else lon
     params = {
-        "latitude": lat,
-        "longitude": lon,
+        "latitude": lats_param,
+        "longitude": lons_param,
         "daily": ("temperature_2m_max,temperature_2m_min,precipitation_sum,"
                   "shortwave_radiation_sum,et0_fao_evapotranspiration"),
         "hourly": "precipitation,vapour_pressure_deficit",
@@ -161,25 +200,33 @@ def get_open_meteo_extended_forecast(lat, lon, days=DEFAULT_HORIZON_DAYS,
     except ValueError:
         logger.error("Open-Meteo extended forecast returned non-JSON")
         return pd.DataFrame()
-    daily = payload.get('daily') or {}
-    dates = daily.get('time') or []
-    if not dates:
+    items = payload if isinstance(payload, list) else [payload]
+    if not items:
         return pd.DataFrame()
-    n = len(dates)
-    out = pd.DataFrame({
-        'Date': dates,
-        'TMIN': daily.get('temperature_2m_min') or [float('nan')] * n,
-        'TMAX': daily.get('temperature_2m_max') or [float('nan')] * n,
-        'precipitation': daily.get('precipitation_sum') or [0.0] * n,
-        'srad': daily.get('shortwave_radiation_sum') or [float('nan')] * n,
-        'pet': daily.get('et0_fao_evapotranspiration') or [float('nan')] * n,
-    })
-    hourly_df = _hourly_precip_intensity_daily(payload.get('hourly') or {})
-    if not hourly_df.empty:
-        out = out.merge(hourly_df, on='Date', how='left')
-    else:
-        for col in ('vpd', 'precip_max1h', 'precip_max3h', 'precip_wet_hours'):
-            out[col] = float('nan')
+    if len(all_coords) <= 1 or len(items) != len(all_coords):
+        return _parse_extended_item(items[0])
+
+    by_coord = {c: _parse_extended_item(it) for c, it in zip(all_coords, items)}
+    out = by_coord.get(gauge_key)
+    if out is None or out.empty:
+        return pd.DataFrame()
+    out = out.copy()
+    band_frames = [by_coord[c] for c in band_keys if c in by_coord and not by_coord[c].empty]
+    if band_frames:
+        band_df = pd.concat(band_frames, ignore_index=True)
+        e_map = band_df.groupby('Date', as_index=False)[['srad', 'pet', 'vpd']].mean().set_index('Date')
+        for col in ('srad', 'pet', 'vpd'):
+            mapped = out['Date'].map(e_map[col])
+            out[col] = mapped.where(mapped.notna(), out[col])
+        if multicoord_intensity:
+            i_map = band_df.groupby('Date', as_index=False).agg(
+                precip_max1h=('precip_max1h', 'max'),
+                precip_max3h=('precip_max3h', 'max'),
+                precip_wet_hours=('precip_wet_hours', 'mean'),
+            ).set_index('Date')
+            for col in ('precip_max1h', 'precip_max3h', 'precip_wet_hours'):
+                mapped = out['Date'].map(i_map[col])
+                out[col] = mapped.where(mapped.notna(), out[col])
     return out
 
 
