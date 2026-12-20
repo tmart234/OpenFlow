@@ -355,6 +355,316 @@ def export_all(base_path: str, *, ios_target: str = 'iOS18', fp16: bool = True,
     }
 
 
+# ---------------------------------------------------------------------------
+# Phase D: Triple-Clock Student & Level-2 Meta-Stacker Exporters
+# ---------------------------------------------------------------------------
+
+STUDENT_ONNX_NAME = 'OpenFlowStudent.onnx'
+STUDENT_MLPACKAGE_NAME = 'OpenFlowStudent.mlpackage'
+META_ONNX_NAME = 'OpenFlowMeta.onnx'
+META_MLPACKAGE_NAME = 'OpenFlowMeta.mlpackage'
+
+
+class _TripleClockExportWrapper(nn.Module):
+    """Fixed positional input/output wrapper around `TripleClockHydroModel`."""
+
+    def __init__(self, net: nn.Module):
+        super().__init__()
+        self.net = net
+        self.in_names, _ = _triple_clock_example_inputs(net, batch=1)
+        self.out_names = _triple_clock_output_names(net)
+
+    def forward(self, *args: torch.Tensor):
+        feed = {name: t for name, t in zip(self.in_names, args)}
+        out = self.net(feed)
+        return tuple(out[k] for k in self.out_names)
+
+
+def _triple_clock_example_inputs(net: nn.Module, batch: int = 1) -> Tuple[List[str], Tuple[torch.Tensor, ...]]:
+    cfg = net.config
+    names: List[str] = [
+        'encoder_input',
+        'decoder_input',
+        'persistence_input',
+        'hourly_encoder_input',
+        'hourly_decoder_input',
+        'hourly_persistence_input',
+    ]
+    tensors: List[torch.Tensor] = [
+        torch.zeros((batch, cfg['encoder_days'], cfg['encoder_features']), dtype=torch.float32),
+        torch.zeros((batch, cfg['decoder_days'], cfg['decoder_features']), dtype=torch.float32),
+        torch.zeros((batch, cfg['target_features']), dtype=torch.float32),
+        torch.zeros((batch, cfg['hourly_encoder_hours'], cfg['hourly_encoder_features']), dtype=torch.float32),
+        torch.zeros((batch, cfg['hourly_decoder_hours'], cfg['hourly_decoder_features']), dtype=torch.float32),
+        torch.zeros((batch, 1), dtype=torch.float32),
+    ]
+    if cfg.get('static_features', 0) > 0:
+        names.append('static_input')
+        tensors.append(torch.zeros((batch, cfg['static_features']), dtype=torch.float32))
+    if cfg.get('seasonal_features', 0) > 0:
+        names.append('seasonal_input')
+        tensors.append(torch.zeros((batch, cfg['seasonal_steps'], cfg['seasonal_features']), dtype=torch.float32))
+    return names, tuple(tensors)
+
+
+def _triple_clock_output_names(net: nn.Module) -> List[str]:
+    names = ['daily_flow', 'hourly_flow', 'tail_diurnal']
+    if getattr(net, 'has_band', False):
+        names.extend(['daily_quantiles', 'hourly_quantiles'])
+    return names
+
+
+def export_triple_clock_onnx(
+    net_or_path,
+    out_dir: str,
+    *,
+    filename: str = STUDENT_ONNX_NAME,
+    opset: int = 17,
+    verify_parity: bool = True,
+    max_abs_tol: float = 1e-4,
+) -> Dict[str, object]:
+    """Export Triple-Clock Student `TripleClockHydroModel` -> ONNX + ORT parity check."""
+    import triple_clock_model as tcm
+    net = tcm.load_triple_clock_checkpoint(net_or_path, map_location='cpu') if isinstance(net_or_path, str) else net_or_path
+    net.eval()
+    wrapper = _TripleClockExportWrapper(net)
+    wrapper.eval()
+    in_names, ex_inputs = _triple_clock_example_inputs(net, batch=1)
+    out_names = _triple_clock_output_names(net)
+    dynamic_axes = {n: {0: 'batch'} for n in in_names + out_names}
+
+    os.makedirs(out_dir, exist_ok=True)
+    onnx_path = os.path.join(out_dir, filename)
+    export_kwargs = dict(
+        input_names=in_names,
+        output_names=out_names,
+        dynamic_axes=dynamic_axes,
+        opset_version=int(opset),
+        do_constant_folding=True,
+    )
+    try:
+        torch.onnx.export(wrapper, ex_inputs, onnx_path, dynamo=False, **export_kwargs)
+    except TypeError:
+        torch.onnx.export(wrapper, ex_inputs, onnx_path, **export_kwargs)
+
+    info: Dict[str, object] = {
+        'onnx_path': onnx_path,
+        'input_names': in_names,
+        'output_names': out_names,
+        'size_bytes': os.path.getsize(onnx_path),
+        'parity_max_abs_diff': None,
+    }
+    if verify_parity:
+        import onnxruntime as ort
+        sess = ort.InferenceSession(onnx_path, providers=['CPUExecutionProvider'])
+        rng = np.random.default_rng(7)
+        max_diff = 0.0
+        for bsz in (1, 3):
+            _, tmpls = _triple_clock_example_inputs(net, batch=bsz)
+            feed_pt = []
+            feed_ort = {}
+            for name, tmpl in zip(in_names, tmpls):
+                arr = rng.normal(0.0, 0.5, size=tuple(tmpl.shape)).astype(np.float32)
+                feed_pt.append(torch.from_numpy(arr))
+                feed_ort[name] = arr
+            with torch.no_grad():
+                pt_outs = wrapper(*feed_pt)
+            ort_outs = sess.run(out_names, feed_ort)
+            for p_t, o_a in zip(pt_outs, ort_outs):
+                diff = float(np.max(np.abs(p_t.detach().cpu().numpy() - o_a)))
+                max_diff = max(max_diff, diff)
+        info['parity_max_abs_diff'] = max_diff
+        if max_diff > float(max_abs_tol):
+            raise RuntimeError(f"Triple-Clock ONNX parity failed: max_abs_diff={max_diff:.6f}")
+    return info
+
+
+def export_triple_clock_coreml(
+    net_or_path,
+    out_dir: str,
+    *,
+    package_name: str = STUDENT_MLPACKAGE_NAME,
+    ios_target: str = 'iOS18',
+    fp16: bool = True,
+) -> Dict[str, object]:
+    """Export Triple-Clock Student -> CoreML 8+ `MLProgram` (iOS18, FP16, native rolled `mil.lstm`)."""
+    import coremltools as ct
+    import triple_clock_model as tcm
+
+    net = tcm.load_triple_clock_checkpoint(net_or_path, map_location='cpu') if isinstance(net_or_path, str) else net_or_path
+    net.eval()
+    wrapper = _TripleClockExportWrapper(net)
+    wrapper.eval()
+    in_names, ex_inputs = _triple_clock_example_inputs(net, batch=1)
+    out_names = _triple_clock_output_names(net)
+
+    trace_fn = getattr(torch.jit, 'trace', None) or getattr(getattr(torch.jit, '_trace', None), 'trace', None)
+    if trace_fn is None:
+        raise RuntimeError("PyTorch tracing unavailable for CoreML export")
+    with torch.no_grad():
+        traced = trace_fn(wrapper, ex_inputs)
+
+    ct_inputs = [ct.TensorType(name=n, shape=tuple(t.shape), dtype=np.float32) for n, t in zip(in_names, ex_inputs)]
+    ct_outputs = [ct.TensorType(name=n) for n in out_names]
+    target_obj = getattr(ct.target, ios_target, getattr(ct.target, 'iOS17', ct.target.iOS15))
+    precision = ct.precision.FLOAT16 if fp16 else ct.precision.FLOAT32
+
+    ml_model = ct.convert(
+        traced,
+        source='pytorch',
+        convert_to='mlprogram',
+        minimum_deployment_target=target_obj,
+        compute_precision=precision,
+        inputs=ct_inputs,
+        outputs=ct_outputs,
+    )
+    rolled_lstm_ops = 0
+    mil_prog = getattr(ml_model, '_mil_program', None)
+    if mil_prog is not None:
+        for fn in mil_prog.functions.values():
+            for op in fn.operations:
+                if op.op_type == 'lstm':
+                    rolled_lstm_ops += 1
+
+    os.makedirs(out_dir, exist_ok=True)
+    mlpackage_path = os.path.join(out_dir, package_name)
+    if os.path.exists(mlpackage_path):
+        shutil.rmtree(mlpackage_path)
+    ml_model.save(mlpackage_path)
+    zip_path = shutil.make_archive(mlpackage_path, 'zip', root_dir=out_dir, base_dir=package_name)
+    return {
+        'mlpackage_path': mlpackage_path,
+        'zip_path': zip_path,
+        'target': ios_target,
+        'fp16': bool(fp16),
+        'rolled_lstm_ops': rolled_lstm_ops,
+        'output_names': [o.name for o in ml_model.get_spec().description.output],
+        'zip_size_bytes': os.path.getsize(zip_path),
+    }
+
+
+def export_meta_onnx(
+    net_or_path,
+    out_dir: str,
+    *,
+    filename: str = META_ONNX_NAME,
+    opset: int = 17,
+    verify_parity: bool = True,
+    max_abs_tol: float = 1e-4,
+) -> Dict[str, object]:
+    """Export Level-2 `MetaStackerNet` -> ONNX + ORT parity check."""
+    import meta_stacker
+    net = meta_stacker.load_meta_stacker(net_or_path, map_location='cpu') if isinstance(net_or_path, str) else net_or_path
+    net.eval()
+    t_steps = net.max_steps
+    ex = (
+        torch.zeros((1, t_steps, net.num_specialists), dtype=torch.float32),
+        torch.ones((1, t_steps, net.num_specialists), dtype=torch.float32),
+        torch.zeros((1, t_steps, net.context_dim), dtype=torch.float32),
+    )
+    in_names = ['l1_preds', 'l1_mask', 'context']
+    out_names = ['fused_pred', 'fused_weights', 'fused_quantiles']
+    dynamic_axes = {n: {0: 'batch'} for n in in_names + out_names}
+
+    os.makedirs(out_dir, exist_ok=True)
+    onnx_path = os.path.join(out_dir, filename)
+    export_kwargs = dict(
+        input_names=in_names,
+        output_names=out_names,
+        dynamic_axes=dynamic_axes,
+        opset_version=int(opset),
+        do_constant_folding=True,
+    )
+    try:
+        torch.onnx.export(net, ex, onnx_path, dynamo=False, **export_kwargs)
+    except TypeError:
+        torch.onnx.export(net, ex, onnx_path, **export_kwargs)
+
+    info: Dict[str, object] = {
+        'onnx_path': onnx_path,
+        'size_bytes': os.path.getsize(onnx_path),
+        'parity_max_abs_diff': None,
+    }
+    if verify_parity:
+        import onnxruntime as ort
+        sess = ort.InferenceSession(onnx_path, providers=['CPUExecutionProvider'])
+        rng = np.random.default_rng(11)
+        max_diff = 0.0
+        for bsz in (1, 4):
+            p = rng.normal(5.0, 0.5, size=(bsz, t_steps, net.num_specialists)).astype(np.float32)
+            m = np.ones((bsz, t_steps, net.num_specialists), dtype=np.float32)
+            m[:, :, 1] = 0.0  # test masked missing specialist
+            c = rng.uniform(0.0, 1.0, size=(bsz, t_steps, net.context_dim)).astype(np.float32)
+            with torch.no_grad():
+                pt_outs = net(torch.from_numpy(p), torch.from_numpy(m), torch.from_numpy(c))
+            ort_outs = sess.run(out_names, {'l1_preds': p, 'l1_mask': m, 'context': c})
+            for pt_t, ort_a in zip(pt_outs, ort_outs):
+                max_diff = max(max_diff, float(np.max(np.abs(pt_t.detach().cpu().numpy() - ort_a))))
+        info['parity_max_abs_diff'] = max_diff
+        if max_diff > float(max_abs_tol):
+            raise RuntimeError(f"MetaStacker ONNX parity failed: max_abs_diff={max_diff:.6f}")
+    return info
+
+
+def export_meta_coreml(
+    net_or_path,
+    out_dir: str,
+    *,
+    package_name: str = META_MLPACKAGE_NAME,
+    ios_target: str = 'iOS18',
+    fp16: bool = True,
+) -> Dict[str, object]:
+    """Export Level-2 `MetaStackerNet` -> CoreML 8+ `MLProgram` (iOS18, FP16)."""
+    import coremltools as ct
+    import meta_stacker
+
+    net = meta_stacker.load_meta_stacker(net_or_path, map_location='cpu') if isinstance(net_or_path, str) else net_or_path
+    net.eval()
+    t_steps = net.max_steps
+    ex = (
+        torch.zeros((1, t_steps, net.num_specialists), dtype=torch.float32),
+        torch.ones((1, t_steps, net.num_specialists), dtype=torch.float32),
+        torch.zeros((1, t_steps, net.context_dim), dtype=torch.float32),
+    )
+    trace_fn = getattr(torch.jit, 'trace', None) or getattr(getattr(torch.jit, '_trace', None), 'trace', None)
+    with torch.no_grad():
+        traced = trace_fn(net, ex)
+    ct_inputs = [
+        ct.TensorType(name='l1_preds', shape=tuple(ex[0].shape), dtype=np.float32),
+        ct.TensorType(name='l1_mask', shape=tuple(ex[1].shape), dtype=np.float32),
+        ct.TensorType(name='context', shape=tuple(ex[2].shape), dtype=np.float32),
+    ]
+    ct_outputs = [
+        ct.TensorType(name='fused_pred'),
+        ct.TensorType(name='fused_weights'),
+        ct.TensorType(name='fused_quantiles'),
+    ]
+    target_obj = getattr(ct.target, ios_target, getattr(ct.target, 'iOS17', ct.target.iOS15))
+    ml_model = ct.convert(
+        traced,
+        source='pytorch',
+        convert_to='mlprogram',
+        minimum_deployment_target=target_obj,
+        compute_precision=ct.precision.FLOAT16 if fp16 else ct.precision.FLOAT32,
+        inputs=ct_inputs,
+        outputs=ct_outputs,
+    )
+    os.makedirs(out_dir, exist_ok=True)
+    mlpackage_path = os.path.join(out_dir, package_name)
+    if os.path.exists(mlpackage_path):
+        shutil.rmtree(mlpackage_path)
+    ml_model.save(mlpackage_path)
+    zip_path = shutil.make_archive(mlpackage_path, 'zip', root_dir=out_dir, base_dir=package_name)
+    return {
+        'mlpackage_path': mlpackage_path,
+        'zip_path': zip_path,
+        'target': ios_target,
+        'fp16': bool(fp16),
+        'output_names': [o.name for o in ml_model.get_spec().description.output],
+        'zip_size_bytes': os.path.getsize(zip_path),
+    }
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description='Export OpenFlow PyTorch model to ONNX & CoreML 8+')
     parser.add_argument('--base-path', default='.', help='Directory containing lstm_model.pt')

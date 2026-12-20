@@ -479,6 +479,8 @@ def fetch_and_process_data(prefix, site_id, start_date, end_date, flow_data, noa
       OPENFLOW_DISABLE_ENERGY, OPENFLOW_DISABLE_HYDRO_FORCING,
       OPENFLOW_DISABLE_GRIDDED_SWE, OPENFLOW_DISABLE_PRIOR
     """
+    from data import gauge_providers
+    full_id = f"{prefix}:{site_id}"
     if coords is not None:   # caller already resolved them (saves a flaky second lookup)
         coords_dict = {'latitude': coords['lat'], 'longitude': coords['lon']}
     elif prefix == "USGS":
@@ -486,7 +488,11 @@ def fetch_and_process_data(prefix, site_id, start_date, end_date, flow_data, noa
     elif prefix == "DWR":
         coords_dict = get_dwr_coordinates(site_id)
     else:
-        coords_dict = None
+        gcoords = gauge_providers.get_coordinates(full_id)
+        coords_dict = (
+            {'latitude': gcoords['lat'], 'longitude': gcoords['lon']}
+            if gcoords else None
+        )
 
     if not coords_dict:
         logger.error(f"Could not resolve coordinates for {prefix}:{site_id}. Skipping...")
@@ -494,17 +500,18 @@ def fetch_and_process_data(prefix, site_id, start_date, end_date, flow_data, noa
 
     latitude = float(coords_dict['latitude'])
     longitude = float(coords_dict['longitude'])
+    us_site = gauge_providers.is_us_site(full_id, lat=latitude, lon=longitude)
+    site_tz = 'America/Denver' if us_site else gauge_providers.resolve_timezone(latitude, longitude)
 
     # get_noaa.main expects date strings, not datetime objects.
     start_str = start_date.strftime('%Y-%m-%d')
     end_str = end_date.strftime('%Y-%m-%d')
     wx_source = weather_source(weather_source_override)
-    full_id = f"{prefix}:{site_id}"
     noaa_data = pd.DataFrame()
     precomputed_basin_precip = None
     precomputed_zone_gridmet = None
 
-    if wx_source == 'gridmet' and not _disabled('OPENFLOW_DISABLE_WEATHER_FILL'):
+    if us_site and wx_source == 'gridmet' and not _disabled('OPENFLOW_DISABLE_WEATHER_FILL'):
         # Collocated 4-km gridMET at the gauge coordinates eliminates elevation
         # offsets between distant GHCND stations and live gauge-point forecasts
         # (Open-Meteo / NWS gridpoints). For mapped basins where basin precip is
@@ -534,6 +541,34 @@ def fetch_and_process_data(prefix, site_id, start_date, end_date, flow_data, noa
             except Exception as e:
                 logger.warning("gridMET primary weather failed for %s (%s); falling back to NOAA", site_id, e)
 
+    if not us_site and (noaa_data is None or noaa_data.empty):
+        # Global non-US site (e.g. Chile/Patagonia): fetch ERA5 daily archive directly.
+        try:
+            resp = data_utils.request_with_retry(
+                "https://archive-api.open-meteo.com/v1/archive",
+                params={
+                    'latitude': round(latitude, 5),
+                    'longitude': round(longitude, 5),
+                    'start_date': start_str,
+                    'end_date': end_str,
+                    'daily': 'temperature_2m_min,temperature_2m_max,precipitation_sum',
+                    'timezone': site_tz,
+                },
+                timeout=60,
+            )
+            if resp is not None:
+                d_blk = (resp.json() or {}).get('daily') or {}
+                times = d_blk.get('time') or []
+                if times:
+                    noaa_data = pd.DataFrame({
+                        'Date': pd.to_datetime(times).strftime('%Y-%m-%d'),
+                        'TMIN': pd.to_numeric(d_blk.get('temperature_2m_min'), errors='coerce') * 10.0,
+                        'TMAX': pd.to_numeric(d_blk.get('temperature_2m_max'), errors='coerce') * 10.0,
+                        'precipitation': pd.to_numeric(d_blk.get('precipitation_sum'), errors='coerce').fillna(0.0),
+                    }).dropna(subset=['TMIN', 'TMAX']).reset_index(drop=True)
+        except Exception as e:
+            logger.warning("Global ERA5 daily weather fetch failed for %s: %s", full_id, e)
+
     if noaa_data is None or noaa_data.empty:
         _, noaa_data = get_noaa.main(latitude, longitude, start_str, end_str)
 
@@ -545,7 +580,7 @@ def fetch_and_process_data(prefix, site_id, start_date, end_date, flow_data, noa
 
         # Station outages (a GHCND station that stops reporting) otherwise drop
         # every day without temperature from training; fill them from gridMET.
-        if wx_source == 'noaa' and not _disabled('OPENFLOW_DISABLE_WEATHER_FILL'):
+        if us_site and wx_source == 'noaa' and not _disabled('OPENFLOW_DISABLE_WEATHER_FILL'):
             try:
                 grid = get_basin_precip.gridmet_point_weather(latitude, longitude, start_date, end_date)
                 noaa_data, n_filled = fill_weather_gaps(noaa_data, grid)
@@ -561,23 +596,27 @@ def fetch_and_process_data(prefix, site_id, start_date, end_date, flow_data, noa
     noaa_data = noaa_data.copy()
     noaa_data['USGS_site_ID'] = site_id
 
-    # Resolve the enclosing HUC8 for the basin embedding. Cheap (one ArcGIS
-    # call) and shapely-free, so we can do it here without dragging the data
-    # deps into combine_data's environment.
-    try:
-        huc8 = get_swe.get_huc_id(latitude, longitude, level=8)
-    except Exception as e:
-        logger.warning("HUC8 lookup failed for %s: %s", site_id, e)
-        huc8 = None
+    # Resolve enclosing basin ID (HUC8 in US; HydroBASINS/DGA basin_id outside US).
+    huc8 = None
+    if us_site:
+        try:
+            huc8 = get_swe.get_huc_id(latitude, longitude, level=8)
+        except Exception as e:
+            logger.warning("HUC8 lookup failed for %s: %s", site_id, e)
+            huc8 = None
+    else:
+        meta = gauge_providers.get_metadata(full_id)
+        huc8 = meta.get('basin_id') or meta.get('country')
     if not huc8:
         logger.warning("No HUC8 resolved for %s -- basin embedding will fall back", site_id)
 
-    # SWE: contributing headwater HUC8 SNOTEL aggregation (falls back to gauge HUC8/HUC6).
-    try:
-        swe_data = get_swe.get_basin_swe(full_id, latitude, longitude, start_date, end_date)
-    except Exception as e:
-        logger.warning("SWE fetch failed for %s: %s", site_id, e)
-        swe_data = pd.DataFrame(columns=['Date', 'SWE'])
+    # SWE: contributing headwater HUC8 SNOTEL aggregation (US-only).
+    swe_data = pd.DataFrame(columns=['Date', 'SWE'])
+    if us_site:
+        try:
+            swe_data = get_swe.get_basin_swe(full_id, latitude, longitude, start_date, end_date)
+        except Exception as e:
+            logger.warning("SWE fetch failed for %s: %s", site_id, e)
 
     # SMAP soil moisture: lazy import (heavy deps), env-var lever, graceful.
     sm_data = pd.DataFrame(columns=['Date', 'soil_moisture'])
@@ -593,10 +632,10 @@ def fetch_and_process_data(prefix, site_id, start_date, end_date, flow_data, noa
         except Exception as e:
             logger.warning("SMAP fetch failed for %s: %s", site_id, e)
 
-    # USDM drought: light deps, env-var lever, graceful.
+    # USDM drought: US-only, light deps, env-var lever, graceful.
     drought_data = pd.DataFrame(columns=['Date', 'drought_index'])
-    if _disabled('OPENFLOW_DISABLE_DROUGHT'):
-        logger.info("OPENFLOW_DISABLE_DROUGHT set -- skipping USDM for %s", site_id)
+    if not us_site or _disabled('OPENFLOW_DISABLE_DROUGHT'):
+        logger.info("Skipping USDM for %s", site_id)
     else:
         try:
             from data import get_drought
@@ -604,12 +643,11 @@ def fetch_and_process_data(prefix, site_id, start_date, end_date, flow_data, noa
         except Exception as e:
             logger.warning("USDM drought fetch failed for %s: %s", site_id, e)
 
-    # USBR reservoir: needs a station->reservoir mapping; empty when no entry.
+    # USBR reservoir: US-only; empty when no entry.
     reservoir_data = pd.DataFrame(
         columns=['Date', 'reservoir_storage', 'reservoir_release'])
-    if _disabled('OPENFLOW_DISABLE_RESERVOIR'):
-        logger.info("OPENFLOW_DISABLE_RESERVOIR set -- skipping RISE for %s",
-                    site_id)
+    if not us_site or _disabled('OPENFLOW_DISABLE_RESERVOIR'):
+        logger.info("Skipping RISE for %s", site_id)
     else:
         try:
             from data import get_reservoir
@@ -649,9 +687,9 @@ def fetch_and_process_data(prefix, site_id, start_date, end_date, flow_data, noa
             logger.warning("Basin precip fetch failed for %s: %s", site_id, e)
 
     # Phase 1 + Phase 7: Watershed-averaged gridMET solar radiation / PET / VPD
-    # (falls back to gauge-point energy for unmapped stations).
+    # (US-only; non-US basins receive ERA5 energy from Caravan/Open-Meteo).
     energy_data = pd.DataFrame(columns=['Date', *get_basin_precip.ENERGY_COLUMNS])
-    if not _disabled('OPENFLOW_DISABLE_ENERGY'):
+    if us_site and not _disabled('OPENFLOW_DISABLE_ENERGY'):
         try:
             energy_data = get_basin_precip.gridmet_basin_energy(
                 full_id, latitude, longitude, start_date, end_date)
@@ -689,19 +727,24 @@ def fetch_and_process_data(prefix, site_id, start_date, end_date, flow_data, noa
         except Exception as e:
             logger.warning("Gridded SWE fetch failed for %s: %s", site_id, e)
 
-    # Phase 3: Historical NWM v3.0 retrospective streamflow prior (when optional
-    # Zarr deps are installed; skipped at inference where live RFC/NWM is used).
+    # Phase 3 + Phase C: Historical hydrological prior (NWM v3 in US or GloFAS v4 globally).
     prior_data = pd.DataFrame(columns=['Date', 'prior_flow'])
     if include_historical_prior and not _disabled('OPENFLOW_DISABLE_PRIOR'):
         try:
-            prior_data = get_nwm_prior.fetch_historical_prior(
-                full_id, start_date, end_date)
+            from data import get_glofas_prior
+            psrc = get_glofas_prior.prior_source()
+            if (not us_site) or psrc == 'glofas':
+                prior_data = get_glofas_prior.fetch_glofas_historical(
+                    latitude, longitude, start_date, end_date)
+            else:
+                prior_data = get_nwm_prior.fetch_historical_prior(
+                    full_id, start_date, end_date)
         except Exception as e:
             logger.warning("Historical prior fetch failed for %s: %s", site_id, e)
 
-    # Phase 7: Zero-auth USGS NWIS groundwater monitoring well anomaly (HUC8 + bBox fallback).
+    # Phase 7: Zero-auth USGS NWIS groundwater monitoring well anomaly (US-only).
     gw_data = pd.DataFrame(columns=['Date', 'gw_storage_index'])
-    if (huc8 or (latitude is not None and longitude is not None)) and not _disabled('OPENFLOW_DISABLE_GROUNDWATER'):
+    if us_site and (huc8 or (latitude is not None and longitude is not None)) and not _disabled('OPENFLOW_DISABLE_GROUNDWATER'):
         try:
             gw_data = get_groundwater.get_groundwater_anomaly(
                 huc8, start_date, end_date, lat=latitude, lon=longitude,
@@ -726,6 +769,8 @@ def fetch_and_process_data(prefix, site_id, start_date, end_date, flow_data, noa
         'prior_data': prior_data,
         'gw_data': gw_data,
         'huc8': huc8,
+        'latitude': latitude,
+        'longitude': longitude,
     }
 
 
@@ -780,21 +825,34 @@ TRAINING_YEARS = 25
 
 def fetch_station_merged(site_id, start_date, end_date):
     """Fetch flow + auxiliary sources for one station and merge onto a daily index."""
+    from data import gauge_providers
     prefix, sid = site_id.split(':', 1)
+    prefix_u = prefix.strip().upper()
     logger.info(f"Consuming {prefix}:{sid}")
-    if prefix == "DWR":
+
+    # Fast zero-network Caravan path when local Caravan dataset has this catchment
+    if prefix_u == 'CARAVAN':
+        prov = gauge_providers.get_provider(site_id)
+        if isinstance(prov, gauge_providers.CaravanProvider):
+            frame = prov.build_openflow_station_frame(sid, start_date=start_date, end_date=end_date)
+            if not frame.empty:
+                return frame
+
+    if prefix_u == "DWR":
         flow_dataframe = get_CODWR_flow.main(sid, start_date, end_date)
-    elif prefix == "USGS":
+    elif prefix_u == "USGS":
         try:
             flow_dataframe = get_flow.main(sid, start_date, end_date, prefer_dv=True)
         except TypeError:
             flow_dataframe = get_flow.main(sid, start_date, end_date)
+    elif gauge_providers.get_provider(site_id) is not None:
+        flow_dataframe = gauge_providers.fetch_daily_flow(site_id, start_date, end_date)
     else:
         logger.warning(f"Unrecognized prefix for site ID {site_id}. Skipping...")
         return pd.DataFrame()
 
     fetched = fetch_and_process_data(
-        prefix, sid, start_date, end_date, flow_dataframe)
+        prefix_u, sid, start_date, end_date, flow_dataframe)
     if (fetched is None
             or fetched['noaa_data'] is None
             or fetched['noaa_data'].empty
@@ -802,7 +860,7 @@ def fetch_station_merged(site_id, start_date, end_date):
         logger.warning(f"No usable data for site ID {site_id}. Skipping...")
         return pd.DataFrame()
 
-    return merge_dataframes(
+    merged = merge_dataframes(
         fetched['noaa_data'], flow_dataframe, site_id, start_date, end_date,
         swe_data=fetched['swe_data'],
         sm_data=fetched['sm_data'],
@@ -817,6 +875,14 @@ def fetch_station_merged(site_id, start_date, end_date):
         gridded_swe_data=fetched.get('gridded_swe_data'),
         prior_data=fetched.get('prior_data'),
         gw_data=fetched.get('gw_data'))
+    if not merged.empty and not gauge_providers.is_us_site(
+        site_id, lat=fetched.get('latitude'), lon=fetched.get('longitude')
+    ):
+        if fetched.get('latitude') is not None:
+            merged['latitude'] = float(fetched['latitude'])
+        if fetched.get('longitude') is not None:
+            merged['longitude'] = float(fetched['longitude'])
+    return merged
 
 
 def _resolve_cache_dir(cache_dir=None):

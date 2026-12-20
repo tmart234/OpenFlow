@@ -131,19 +131,50 @@ def convert_frame_to_specific_discharge(df: pd.DataFrame,
     return out
 
 
-def add_day_of_year_features(data):
+def solar_day_of_year_features(dates, latitude=None):
     """
-    Add continuous, leap-year-aware cyclical day-of-year features.
+    Compute continuous, leap-year-aware cyclical solar day-of-year `(doy_sin, doy_cos)`.
+
+    For Southern Hemisphere sites (`latitude < 0`, e.g. Chile/Patagonia), shifts
+    the annual solar phase by half a year (`+pi` radians) so austral summer
+    snowmelt/glacial-melt (January) aligns with boreal summer snowmelt (July).
+    When `latitude` is None or non-negative, matches standard Northern Hemisphere
+    `(sin, cos)` bit-for-bit.
+    """
+    dt = pd.to_datetime(dates)
+    if isinstance(dt, pd.DatetimeIndex):
+        day_of_year = np.asarray(dt.day_of_year, dtype='float64')
+        days_in_year = 365.0 + np.asarray(dt.is_leap_year, dtype='float64')
+    else:
+        day_of_year = np.asarray(dt.dt.day_of_year, dtype='float64')
+        days_in_year = 365.0 + np.asarray(dt.dt.is_leap_year, dtype='float64')
+    angle = 2.0 * np.pi * (day_of_year - 1.0) / days_in_year
+    if latitude is not None:
+        lat_arr = np.asarray(latitude, dtype='float64')
+        south = np.isfinite(lat_arr) & (lat_arr < 0.0)
+        if np.ndim(south) == 0:
+            if bool(south):
+                angle = angle + np.pi
+        else:
+            angle = np.where(south, angle + np.pi, angle)
+    return np.sin(angle), np.cos(angle)
+
+
+def add_day_of_year_features(data, latitudes=None):
+    """
+    Add continuous, leap-year-aware cyclical solar day-of-year features.
 
     The angle wraps smoothly through the year boundary, so Dec 31 and Jan 1 are
-    adjacent in feature space (unlike a 0->1 ramp).
+    adjacent in feature space. When `latitudes` (or a `latitude` column on
+    `data`) contains negative Southern Hemisphere latitudes, shifts the solar
+    phase by +pi so boreal and austral melt seasons share identical phase space.
     """
-    dates = pd.to_datetime(data['Date'])
-    day_of_year = dates.dt.dayofyear
-    days_in_year = 365 + dates.dt.is_leap_year.astype(int)
-    angle = 2.0 * np.pi * (day_of_year - 1) / days_in_year
-    data['doy_sin'] = np.sin(angle)
-    data['doy_cos'] = np.cos(angle)
+    lat_src = latitudes
+    if lat_src is None and 'latitude' in data.columns:
+        lat_src = pd.to_numeric(data['latitude'], errors='coerce').to_numpy(dtype='float64')
+    sin_v, cos_v = solar_day_of_year_features(data['Date'], latitude=lat_src)
+    data['doy_sin'] = sin_v
+    data['doy_cos'] = cos_v
     return data
 
 
