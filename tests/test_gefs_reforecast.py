@@ -101,3 +101,42 @@ def test_reforecast_cache_round_trip_and_windowing_injection(tmp_path):
     assert s0.decoder_X[2, D.index('ens_spread_known')] == 0.0
     assert s0.decoder_X[0, D.index('lead_day_norm')] == pytest.approx(1.0 / 14.0)
     assert s0.decoder_X[-1, D.index('lead_day_norm')] == pytest.approx(1.0)
+
+
+class _Resp:
+    def __init__(self, code, text=''):
+        self.status_code, self.text, self.headers = code, text, {}
+
+
+def _fake_service(monkeypatch, replies):
+    from data.utils import data_utils
+    naps = []
+    monkeypatch.setattr(data_utils.requests, 'get', lambda *a, **k: replies.pop(0))
+    monkeypatch.setattr(data_utils.time, 'sleep', naps.append)
+    return data_utils, naps
+
+
+def test_hourly_quota_is_waited_out_without_using_up_retries(monkeypatch):
+    hourly = _Resp(429, 'Hourly API request limit exceeded.')
+    du, naps = _fake_service(monkeypatch, [hourly] * 5 + [_Resp(200)])
+    assert du.request_with_retry('u', wait_for_quota=True).status_code == 200
+    assert len(naps) == 5 and all(0 < n <= du.QUOTA_POLL_S for n in naps)
+
+
+def test_quota_is_not_waited_for_by_default(monkeypatch):
+    du, naps = _fake_service(monkeypatch, [_Resp(429, 'Hourly API request limit exceeded.')])
+    assert du.request_with_retry('u') is None and naps == []
+
+
+def test_plain_failures_still_stop_after_the_retries(monkeypatch):
+    du, naps = _fake_service(monkeypatch, [_Resp(500)] * 3)
+    assert du.request_with_retry('u', wait_for_quota=True) is None and naps == [1, 2]
+
+
+def test_daily_quota_stops_the_sync_and_saves_no_partial_station(monkeypatch, tmp_path):
+    import ml_inference
+    du, _ = _fake_service(monkeypatch, [_Resp(429, 'Daily API request limit exceeded.')])
+    monkeypatch.setattr(ml_inference, '_coords', lambda s: {'lat': 39.0, 'lon': -106.0})
+    counts = get_gefs_reforecast.sync_reforecasts(str(tmp_path), sites=['USGS:A', 'USGS:B'], start_date='2018-01-01')
+    assert counts == {}
+    assert not [p for p in tmp_path.rglob('*') if p.is_file()]

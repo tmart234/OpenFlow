@@ -17,7 +17,16 @@ def preview_data(df, num_rows=4):
     logging.info(df.tail(num_rows))
 
 
-def request_with_retry(url, params=None, headers=None, timeout=60, retries=3, backoff=2):
+class DailyQuotaExhausted(Exception):
+    """The service refuses further requests today; carrying on would only skip data."""
+
+
+QUOTA_POLL_S = 900      # re-check at least this often while an hourly quota is used up
+QUOTA_MAX_WAITS = 12
+
+
+def request_with_retry(url, params=None, headers=None, timeout=60, retries=3, backoff=2,
+                       wait_for_quota=False):
     """
     GET a URL with a timeout and simple exponential backoff.
 
@@ -25,8 +34,12 @@ def request_with_retry(url, params=None, headers=None, timeout=60, retries=3, ba
     fetchers depend on this because their upstream services (USGS IV, CO DWR)
     are slow and occasionally flaky on long-range requests. Handles HTTP 429
     `Retry-After` headers and Open-Meteo's minutely rate-limit window cleanly.
+
+    With `wait_for_quota`, an hourly quota is waited out and a daily one raises
+    DailyQuotaExhausted, so long syncs do not silently skip data.
     """
-    for attempt in range(retries):
+    attempt = quota_waits = 0
+    while attempt < retries:
         sleep_s = backoff ** attempt
         try:
             response = requests.get(url, params=params, headers=headers, timeout=timeout)
@@ -36,6 +49,14 @@ def request_with_retry(url, params=None, headers=None, timeout=60, retries=3, ba
                             response.status_code, url, attempt + 1, retries)
             if response.status_code == 429:
                 body = (response.text or '').lower()
+                if wait_for_quota and 'daily' in body:
+                    raise DailyQuotaExhausted(url)
+                if wait_for_quota and 'hourly' in body and quota_waits < QUOTA_MAX_WAITS:
+                    quota_waits += 1
+                    wait_s = min(3600 - time.time() % 3600 + 15, QUOTA_POLL_S)
+                    logging.warning("Hourly quota used up for %s; waiting %.0f min", url, wait_s / 60)
+                    time.sleep(wait_s)
+                    continue
                 if 'daily' in body or 'hourly' in body:
                     logging.warning("Rate-limit quota exhausted for %s; not retrying", url)
                     return None
@@ -49,6 +70,7 @@ def request_with_retry(url, params=None, headers=None, timeout=60, retries=3, ba
                             url, e, attempt + 1, retries)
         if attempt < retries - 1:
             time.sleep(sleep_s)
+        attempt += 1
     logging.error("Giving up on %s after %d attempts", url, retries)
     return None
 
