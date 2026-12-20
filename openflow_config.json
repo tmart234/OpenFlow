@@ -75,6 +75,38 @@
       "seasonal_units": 64,
       "disable_smap": false,
       "smap_cache_max_mb": 50000
+    },
+    "rtx6000_ada_torch": {
+      "description": "NVIDIA RTX 6000 Ada 48 GB (Phase B PyTorch 2.x + CUDA 12.x + bf16 + torch.compile) -- distilled global feature set, Multi-NWP (ECMWF+GFS+ICON) real forecasts, Dual-Clock 256-unit LSTM (64 seasonal units), native rolled CoreML 8+ iOS18 & ONNX Runtime export.",
+      "runner": "self-hosted-gpu",
+      "backend": "torch",
+      "feature_set": "distilled",
+      "site_ids_file": ".github/site_ids_regional.txt",
+      "training_years": 25,
+      "reforecast_start": "2018-01-01",
+      "hydro_source": "era5",
+      "hydro_multicoord": true,
+      "seasonal_snow_density": true,
+      "lstm_units": 256,
+      "seasonal_units": 64,
+      "batch_size": 512,
+      "ensemble_size": 3,
+      "station_dropout": 0.3,
+      "use_static_attributes": true,
+      "specific_discharge": true,
+      "prune_dead_features": true,
+      "use_seasonal_encoder": true,
+      "train_real_forecasts": true,
+      "multimodel_forecast": true,
+      "loss_type": "huber",
+      "forget_gate_bias": 3.0,
+      "steady_stride": 2,
+      "bf16": true,
+      "torch_compile": true,
+      "disable_groundwater": true,
+      "disable_prior": true,
+      "disable_smap": false,
+      "smap_cache_max_mb": 50000
     }
   }
 }

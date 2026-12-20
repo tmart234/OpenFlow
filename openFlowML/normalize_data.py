@@ -42,13 +42,15 @@ HYDRO_SM_COLUMNS = list(windowing.HYDRO_SM_FEATURES)
 DEEP_SOIL_COLUMNS = list(windowing.DEEP_SOIL_FEATURES)
 GRIDDED_SWE_COLUMNS = list(windowing.GRIDDED_SWE_FEATURES)
 HYDRO_STATE_COLUMNS = list(windowing.HYDRO_STATE_FEATURES)
+PHYSICS_DISTILLED_COLUMNS = list(windowing.PHYSICS_DISTILLED_FEATURES)
 GROUNDWATER_COLUMNS = list(windowing.GROUNDWATER_FEATURES)
 OPTIONAL_NUMERIC = ['SWE', 'soil_moisture', 'drought_index',
                     'reservoir_storage', 'reservoir_release',
                     'precipitation', 'upstream_flow', *BASIN_PRECIP_COLUMNS,
                     *ENERGY_COLUMNS, *INTENSITY_COLUMNS, *HYDRO_SM_COLUMNS,
                     *DEEP_SOIL_COLUMNS, *GRIDDED_SWE_COLUMNS,
-                    *HYDRO_STATE_COLUMNS, *GROUNDWATER_COLUMNS, 'prior_flow']
+                    *HYDRO_STATE_COLUMNS, *PHYSICS_DISTILLED_COLUMNS,
+                    *GROUNDWATER_COLUMNS, 'prior_flow']
 # Binary indicator columns: included as model inputs but NOT z-scored. Scaling
 # a 0/1 indicator destroys the semantics (the model needs to see 0 vs 1 as
 # distinct cases, not as samples from a centered normal).
@@ -81,7 +83,9 @@ NUMERIC_COLUMNS = CORE_REQUIRED + OPTIONAL_NUMERIC
 # recession slopes, water balances, and GW anomalies stay linear.
 LOG_TRANSFORM_COLUMNS = {'Min Flow', 'Max Flow', 'precipitation', 'upstream_flow',
                          *BASIN_PRECIP_COLUMNS, 'precip_max1h', 'precip_max3h',
-                         'baseflow_q', 'api_30', 'prior_flow'}
+                         'baseflow_q', 'api_30', 'prior_flow',
+                         'rain_near', 'rain_far', 'snow_basin',
+                         'melt_potential_idx', 'rain_on_snow_idx'}
 # 1 cfs = 0.028316846592 m^3/s -> * 86400 s/day / 1e6 m^2/km^2 * 1000 mm/m
 CFS_TO_MM_DAY_PER_KM2 = 2.446575545
 SPECIFIC_DISCHARGE_COLUMNS = ('Min Flow', 'Max Flow', 'upstream_flow', 'prior_flow', 'baseflow_q')

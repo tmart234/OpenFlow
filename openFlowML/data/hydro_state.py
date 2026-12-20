@@ -429,3 +429,148 @@ def compute_hydro_state(df: pd.DataFrame, site_id: Optional[str],
     out['sm_sat_deficit_mm'] = sat_def
     out['burn_severity_index'] = burn_idx
     return out
+
+
+PHYSICS_DISTILLED_FEATURES = [
+    'temp_mean',
+    'temp_range',
+    'rain_near',
+    'rain_far',
+    'snow_basin',
+    'swe_basin',
+    'melt_potential_idx',
+    'rain_on_snow_idx',
+    'sm_deep_anom',
+]
+
+
+def _liquid_fraction_c(temp_c: np.ndarray) -> np.ndarray:
+    """Smooth rain/snow phase ramp matching `basin_zones.liquid_fraction` (0 C..2 C)."""
+    return np.clip((np.asarray(temp_c, dtype='float64') - 0.0) / 2.0, 0.0, 1.0)
+
+
+def compute_physics_interactions(df: pd.DataFrame,
+                                 site_id: Optional[str] = None,
+                                 zones: Optional[dict] = None) -> pd.DataFrame:
+    """
+    Phase B distilled global physics features derived strictly causally from
+    daily forcing & state columns (zero US-only dependencies):
+      - `temp_mean`, `temp_range` (deg C from GHCND/Open-Meteo tenths deg C)
+      - `rain_near`, `rain_far`, `snow_basin` (relative travel-time basin precip,
+        never all-zero on small headwaters; falls back smoothly to point precip
+        partitioned by `temp_mean` when basin zones are unobserved)
+      - `swe_basin` (gridded mid/high SWE mean when observed, else SNOTEL `SWE`)
+      - `melt_potential_idx` = max(T_mean, 0) * max(srad, 0) * I(swe_basin > 0)
+      - `rain_on_snow_idx`   = rain_basin * max(T_mean, 0) * I(swe_basin > 10 mm)
+      - `sm_deep_anom`       = causal expanding standardized deep soil moisture
+                               anomaly in [-4, 4] (global deep-storage carryover)
+    """
+    out = pd.DataFrame(index=df.index)
+    n = len(df)
+    if n == 0:
+        for c in PHYSICS_DISTILLED_FEATURES:
+            out[c] = np.zeros(0, dtype='float64')
+        return out
+
+    def _col_arr(name: str, default: float = 0.0) -> np.ndarray:
+        if name not in df.columns:
+            return np.full(n, default, dtype='float64')
+        return pd.to_numeric(df[name], errors='coerce').fillna(default).to_numpy(dtype='float64')
+
+    tmin_c = _col_arr('TMIN', 0.0) / 10.0
+    tmax_c = _col_arr('TMAX', 0.0) / 10.0
+    tmean = 0.5 * (tmin_c + tmax_c)
+    trange = np.maximum(tmax_c - tmin_c, 0.0)
+
+    p_pt = np.maximum(_col_arr('precipitation', 0.0), 0.0)
+    liq = _liquid_fraction_c(tmean)
+    pt_rain = p_pt * liq
+    pt_snow = p_pt * (1.0 - liq)
+
+    rain_near = pt_rain.copy()
+    rain_far = pt_rain.copy()
+    snow_basin = pt_snow.copy()
+
+    if ('basin_precip_observed' in df.columns
+            and all(c in df.columns for c in ('rain_local', 'rain_mid', 'rain_far',
+                                              'snow_local', 'snow_mid', 'snow_far'))):
+        bp_obs = _col_arr('basin_precip_observed', 0.0) > 0.5
+        rl = np.maximum(_col_arr('rain_local', 0.0), 0.0)
+        rm = np.maximum(_col_arr('rain_mid', 0.0), 0.0)
+        rf = np.maximum(_col_arr('rain_far', 0.0), 0.0)
+        sl = np.maximum(_col_arr('snow_local', 0.0), 0.0)
+        sm_z = np.maximum(_col_arr('snow_mid', 0.0), 0.0)
+        sf = np.maximum(_col_arr('snow_far', 0.0), 0.0)
+
+        w_map = basin_precip_weights(site_id, zones=zones)
+        if w_map is not None:
+            far_w = w_map['mid'] + w_map['far']
+            z_near = rl
+            z_far = ((w_map['mid'] * rm + w_map['far'] * rf) / far_w) if far_w > 1e-6 else rl
+            z_snow = w_map['local'] * sl + w_map['mid'] * sm_z + w_map['far'] * sf
+        else:
+            has_mid = bp_obs.any() and ((rm[bp_obs] > 0).any() or (sm_z[bp_obs] > 0).any())
+            has_far = bp_obs.any() and ((rf[bp_obs] > 0).any() or (sf[bp_obs] > 0).any())
+            z_near = rl
+            if has_mid and has_far:
+                z_far = 0.5 * (rm + rf)
+                z_snow = (sl + sm_z + sf) / 3.0
+            elif has_mid:
+                z_far = rm
+                z_snow = 0.5 * (sl + sm_z)
+            elif has_far:
+                z_far = rf
+                z_snow = 0.5 * (sl + sf)
+            else:
+                z_far = rl
+                z_snow = sl
+        rain_near = np.where(bp_obs, z_near, rain_near)
+        rain_far = np.where(bp_obs, z_far, rain_far)
+        snow_basin = np.where(bp_obs, z_snow, snow_basin)
+
+    swe_basin = np.maximum(_col_arr('SWE', 0.0), 0.0)
+    if 'swe_mid' in df.columns and 'swe_high' in df.columns:
+        smid = np.maximum(_col_arr('swe_mid', 0.0), 0.0)
+        shigh = np.maximum(_col_arr('swe_high', 0.0), 0.0)
+        g_swe = 0.5 * (smid + shigh)
+        if 'gridded_swe_observed' in df.columns:
+            gs_obs = _col_arr('gridded_swe_observed', 0.0) > 0.5
+            swe_basin = np.where(gs_obs, g_swe, swe_basin)
+        else:
+            swe_basin = g_swe
+
+    srad = np.maximum(_col_arr('srad', 0.0), 0.0)
+    if 'energy_observed' in df.columns:
+        en_obs = _col_arr('energy_observed', 0.0) > 0.5
+        srad = np.where(en_obs, srad, 0.0)
+
+    warm_c = np.maximum(tmean, 0.0)
+    melt_pot = warm_c * srad * (swe_basin > 0.0).astype('float64')
+    rain_mean = 0.5 * (rain_near + rain_far)
+    ros_idx = rain_mean * warm_c * (swe_basin > 10.0).astype('float64')
+
+    # Strictly causal expanding standardized anomaly of deep soil moisture (100-255 cm)
+    sm_deep_anom = np.zeros(n, dtype='float64')
+    if 'sm_deep' in df.columns:
+        smd = pd.to_numeric(df['sm_deep'], errors='coerce').to_numpy(dtype='float64')
+        if 'deep_soil_observed' in df.columns:
+            d_obs = pd.to_numeric(df['deep_soil_observed'], errors='coerce').fillna(0.0).to_numpy() > 0.5
+            smd = np.where(d_obs, smd, np.nan)
+        s = pd.Series(smd, dtype='float64')
+        exp_mean = s.expanding(min_periods=14).mean().to_numpy(dtype='float64')
+        exp_std = s.expanding(min_periods=14).std().to_numpy(dtype='float64')
+        valid = np.isfinite(smd) & np.isfinite(exp_mean)
+        denom = np.where(np.isfinite(exp_std), np.maximum(exp_std, 0.02), 0.02)
+        sm_deep_anom = np.where(valid, np.clip((smd - exp_mean) / denom, -4.0, 4.0), 0.0)
+
+    out['temp_mean'] = tmean
+    out['temp_range'] = trange
+    out['rain_near'] = rain_near
+    out['rain_far'] = rain_far
+    out['snow_basin'] = snow_basin
+    out['swe_basin'] = swe_basin
+    out['melt_potential_idx'] = melt_pot
+    out['rain_on_snow_idx'] = ros_idx
+    out['sm_deep_anom'] = sm_deep_anom
+    return out
+

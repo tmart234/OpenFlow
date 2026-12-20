@@ -59,11 +59,17 @@ GEFS_MEMBERS = ('c00', 'p01', 'p02', 'p03', 'p04')
 OPEN_METEO_HISTORICAL_START = '2018-01-01'
 OPEN_METEO_ARCHIVE_START = '2024-01-01'
 OPEN_METEO_LEADS = tuple(range(1, 8))
+MULTIMODEL_NWP_MODELS = ('ecmwf_ifs025', 'gfs_seamless', 'icon_seamless')
 
 REFORECAST_COLUMNS = [
     'site_id', 'issue_date', 'lead_day',
     'fc_TMIN', 'fc_TMAX', 'fc_precipitation', 'fc_srad',
     'precip_ens_std', 'precip_ens_p90', 'temp_ens_std',
+]
+EXTENDED_REFORECAST_COLUMNS = [
+    'fc_pet', 'fc_vpd',
+    'fc_precip_max1h', 'fc_precip_max3h', 'fc_precip_wet_hours',
+    'precip_spread_intermodel', 'temp_spread_intermodel',
 ]
 
 
@@ -85,37 +91,38 @@ def _has_parquet() -> bool:
     return False
 
 
-def parse_open_meteo_previous_runs(site_id: str, payload: dict,
-                                   leads: Sequence[int] = OPEN_METEO_LEADS) -> pd.DataFrame:
-    """
-    Parse one Open-Meteo Previous Runs JSON answer into REFORECAST_COLUMNS
-    in training units (TMIN/TMAX in tenths deg C, precip mm, srad MJ/m^2/day).
-
-    For each valid date, also computes cross-lead revision spread (std across
-    available leads for that valid date) as a conservative ensemble-spread
-    estimate when multi-member reforecast files aren't present.
-    """
-    hourly = (payload or {}).get('hourly') or {}
-    times = hourly.get('time') or []
-    if not times:
-        return _empty()
+def _parse_single_model_prev_runs(site_id: str, hourly: dict, times,
+                                  leads: Sequence[int], suffix: str = '') -> pd.DataFrame:
+    """Parse one model's Previous Runs hourly series (point + optional PET/VPD/intensity)."""
     h = pd.DataFrame({'time': pd.to_datetime(times)})
     h['valid_date'] = h['time'].dt.normalize()
+    bases = (
+        'precipitation', 'temperature_2m', 'shortwave_radiation',
+        'et0_fao_evapotranspiration', 'vapour_pressure_deficit',
+    )
     for k in leads:
-        for base in ('precipitation', 'temperature_2m', 'shortwave_radiation'):
-            col = f'{base}_previous_day{k}'
+        for base in bases:
+            col = f'{base}_previous_day{k}{suffix}'
             if col in hourly:
                 h[col] = pd.to_numeric(hourly[col], errors='coerce')
 
     rows = []
     for k in leads:
-        pcol = f'precipitation_previous_day{k}'
-        tcol = f'temperature_2m_previous_day{k}'
-        scol = f'shortwave_radiation_previous_day{k}'
+        pcol = f'precipitation_previous_day{k}{suffix}'
+        tcol = f'temperature_2m_previous_day{k}{suffix}'
+        scol = f'shortwave_radiation_previous_day{k}{suffix}'
+        etcol = f'et0_fao_evapotranspiration_previous_day{k}{suffix}'
+        vpdcol = f'vapour_pressure_deficit_previous_day{k}{suffix}'
         if pcol not in h or tcol not in h:
             continue
+        p_hr = h[pcol].clip(lower=0.0)
+        h['_p3h'] = p_hr.rolling(3, min_periods=1).sum()
+        h['_wet'] = (p_hr >= 0.5).astype(float)
         agg_spec = {
             'precip': (pcol, lambda s: s.sum(min_count=20)),
+            'p_max1h': (pcol, lambda s: s.clip(lower=0.0).max()),
+            'p_max3h': ('_p3h', 'max'),
+            'p_wet': ('_wet', 'sum'),
             'tmin': (tcol, 'min'),
             'tmax': (tcol, 'max'),
             'n': (tcol, 'count'),
@@ -123,6 +130,10 @@ def parse_open_meteo_previous_runs(site_id: str, payload: dict,
         if scol in h:
             # Hourly W/m^2 summed over 24 h * 0.0036 -> MJ/m^2/day.
             agg_spec['srad'] = (scol, lambda s: s.sum(min_count=20) * 0.0036)
+        if etcol in h:
+            agg_spec['pet'] = (etcol, lambda s: s.clip(lower=0.0).sum(min_count=20))
+        if vpdcol in h:
+            agg_spec['vpd'] = (vpdcol, 'mean')
         g = h.groupby('valid_date').agg(**agg_spec).reset_index()
         g = g[g['n'] >= 20]
         for _, r in g.iterrows():
@@ -131,7 +142,7 @@ def parse_open_meteo_previous_runs(site_id: str, payload: dict,
             valid = pd.Timestamp(r['valid_date']).normalize()
             issue = valid - pd.Timedelta(days=int(k))
             p_val = float(r['precip']) if np.isfinite(r['precip']) else 0.0
-            rows.append({
+            rec = {
                 'site_id': site_id,
                 'valid_date': valid,
                 'issue_date': issue,
@@ -140,14 +151,100 @@ def parse_open_meteo_previous_runs(site_id: str, payload: dict,
                 'fc_TMAX': float(r['tmax']) * 10.0,
                 'fc_precipitation': max(0.0, p_val),
                 'fc_srad': float(r['srad']) if ('srad' in r and np.isfinite(r['srad'])) else np.nan,
-            })
-    if not rows:
+                'fc_precip_max1h': float(r['p_max1h']) if np.isfinite(r['p_max1h']) else np.nan,
+                'fc_precip_max3h': float(r['p_max3h']) if np.isfinite(r['p_max3h']) else np.nan,
+                'fc_precip_wet_hours': float(r['p_wet']) if np.isfinite(r['p_wet']) else np.nan,
+            }
+            if 'pet' in r and np.isfinite(r['pet']):
+                rec['fc_pet'] = float(r['pet'])
+            if 'vpd' in r and np.isfinite(r['vpd']):
+                rec['fc_vpd'] = float(r['vpd'])
+            rows.append(rec)
+    return pd.DataFrame(rows) if rows else pd.DataFrame()
+
+
+def parse_open_meteo_previous_runs(site_id: str, payload: dict,
+                                   leads: Sequence[int] = OPEN_METEO_LEADS,
+                                   models: Sequence[str] = MULTIMODEL_NWP_MODELS) -> pd.DataFrame:
+    """
+    Parse one Open-Meteo Previous Runs JSON answer into REFORECAST_COLUMNS
+    (plus any available EXTENDED_REFORECAST_COLUMNS: `fc_pet`, `fc_vpd`,
+    `fc_precip_max1h/max3h/wet_hours`, `precip_spread_intermodel`,
+    `temp_spread_intermodel`) in training units.
+
+    Supports both:
+      - Multi-NWP payloads (`ecmwf_ifs025`, `gfs_seamless`, `icon_seamless`):
+        blends all models available on the exact same `(issue_date, lead_day)`
+        and computes strictly causal same-issue-date inter-model spread.
+      - Legacy single-model payloads: computes strictly causal prior-run
+        revision spread (`issue_j <= issue_i`, zero future leakage).
+    """
+    hourly = (payload or {}).get('hourly') or {}
+    times = hourly.get('time') or []
+    if not times:
         return _empty()
-    df = pd.DataFrame(rows)
+
+    # Detect multi-model suffixed keys vs legacy unsuffixed single-model keys.
+    model_frames = []
+    for m in (models or ()):
+        suf = f'_{m}'
+        if any(k.endswith(suf) for k in hourly.keys()):
+            mf = _parse_single_model_prev_runs(site_id, hourly, times, leads, suffix=suf)
+            if not mf.empty:
+                model_frames.append(mf.assign(_model=m))
+
+    if model_frames:
+        stacked = pd.concat(model_frames, ignore_index=True)
+        has_pet = 'fc_pet' in stacked.columns and stacked['fc_pet'].notna().any()
+        has_vpd = 'fc_vpd' in stacked.columns and stacked['fc_vpd'].notna().any()
+        has_int = stacked['fc_precip_max1h'].notna().any()
+        rows = []
+        for (issue, lead), grp in stacked.groupby(['issue_date', 'lead_day'], sort=True):
+            p = pd.to_numeric(grp['fc_precipitation'], errors='coerce').dropna().to_numpy(dtype=float)
+            tmin = pd.to_numeric(grp['fc_TMIN'], errors='coerce').dropna().to_numpy(dtype=float)
+            tmax = pd.to_numeric(grp['fc_TMAX'], errors='coerce').dropna().to_numpy(dtype=float)
+            srad = pd.to_numeric(grp['fc_srad'], errors='coerce').dropna().to_numpy(dtype=float)
+            if not len(tmin) or not len(tmax):
+                continue
+            p_std = float(np.std(p)) if len(p) > 1 else 0.0
+            p_p90 = float(np.percentile(p, 90)) if len(p) else 0.0
+            t_std = float(np.std(tmax)) if len(tmax) > 1 else 0.0
+            rec = {
+                'site_id': site_id,
+                'issue_date': pd.Timestamp(issue).normalize(),
+                'lead_day': int(lead),
+                'fc_TMIN': float(np.mean(tmin)),
+                'fc_TMAX': float(np.mean(tmax)),
+                'fc_precipitation': float(np.mean(p)) if len(p) else 0.0,
+                'fc_srad': float(np.mean(srad)) if len(srad) else np.nan,
+                'precip_ens_std': p_std,
+                'precip_ens_p90': p_p90,
+                'temp_ens_std': t_std,
+                'precip_spread_intermodel': p_std,
+                'temp_spread_intermodel': t_std,
+            }
+            if has_pet:
+                vals = pd.to_numeric(grp['fc_pet'], errors='coerce').dropna().to_numpy(dtype=float)
+                rec['fc_pet'] = float(np.mean(vals)) if len(vals) else np.nan
+            if has_vpd:
+                vals = pd.to_numeric(grp['fc_vpd'], errors='coerce').dropna().to_numpy(dtype=float)
+                rec['fc_vpd'] = float(np.mean(vals)) if len(vals) else np.nan
+            if has_int:
+                for ic in ('fc_precip_max1h', 'fc_precip_max3h', 'fc_precip_wet_hours'):
+                    vals = pd.to_numeric(grp[ic], errors='coerce').dropna().to_numpy(dtype=float)
+                    rec[ic] = float(np.mean(vals)) if len(vals) else np.nan
+            rows.append(rec)
+        if not rows:
+            return _empty()
+        out_df = pd.DataFrame(rows)
+        cols = list(REFORECAST_COLUMNS) + [c for c in EXTENDED_REFORECAST_COLUMNS if c in out_df.columns]
+        return out_df[cols].sort_values(['issue_date', 'lead_day']).reset_index(drop=True)
+
+    df = _parse_single_model_prev_runs(site_id, hourly, times, leads, suffix='')
+    if df.empty:
+        return _empty()
     # Estimate forecast uncertainty STRICTLY causally from prior-or-current runs
     # targeting the same valid_date (`issue_j <= issue_i`, i.e. `lead_j >= lead_i`).
-    # Grouping across all leads leaked future runs (e.g. Day-1 forecast issued 6 days
-    # later) into Day-7 uncertainty features.
     df = df.sort_values(['valid_date', 'issue_date']).reset_index(drop=True)
     p_std_arr = np.zeros(len(df), dtype=float)
     p_p90_arr = np.zeros(len(df), dtype=float)
@@ -167,22 +264,48 @@ def parse_open_meteo_previous_runs(site_id: str, payload: dict,
     df['precip_ens_std'] = p_std_arr
     df['precip_ens_p90'] = p_p90_arr
     df['temp_ens_std'] = t_std_arr
-    return df[REFORECAST_COLUMNS].sort_values(['issue_date', 'lead_day']).reset_index(drop=True)
+    extra_present = [
+        c for c in ('fc_pet', 'fc_vpd', 'fc_precip_max1h', 'fc_precip_max3h', 'fc_precip_wet_hours')
+        if c in df.columns and df[c].notna().any()
+    ]
+    # Keep default REFORECAST_COLUMNS exact when caller didn't request extended energy/intensity
+    # except always expose extended columns if PET/VPD were included in payload.
+    has_ext_payload = any(c in df.columns and df[c].notna().any() for c in ('fc_pet', 'fc_vpd'))
+    cols = list(REFORECAST_COLUMNS) + (extra_present if has_ext_payload else [])
+    return df[cols].sort_values(['issue_date', 'lead_day']).reset_index(drop=True)
 
 
 def fetch_open_meteo_reforecast(site_id: str, lat: float, lon: float,
                                 start_date, end_date,
-                                tz: str = 'America/Denver') -> pd.DataFrame:
-    """Fetch archived GFS forecasts from Open-Meteo Previous Runs (2024+)."""
+                                tz: str = 'America/Denver',
+                                multimodel: Optional[bool] = None,
+                                include_extended: bool = False) -> pd.DataFrame:
+    """
+    Fetch archived forecasts from Open-Meteo Previous Runs (2024+).
+    When `multimodel=True` (or `OPENFLOW_MULTIMODEL_FORECAST=1`), blends
+    ECMWF IFS + GFS + ICON and includes PET/VPD + hourly storm intensity for
+    consistent all-channel decoder training.
+    """
     start = max(pd.Timestamp(start_date).normalize(), pd.Timestamp(OPEN_METEO_ARCHIVE_START))
     end = pd.Timestamp(end_date).normalize()
     if start > end:
         return _empty()
+    use_multi = (
+        bool(multimodel) if multimodel is not None
+        else os.getenv('OPENFLOW_MULTIMODEL_FORECAST', '0').strip().lower() in ('1', 'true', 'yes')
+    )
+    want_ext = bool(include_extended or use_multi)
     hourly_vars = (
         [f'precipitation_previous_day{k}' for k in OPEN_METEO_LEADS]
         + [f'temperature_2m_previous_day{k}' for k in OPEN_METEO_LEADS]
         + [f'shortwave_radiation_previous_day{k}' for k in OPEN_METEO_LEADS]
     )
+    if want_ext:
+        hourly_vars += (
+            [f'et0_fao_evapotranspiration_previous_day{k}' for k in OPEN_METEO_LEADS]
+            + [f'vapour_pressure_deficit_previous_day{k}' for k in OPEN_METEO_LEADS]
+        )
+    models_param = ','.join(MULTIMODEL_NWP_MODELS) if use_multi else 'gfs_seamless'
     parts = []
     for cs, ce in data_utils.date_chunks(start.to_pydatetime(), end.to_pydatetime(), 180):
         params = {
@@ -191,7 +314,7 @@ def fetch_open_meteo_reforecast(site_id: str, lat: float, lon: float,
             'start_date': cs.strftime('%Y-%m-%d'),
             'end_date': ce.strftime('%Y-%m-%d'),
             'hourly': ','.join(hourly_vars),
-            'models': 'gfs_seamless',
+            'models': models_param,
             'timezone': tz,
         }
         resp = data_utils.request_with_retry(PREVIOUS_RUNS_URL, params=params, timeout=180, wait_for_quota=True)

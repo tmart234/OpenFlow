@@ -56,8 +56,46 @@ class InferenceError(RuntimeError):
 # Artifacts
 # --------------------------------------------------------------------------
 
-def load_artifacts(model_dir: str, with_model: bool = True) -> dict:
-    """scalers / indices / config (+ the Keras model) from a release or training dir."""
+class _OnnxModelRunner:
+    """Keras-compatible `.predict()` wrapper around an ONNX Runtime CPU session."""
+
+    def __init__(self, onnx_path: str):
+        import onnxruntime as ort
+        self.session = ort.InferenceSession(onnx_path, providers=['CPUExecutionProvider'])
+        self.input_names = [inp.name for inp in self.session.get_inputs()]
+        self.input_types = {inp.name: inp.type for inp in self.session.get_inputs()}
+        self.output_names = [out.name for out in self.session.get_outputs()]
+
+    def predict(self, inputs: dict, verbose: int = 0):
+        feed = {}
+        for name in self.input_names:
+            arr = np.asarray(inputs[name])
+            want_int = 'int' in self.input_types.get(name, '').lower()
+            feed[name] = arr.astype(np.int32 if want_int else np.float32, copy=False)
+        outs = self.session.run(self.output_names, feed)
+        if len(self.output_names) == 1:
+            return outs[0]
+        return dict(zip(self.output_names, outs))
+
+
+class _TorchModelRunner:
+    """Keras-compatible `.predict()` wrapper around a PyTorch `lstm_model.pt` checkpoint."""
+
+    def __init__(self, pt_path: str):
+        import torch_model
+        self._tm = torch_model
+        self.net = torch_model.load_checkpoint(pt_path, map_location='cpu')
+
+    def predict(self, inputs: dict, verbose: int = 0):
+        return self._tm.predict_numpy(self.net, inputs, device='cpu')
+
+
+def load_artifacts(model_dir: str, with_model: bool = True,
+                   backend: Optional[str] = None) -> dict:
+    """
+    scalers / indices / config (+ ONNX, PyTorch, or Keras model) from a
+    release or training dir.
+    """
     art = {}
     for name in JSON_ARTIFACTS:
         path = os.path.join(model_dir, f'{name}.json')
@@ -84,11 +122,34 @@ def load_artifacts(model_dir: str, with_model: bool = True) -> dict:
         with open(quality) as f:
             art['quality'] = json.load(f)
     if with_model:
-        import tensorflow as tf
-        import model as model_mod
-        art['model'] = tf.keras.models.load_model(
-            os.path.join(model_dir, 'lstm_model.h5'),
-            custom_objects=model_mod.CUSTOM_OBJECTS, compile=False)
+        onnx_path = os.path.join(model_dir, 'lstm_model.onnx')
+        pt_path = os.path.join(model_dir, 'lstm_model.pt')
+        h5_path = os.path.join(model_dir, 'lstm_model.h5')
+        req = (backend or os.getenv('OPENFLOW_INFERENCE_BACKEND', '') or 'auto').strip().lower()
+        prefer_torch_stack = (art['training_config'].get('backend') == 'torch') or not os.path.exists(h5_path)
+
+        loaded = False
+        if req == 'onnx' or (req == 'auto' and prefer_torch_stack and os.path.exists(onnx_path)):
+            try:
+                art['model'] = _OnnxModelRunner(onnx_path)
+                art['backend'] = 'onnx'
+                loaded = True
+            except ImportError:
+                if req == 'onnx':
+                    raise
+                logger.info("onnxruntime unavailable; falling back from %s", onnx_path)
+        if not loaded and (req == 'torch' or (req == 'auto' and prefer_torch_stack and os.path.exists(pt_path))):
+            art['model'] = _TorchModelRunner(pt_path)
+            art['backend'] = 'torch'
+            loaded = True
+        if not loaded:
+            if not os.path.exists(h5_path):
+                raise InferenceError(f"No model artifact found in {model_dir} (checked onnx, pt, h5)")
+            import tensorflow as tf
+            import model as model_mod
+            art['model'] = tf.keras.models.load_model(
+                h5_path, custom_objects=model_mod.CUSTOM_OBJECTS, compile=False)
+            art['backend'] = 'tensorflow'
     return art
 
 
@@ -236,13 +297,24 @@ def forecast_weather(lat: float, lon: float, tz: str, days: int = 16,
             get_hydro_forcing._resolve_watershed_coords(site_id, lat, lon)
             if (site_id and (want_band_energy or multicoord_int)) else None
         )
-        try:
-            om = get_forecast.get_open_meteo_extended_forecast(
-                lat, lon, days=days, temperature_unit='celsius', timezone=tz,
-                extra_coords=extra_coords, multicoord_intensity=multicoord_int)
-        except TypeError:
-            om = get_forecast.get_open_meteo_extended_forecast(
-                lat, lon, days=days, temperature_unit='celsius', timezone=tz)
+        use_multimodel = os.getenv('OPENFLOW_MULTIMODEL_FORECAST', '0').strip().lower() in ('1', 'true', 'yes')
+        om = None
+        if use_multimodel:
+            try:
+                om = get_forecast.get_open_meteo_multimodel_forecast(
+                    lat, lon, days=days, temperature_unit='celsius', timezone=tz,
+                    extra_coords=extra_coords, multicoord_intensity=multicoord_int)
+            except Exception as e:
+                logger.debug("Multi-NWP forecast fallback (%s)", e)
+                om = None
+        if om is None or om.empty:
+            try:
+                om = get_forecast.get_open_meteo_extended_forecast(
+                    lat, lon, days=days, temperature_unit='celsius', timezone=tz,
+                    extra_coords=extra_coords, multicoord_intensity=multicoord_int)
+            except TypeError:
+                om = get_forecast.get_open_meteo_extended_forecast(
+                    lat, lon, days=days, temperature_unit='celsius', timezone=tz)
         if om is None or om.empty:
             om = get_forecast.get_open_meteo_forecast(lat, lon, days=days, temperature_unit='celsius')
         if om is not None and not om.empty:
@@ -397,11 +469,14 @@ def prepare_inputs(site_id: str, art: dict, today=None, tz: Optional[str] = None
                            'ENERGY', 'HYDRO_FORCING', 'GRIDDED_SWE', 'GROUNDWATER', 'PRIOR')}
     saved_env['OPENFLOW_SEASONAL_SNOW_DENSITY'] = os.environ.get('OPENFLOW_SEASONAL_SNOW_DENSITY')
     saved_env['OPENFLOW_HYDRO_MULTICOORD'] = os.environ.get('OPENFLOW_HYDRO_MULTICOORD')
+    saved_env['OPENFLOW_MULTIMODEL_FORECAST'] = os.environ.get('OPENFLOW_MULTIMODEL_FORECAST')
     _mirror_disabled_sources(cfg_tc, scalers)
     if 'seasonal_snow_density' in cfg_tc:
         os.environ['OPENFLOW_SEASONAL_SNOW_DENSITY'] = '1' if cfg_tc['seasonal_snow_density'] else '0'
     if 'hydro_multicoord' in cfg_tc:
         os.environ['OPENFLOW_HYDRO_MULTICOORD'] = '1' if cfg_tc['hydro_multicoord'] else '0'
+    if 'multimodel_forecast' in cfg_tc:
+        os.environ['OPENFLOW_MULTIMODEL_FORECAST'] = '1' if cfg_tc['multimodel_forecast'] else '0'
     try:
         enc_days, dec_days = cfg_tc['encoder_days'], cfg_tc['decoder_days']
         reg = art['registry'].get(site_id)
@@ -616,6 +691,11 @@ def prepare_inputs(site_id: str, art: dict, today=None, tz: Optional[str] = None
                     if col in f.columns:
                         f[col] = normalize_data.cfs_to_specific(
                             pd.to_numeric(f[col], errors='coerce').to_numpy(dtype=float), area_km2)
+            if any(c in all_model_cols for c in windowing.PHYSICS_DISTILLED_FEATURES):
+                from data import hydro_state
+                phys_f = hydro_state.compute_physics_interactions(f, site_id=site_id)
+                for col in windowing.PHYSICS_DISTILLED_FEATURES:
+                    f[col] = phys_f[col].to_numpy(dtype=float)
             f = normalize_data.apply_scalers(f, scalers)
             # Any optional Phase 1-7 column absent from scalers stays neutral 0.0.
             for col in windowing.OPTIONAL_DATASET_FEATURES:
@@ -636,7 +716,7 @@ def prepare_inputs(site_id: str, art: dict, today=None, tz: Optional[str] = None
 
         enc_X = enc.reindex(columns=enc_cols, fill_value=0.0).to_numpy(dtype=float)
         dec_df = decf.reindex(columns=dec_cols, fill_value=0.0).copy()
-        for col in windowing.WINDOW_BUILT_DECODER_FEATURES:
+        for col in windowing.ALL_WINDOW_BUILT_DECODER_FEATURES:
             if col in dec_df.columns:
                 dec_df[col] = 0.0
         dec_X = dec_df.to_numpy(dtype=float)
@@ -716,6 +796,27 @@ def prepare_inputs(site_id: str, art: dict, today=None, tz: Optional[str] = None
                     dec_X[d_i, tstd_i] = s3
                     if ek_i is not None:
                         dec_X[d_i, ek_i] = 1.0
+        if use_real_fc_feats:
+            if 'precip_spread_intermodel' in dec_cols:
+                ip_col = ('precip_spread_intermodel' if 'precip_spread_intermodel' in wx.columns
+                          else ('precip_ens_std' if 'precip_ens_std' in wx.columns else None))
+                if ip_col is not None:
+                    pi = dec_cols.index('precip_spread_intermodel')
+                    for d_i in range(dec_days):
+                        val = wx[ip_col].iloc[d_i]
+                        if np.isfinite(val):
+                            s1, _, _ = windowing.scale_ensemble_spread(val, val, 0.0, scalers)
+                            dec_X[d_i, pi] = s1
+            if 'temp_spread_intermodel' in dec_cols:
+                it_col = ('temp_spread_intermodel' if 'temp_spread_intermodel' in wx.columns
+                          else ('temp_ens_std' if 'temp_ens_std' in wx.columns else None))
+                if it_col is not None:
+                    ti = dec_cols.index('temp_spread_intermodel')
+                    for d_i in range(dec_days):
+                        val = wx[it_col].iloc[d_i]
+                        if np.isfinite(val):
+                            _, _, s3 = windowing.scale_ensemble_spread(0.0, 0.0, val, scalers)
+                            dec_X[d_i, ti] = s3
 
         if use_real_fc_feats and 'forcing_is_forecast' in dec_cols:
             dec_X[:, dec_cols.index('forcing_is_forecast')] = 1.0

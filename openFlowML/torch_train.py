@@ -1,0 +1,789 @@
+"""
+PyTorch 2.x training pipeline for OpenFlow (Phase B, NVIDIA RTX 6000 Ada 48 GB).
+
+Runs with ZERO TensorFlow dependency using:
+  - Zero-copy `IndexedTorchDataset` over `windowing.IndexedWindowDataset`
+    (< 1.5 GB host RAM even for 150 sites x 25 years)
+  - Optional adaptive event-aware striding (`OPENFLOW_STEADY_STRIDE`) so steady
+    winter baseflow windows don't drown storm/snowmelt gradients
+  - CUDA 12.x TF32 + `bf16` AMP + optional `torch.compile` on RTX 6000 Ada
+  - Multi-seed ensemble averaging (`TorchEnsemble`) + 3-stage split-conformal
+    quantile calibration (`torch_model.calibrate_band`)
+  - Step-matched final refit across train + val + test
+  - Full artifact parity (`lstm_model.pt`, `training_config.json`,
+    `scalers.json`, `station_index.json`, `basin_index.json`,
+    `quality_report.json`/`.md`, plus ONNX & CoreML 8+ export via `export_torch.py`)
+"""
+
+import argparse
+import copy
+import json
+import logging
+import math
+import os
+import random
+import sys
+from datetime import datetime, timezone
+from typing import Dict, List, Optional, Sequence, Tuple
+
+import numpy as np
+import pandas as pd
+import torch
+from torch.utils.data import DataLoader, Dataset
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+
+import combine_data  # noqa: E402
+import config as openflow_config  # noqa: E402
+import evaluate  # noqa: E402
+import normalize_data  # noqa: E402
+import torch_model  # noqa: E402
+import windowing  # noqa: E402
+
+logger = logging.getLogger(__name__)
+if not logging.getLogger().hasHandlers():
+    logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
+
+openflow_config.apply_profile_defaults()
+
+ENCODER_DAYS = windowing.ENCODER_DAYS
+DECODER_DAYS = windowing.DECODER_DAYS
+DEFAULT_EPOCHS = 50
+DEFAULT_PATIENCE = 8
+DEFAULT_LR = 1e-3
+DEFAULT_HUBER_DELTA = 0.05
+DEFAULT_EVENT_WEIGHT = 4.0
+DEFAULT_LEAD_WEIGHT_POWER = 1.0
+DEFAULT_SEED = 20261103
+
+
+def _env_bool(name: str, default: bool = False) -> bool:
+    raw = os.getenv(name, '').strip()
+    if not raw:
+        return default
+    return raw.lower() in ('1', 'true', 'yes', 'on')
+
+
+def _env_int(name: str, default: int) -> int:
+    raw = os.getenv(name, '').strip()
+    return int(raw) if raw else int(default)
+
+
+def _env_float(name: str, default: float) -> float:
+    raw = os.getenv(name, '').strip()
+    return float(raw) if raw else float(default)
+
+
+def set_global_seed(seed: int) -> None:
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(seed)
+
+
+def configure_torch_compute(force_cpu: bool = False) -> dict:
+    """
+    Configure PyTorch for either NVIDIA RTX 6000 Ada (CUDA 12.x, TF32, bf16 AMP,
+    optional torch.compile) or modern multi-core CPU.
+    """
+    use_gpu = (not force_cpu) and _env_bool('OPENFLOW_USE_GPU', True) and torch.cuda.is_available()
+    device = torch.device('cuda' if use_gpu else 'cpu')
+
+    tf32 = False
+    use_bf16 = False
+    gpu_name = None
+    if use_gpu:
+        gpu_name = torch.cuda.get_device_name(0)
+        if _env_bool('OPENFLOW_TF32', True):
+            torch.backends.cuda.matmul.allow_tf32 = True
+            torch.backends.cudnn.allow_tf32 = True
+            try:
+                torch.set_float32_matmul_precision('high')
+            except Exception:
+                pass
+            tf32 = True
+        bf16_req = _env_bool('OPENFLOW_BF16', True)
+        if bf16_req and hasattr(torch.cuda, 'is_bf16_supported') and torch.cuda.is_bf16_supported():
+            use_bf16 = True
+
+    raw_bs = os.getenv('OPENFLOW_BATCH_SIZE', '').strip().lower()
+    if raw_bs and raw_bs != 'auto':
+        batch_size = max(1, int(raw_bs))
+    else:
+        batch_size = 512 if use_gpu else 64
+
+    compile_flag = _env_bool('OPENFLOW_TORCH_COMPILE', False) and use_gpu
+    return {
+        'backend': 'torch',
+        'torch_version': torch.__version__,
+        'device': str(device),
+        'gpu_name': gpu_name,
+        'tf32': tf32,
+        'bf16': use_bf16,
+        'torch_compile': compile_flag,
+        'batch_size': batch_size,
+    }
+
+
+# --------------------------------------------------------------------------
+# Pure-NumPy sample weights & adaptive event-aware striding
+# --------------------------------------------------------------------------
+
+def event_weights(persistence: np.ndarray, targets: np.ndarray,
+                  event_weight: float = DEFAULT_EVENT_WEIGHT) -> np.ndarray:
+    change = np.abs(targets - persistence[:, None, :]).mean(axis=(1, 2))
+    w = 1.0 + float(event_weight) * change
+    return (w / max(float(w.mean()), 1e-8)).astype('float32')
+
+
+def lead_weights(persistence: np.ndarray, targets: np.ndarray,
+                 power: float = DEFAULT_LEAD_WEIGHT_POWER) -> np.ndarray:
+    mae = np.abs(targets - persistence[:, None, :]).mean(axis=(0, 2))
+    w = (1.0 / np.maximum(mae, 1e-6)) ** float(power)
+    return (w / max(float(w.mean()), 1e-8)).astype('float32')
+
+
+def station_nse_weights(station_ids: np.ndarray, targets: np.ndarray, eps: float = 0.1) -> np.ndarray:
+    st = np.asarray(station_ids).reshape(-1)
+    y = np.asarray(targets, dtype='float64')
+    w = np.ones(len(st), dtype='float64')
+    eps_sq = float(eps) ** 2
+    for sid in np.unique(st):
+        m = st == sid
+        if m.any():
+            w[m] = 1.0 / (float(np.var(y[m])) + eps_sq)
+    return (w / max(float(w.mean()), 1e-8)).astype('float32')
+
+
+def compute_sample_weights(
+    persistence: np.ndarray,
+    station_ids: np.ndarray,
+    targets: np.ndarray,
+    *,
+    event_weight: float = DEFAULT_EVENT_WEIGHT,
+    lead_power: float = DEFAULT_LEAD_WEIGHT_POWER,
+    loss_type: str = 'huber',
+) -> np.ndarray:
+    """Combined `(N, H)` weights matching `train.sample_weights`."""
+    ew = event_weights(persistence, targets, event_weight=event_weight)
+    lw = lead_weights(persistence, targets, power=lead_power)
+    w = ew[:, None] * lw[None, :]
+    if (loss_type or '').strip().lower() == 'nse':
+        sw = station_nse_weights(station_ids, targets)
+        w = w * sw[:, None]
+    return (w / max(float(w.mean()), 1e-8)).astype('float32')
+
+
+def adaptive_event_indices(
+    dataset: windowing.IndexedWindowDataset,
+    steady_stride: int = 1,
+    change_threshold: float = 0.15,
+) -> np.ndarray:
+    """
+    Adaptive event-aware striding (Phase B / Section 4):
+      - Windows with significant flow change (`max |Y - persistence| >= change_threshold`)
+        are ALWAYS retained at stride = 1 so storms, rises, and snowmelt peaks are
+        never thinned.
+      - Steady baseflow windows below `change_threshold` are thinned by `steady_stride`
+        (e.g. stride = 3 drops ~67% of redundant steady winter baseflow overlap).
+    """
+    n = len(dataset)
+    if steady_stride <= 1 or n == 0:
+        return np.arange(n, dtype=np.int64)
+    tgt, pers = dataset.targets_and_persistence()
+    max_delta = np.max(np.abs(tgt - pers[:, None, :]), axis=(1, 2))
+    is_event = max_delta >= float(change_threshold)
+    stride_keep = (np.arange(n, dtype=np.int64) % int(steady_stride)) == 0
+    return np.flatnonzero(is_event | stride_keep).astype(np.int64)
+
+
+class IndexedTorchDataset(Dataset):
+    """
+    Zero-copy PyTorch `Dataset` backed by `windowing.IndexedWindowDataset`.
+    Materializes one window on the fly per `__getitem__`, keeping host RAM
+    at O(station tables) rather than O(N_windows * encoder_days * F).
+    """
+
+    def __init__(self, idx_ds: windowing.IndexedWindowDataset,
+                 sample_weights: Optional[np.ndarray] = None):
+        self.ds = idx_ds
+        self.weights = (None if sample_weights is None
+                        else np.asarray(sample_weights, dtype='float32'))
+
+    def __len__(self) -> int:
+        return len(self.ds)
+
+    def __getitem__(self, idx: int):
+        enc, dec, tgt, pers, si, bi, svec, seas, _ = self.ds._build_one(int(idx))
+        item = {
+            'encoder_input': torch.from_numpy(enc.astype('float32', copy=False)),
+            'decoder_input': torch.from_numpy(dec.astype('float32', copy=False)),
+            'persistence_input': torch.from_numpy(pers.astype('float32', copy=False)),
+            'station_input': torch.tensor(si, dtype=torch.int64),
+            'basin_input': torch.tensor(bi, dtype=torch.int64),
+        }
+        if svec is not None:
+            item['static_input'] = torch.from_numpy(svec.astype('float32', copy=False))
+        if seas is not None:
+            item['seasonal_input'] = torch.from_numpy(seas.astype('float32', copy=False))
+        y = torch.from_numpy(tgt.astype('float32', copy=False))
+        if self.weights is not None:
+            w = torch.from_numpy(self.weights[int(idx)])
+        else:
+            w = torch.ones((self.ds.decoder_days,), dtype=torch.float32)
+        return item, y, w
+
+
+def _train_fit_mask(raw_df: pd.DataFrame, val_frac: float = 0.15, test_frac: float = 0.15) -> np.ndarray:
+    """Boolean mask selecting strictly training-period rows for scaler fitting."""
+    dates = pd.to_datetime(raw_df['Date']).dt.normalize()
+    first, last = dates.min(), dates.max()
+    last_anchor = last - pd.Timedelta(days=ENCODER_DAYS + DECODER_DAYS - 1)
+    if last_anchor <= first:
+        return np.ones(len(raw_df), dtype=bool)
+    train_frac = 1.0 - val_frac - test_frac
+    train_anchor_end = first + pd.Timedelta(days=int((last_anchor - first).days * train_frac))
+    cutoff = train_anchor_end + pd.Timedelta(days=ENCODER_DAYS + DECODER_DAYS - 1)
+    return (dates <= cutoff).to_numpy()
+
+
+# --------------------------------------------------------------------------
+# Training Loop (Single Member, Multi-Seed Ensemble, Final Refit)
+# --------------------------------------------------------------------------
+
+def _run_epoch(
+    model: torch.nn.Module,
+    loader: DataLoader,
+    device: torch.device,
+    *,
+    optimizer: Optional[torch.optim.Optimizer] = None,
+    use_bf16: bool = False,
+    loss_type: str = 'huber',
+    huber_delta: float = DEFAULT_HUBER_DELTA,
+    underpredict_weight: float = 1.5,
+    quantiles: Sequence[float] = (),
+    clip_norm: float = 1.0,
+) -> float:
+    training = optimizer is not None
+    model.train(training)
+    total_loss = 0.0
+    total_n = 0
+    amp_enabled = bool(use_bf16 and device.type == 'cuda')
+    nse_weighted = (loss_type or '').strip().lower() == 'nse'
+
+    ctx = torch.enable_grad() if training else torch.no_grad()
+    with ctx:
+        for batch_x, batch_y, batch_w in loader:
+            bx = {k: v.to(device, non_blocking=True) for k, v in batch_x.items()}
+            by = batch_y.to(device, non_blocking=True)
+            bw = batch_w.to(device, non_blocking=True)
+            if training:
+                optimizer.zero_grad(set_to_none=True)
+            with torch.amp.autocast(device_type=device.type, dtype=torch.bfloat16, enabled=amp_enabled):
+                out = model(bx)
+                if isinstance(out, dict):
+                    p_loss = torch_model.compute_point_loss(
+                        by, out[torch_model.POINT_OUTPUT], sample_weights=bw,
+                        loss_type=loss_type, huber_delta=huber_delta,
+                        underpredict_weight=underpredict_weight,
+                        nse_per_station_weighted=nse_weighted,
+                    )
+                    q_loss = torch_model.compute_pinball_loss(
+                        by, out[torch_model.QUANTILE_OUTPUT], quantiles, sample_weights=bw,
+                    )
+                    loss = p_loss + q_loss
+                else:
+                    loss = torch_model.compute_point_loss(
+                        by, out, sample_weights=bw,
+                        loss_type=loss_type, huber_delta=huber_delta,
+                        underpredict_weight=underpredict_weight,
+                        nse_per_station_weighted=nse_weighted,
+                    )
+            if training:
+                loss.backward()
+                if clip_norm and clip_norm > 0.0:
+                    torch.nn.utils.clip_grad_norm_(model.parameters(), float(clip_norm))
+                optimizer.step()
+            bsz = int(by.shape[0])
+            total_loss += float(loss.detach().item()) * bsz
+            total_n += bsz
+    return total_loss / max(total_n, 1)
+
+
+def fit_member(
+    model_kwargs: dict,
+    train_ds: windowing.IndexedWindowDataset,
+    train_w: np.ndarray,
+    val_ds: Optional[windowing.IndexedWindowDataset] = None,
+    val_w: Optional[np.ndarray] = None,
+    *,
+    seed: int = DEFAULT_SEED,
+    epochs: int = DEFAULT_EPOCHS,
+    patience: int = DEFAULT_PATIENCE,
+    batch_size: int = 64,
+    learning_rate: float = DEFAULT_LR,
+    loss_type: str = 'huber',
+    huber_delta: float = DEFAULT_HUBER_DELTA,
+    underpredict_weight: float = 1.5,
+    compute_info: Optional[dict] = None,
+    num_workers: int = 0,
+    lr_schedule: Optional[List[float]] = None,
+) -> Tuple[torch_model.FlowSeq2SeqModel, dict]:
+    """Train one `FlowSeq2SeqModel` member with early stopping and LR scheduling."""
+    set_global_seed(seed)
+    cinfo = compute_info or configure_torch_compute()
+    device = torch.device(cinfo['device'])
+    use_bf16 = bool(cinfo.get('bf16', False))
+    pin_mem = (device.type == 'cuda')
+
+    net = torch_model.FlowSeq2SeqModel(**model_kwargs).to(device)
+    run_net: torch.nn.Module = net
+    if cinfo.get('torch_compile') and hasattr(torch, 'compile'):
+        try:
+            run_net = torch.compile(net)
+        except Exception as e:
+            logger.warning("torch.compile unavailable (%s); continuing eager", e)
+            run_net = net
+
+    g = torch.Generator()
+    g.manual_seed(int(seed))
+    tr_loader = DataLoader(
+        IndexedTorchDataset(train_ds, train_w),
+        batch_size=int(batch_size), shuffle=True,
+        num_workers=int(num_workers), pin_memory=pin_mem, generator=g,
+    )
+    va_loader = (
+        DataLoader(
+            IndexedTorchDataset(val_ds, val_w),
+            batch_size=max(int(batch_size), 256), shuffle=False,
+            num_workers=int(num_workers), pin_memory=pin_mem,
+        )
+        if val_ds is not None and len(val_ds) > 0 else None
+    )
+
+    optimizer = torch.optim.AdamW(net.parameters(), lr=float(learning_rate), weight_decay=1e-4)
+    scheduler = (
+        torch.optim.lr_scheduler.ReduceLROnPlateau(
+            optimizer, mode='min', factor=0.5, patience=3, min_lr=1e-5)
+        if (va_loader is not None and lr_schedule is None) else None
+    )
+
+    quantiles = model_kwargs.get('quantiles') or ()
+    hist: Dict[str, List[float]] = {'loss': [], 'val_loss': [], 'lr': []}
+    best_val = math.inf
+    best_state = None
+    best_epoch = 0
+    bad_epochs = 0
+
+    n_epochs = len(lr_schedule) if lr_schedule is not None else int(epochs)
+    for ep in range(n_epochs):
+        if lr_schedule is not None:
+            for pg in optimizer.param_groups:
+                pg['lr'] = float(lr_schedule[ep])
+        cur_lr = float(optimizer.param_groups[0]['lr'])
+        hist['lr'].append(cur_lr)
+        tr_loss = _run_epoch(
+            run_net, tr_loader, device, optimizer=optimizer, use_bf16=use_bf16,
+            loss_type=loss_type, huber_delta=huber_delta,
+            underpredict_weight=underpredict_weight, quantiles=quantiles,
+        )
+        hist['loss'].append(tr_loss)
+
+        if va_loader is not None:
+            va_loss = _run_epoch(
+                run_net, va_loader, device, optimizer=None, use_bf16=use_bf16,
+                loss_type=loss_type, huber_delta=huber_delta,
+                underpredict_weight=underpredict_weight, quantiles=quantiles,
+            )
+            hist['val_loss'].append(va_loss)
+            if scheduler is not None:
+                scheduler.step(va_loss)
+            if va_loss < best_val - 1e-6:
+                best_val = va_loss
+                best_epoch = ep + 1
+                best_state = copy.deepcopy({k: v.detach().cpu() for k, v in net.state_dict().items()})
+                bad_epochs = 0
+            else:
+                bad_epochs += 1
+                if patience and bad_epochs >= int(patience):
+                    break
+
+    if best_state is not None:
+        net.load_state_dict(best_state)
+        hist['best_epoch'] = best_epoch
+        hist['best_val_loss'] = best_val
+    else:
+        hist['best_epoch'] = n_epochs
+    net.eval()
+    return net, hist
+
+
+def fit_members(
+    model_kwargs: dict,
+    train_ds: windowing.IndexedWindowDataset,
+    train_w: np.ndarray,
+    val_ds: Optional[windowing.IndexedWindowDataset],
+    val_w: Optional[np.ndarray],
+    *,
+    size: int = 3,
+    seed: int = DEFAULT_SEED,
+    epochs: int = DEFAULT_EPOCHS,
+    patience: int = DEFAULT_PATIENCE,
+    batch_size: int = 64,
+    learning_rate: float = DEFAULT_LR,
+    loss_type: str = 'huber',
+    huber_delta: float = DEFAULT_HUBER_DELTA,
+    underpredict_weight: float = 1.5,
+    compute_info: Optional[dict] = None,
+    num_workers: int = 0,
+    lr_schedules: Optional[List[List[float]]] = None,
+) -> Tuple[List[torch_model.FlowSeq2SeqModel], List[dict]]:
+    members = []
+    histories = []
+    for i in range(int(size)):
+        sched = lr_schedules[i] if lr_schedules is not None else None
+        net, h = fit_member(
+            model_kwargs, train_ds, train_w, val_ds=val_ds, val_w=val_w,
+            seed=int(seed) + i, epochs=epochs, patience=patience,
+            batch_size=batch_size, learning_rate=learning_rate,
+            loss_type=loss_type, huber_delta=huber_delta,
+            underpredict_weight=underpredict_weight,
+            compute_info=compute_info, num_workers=num_workers,
+            lr_schedule=sched,
+        )
+        members.append(net)
+        histories.append(h)
+    return members, histories
+
+
+def train_pipeline(
+    data: pd.DataFrame,
+    scalers: dict,
+    station_index: dict,
+    basin_index: dict,
+    *,
+    base_path: str,
+    station_attrs: Optional[dict] = None,
+    station_areas_km2: Optional[dict] = None,
+    forecast_table: Optional[pd.DataFrame] = None,
+    feature_set: str = 'full',
+    disabled_sources: Sequence[str] = (),
+    prune_dead_features: bool = True,
+    use_static_attributes: bool = True,
+    use_seasonal_encoder: bool = False,
+    lstm_units: int = 64,
+    seasonal_units: int = 32,
+    station_dropout: float = 0.1,
+    forget_gate_bias: float = 3.0,
+    loss_type: str = 'huber',
+    huber_delta: float = DEFAULT_HUBER_DELTA,
+    underpredict_weight: float = 1.5,
+    quantiles: Sequence[float] = torch_model.DEFAULT_QUANTILES,
+    ensemble_size: int = 3,
+    epochs: int = DEFAULT_EPOCHS,
+    patience: int = DEFAULT_PATIENCE,
+    batch_size: Optional[int] = None,
+    learning_rate: float = DEFAULT_LR,
+    steady_stride: int = 1,
+    final_refit: bool = True,
+    seed: int = DEFAULT_SEED,
+    force_cpu: bool = False,
+    export_artifacts: bool = False,
+) -> dict:
+    """
+    End-to-end PyTorch 2.x training, held-out evaluation, conformal band
+    calibration, step-matched final refit, and artifact persistence.
+    """
+    from data import build_station_attributes as bsa
+
+    cinfo = configure_torch_compute(force_cpu=force_cpu)
+    bs = int(batch_size or cinfo['batch_size'])
+    attrs = station_attrs if station_attrs is not None else bsa.load_station_attributes()
+    all_sites = sorted(data['site_id'].dropna().unique())
+
+    enc_feats, dec_feats, seas_feats = windowing.resolve_feature_set(
+        feature_set=feature_set,
+        use_seasonal_encoder=use_seasonal_encoder,
+    )
+    has_real_fc = bool(forecast_table is not None and not forecast_table.empty)
+    pruned = []
+    if prune_dead_features:
+        enc_feats, dec_feats, pruned = windowing.prune_dead_features(
+            enc_feats, dec_feats, scalers=scalers,
+            disabled_sources=disabled_sources,
+            real_forecast_training=has_real_fc,
+        )
+
+    use_static = bool(use_static_attributes and any(isinstance(attrs.get(s), dict) for s in all_sites))
+    static_feature_names = list(bsa.STATIC_FEATURE_NAMES) if use_static else []
+    static_scalers = None
+    static_vectors = None
+    if use_static:
+        static_scalers = bsa.fit_static_scalers(attrs, all_sites, static_feature_names)
+        static_vectors = bsa.build_static_vectors(all_sites, attrs, static_scalers, static_feature_names)
+
+    idx_all = windowing.build_indexed_windows(
+        data, ENCODER_DAYS, DECODER_DAYS, scalers=scalers,
+        forecast_table=forecast_table, static_vectors=static_vectors,
+        encoder_features=enc_feats, decoder_features=dec_feats,
+        seasonal_features=seas_feats,
+        seasonal_steps=windowing.SEASONAL_STEPS,
+        seasonal_block_days=windowing.SEASONAL_BLOCK_DAYS,
+    )
+    if len(idx_all) == 0:
+        raise ValueError("No usable training windows were produced from the dataset")
+
+    tr_ds_raw, va_ds, te_ds = idx_all.chronological_split(
+        val_frac=0.15, test_frac=0.15, embargo_days=DECODER_DAYS)
+    if len(tr_ds_raw) == 0 or len(va_ds) == 0:
+        raise ValueError("Chronological split left train or val empty")
+
+    # Adaptive event-aware striding on training split only (val & test stay stride=1)
+    tr_keep = adaptive_event_indices(tr_ds_raw, steady_stride=steady_stride)
+    tr_ds = tr_ds_raw.subset(tr_keep)
+
+    tr_y, tr_p = tr_ds.targets_and_persistence()
+    va_y, va_p = va_ds.targets_and_persistence()
+    tr_w = compute_sample_weights(tr_p, tr_ds.station_indices(), tr_y, loss_type=loss_type)
+    va_w = compute_sample_weights(va_p, va_ds.station_indices(), va_y, loss_type=loss_type)
+
+    up_idx = dec_feats.index('upstream_change') if 'upstream_change' in dec_feats else None
+    num_stations = max(len(station_index), int(data['station_idx'].max())) if 'station_idx' in data else len(station_index)
+    num_basins = max(len(basin_index), int(data['basin_idx'].max())) if 'basin_idx' in data else len(basin_index)
+
+    model_kwargs = {
+        'num_stations': num_stations,
+        'num_basins': num_basins,
+        'encoder_features': len(enc_feats),
+        'decoder_features': len(dec_feats),
+        'target_features': len(windowing.TARGET_FEATURES),
+        'encoder_days': ENCODER_DAYS,
+        'decoder_days': DECODER_DAYS,
+        'lstm_units': int(lstm_units),
+        'station_dropout': float(station_dropout),
+        'basin_dropout': float(station_dropout),
+        'upstream_change_index': up_idx,
+        'quantiles': tuple(quantiles or ()),
+        'static_features': len(static_feature_names),
+        'seasonal_steps': windowing.SEASONAL_STEPS if seas_feats else 0,
+        'seasonal_features': len(seas_feats) if seas_feats else 0,
+        'seasonal_units': int(seasonal_units),
+        'forget_gate_bias': float(forget_gate_bias),
+    }
+
+    members, histories = fit_members(
+        model_kwargs, tr_ds, tr_w, va_ds, va_w,
+        size=ensemble_size, seed=seed, epochs=epochs, patience=patience,
+        batch_size=bs, learning_rate=learning_rate,
+        loss_type=loss_type, huber_delta=huber_delta,
+        underpredict_weight=underpredict_weight, compute_info=cinfo,
+    )
+    eval_net: torch.nn.Module = torch_model.TorchEnsemble(members) if len(members) > 1 else members[0]
+    if quantiles:
+        torch_model.calibrate_band(eval_net, va_ds, va_y, quantiles, device=cinfo['device'])
+
+    quality_report = None
+    if len(te_ds) > 0:
+        pred = torch_model.predict_numpy(eval_net, te_ds, batch_size=max(bs, 256), device=cinfo['device'])
+        point = pred[torch_model.POINT_OUTPUT] if isinstance(pred, dict) else pred
+        band = pred.get(torch_model.QUANTILE_OUTPUT) if isinstance(pred, dict) else None
+        fc = evaluate.forecasts(
+            te_ds.to_samples(), point, scalers, band=band, quantiles=quantiles,
+            station_areas_km2=station_areas_km2,
+            encoder_features=enc_feats, decoder_features=dec_feats,
+        )
+        quality_report = evaluate.build_report(fc)
+
+    final_net = eval_net
+    if final_refit:
+        all_keep = adaptive_event_indices(idx_all, steady_stride=steady_stride)
+        all_ds = idx_all.subset(all_keep)
+        all_y, all_p = all_ds.targets_and_persistence()
+        all_w = compute_sample_weights(all_p, all_ds.station_indices(), all_y, loss_type=loss_type)
+        # Step-matched epoch scaling (B18): keep total optimizer steps equivalent to train split
+        scale_ratio = float(len(tr_ds)) / float(max(len(all_ds), 1))
+        schedules = []
+        for h in histories:
+            ep_best = max(1, int(h.get('best_epoch', len(h['lr']))))
+            lrs = h['lr'][:ep_best]
+            target_ep = max(1, int(round(ep_best * scale_ratio)))
+            if target_ep < len(lrs):
+                idxs = np.linspace(0, len(lrs) - 1, target_ep).round().astype(int)
+                lrs = [lrs[j] for j in idxs]
+            schedules.append(lrs)
+        refit_members, _ = fit_members(
+            model_kwargs, all_ds, all_w, None, None,
+            size=ensemble_size, seed=seed, batch_size=bs,
+            loss_type=loss_type, huber_delta=huber_delta,
+            underpredict_weight=underpredict_weight, compute_info=cinfo,
+            lr_schedules=schedules,
+        )
+        final_net = torch_model.TorchEnsemble(refit_members) if len(refit_members) > 1 else refit_members[0]
+        if quantiles:
+            # Copy conformal calibration scales learned on held-out val split
+            eval_bm = torch_model.band_modules(eval_net)[0]
+            torch_model.set_band_scale(final_net, eval_bm.gap_scale.detach().cpu().numpy())
+            torch_model.set_band_station_scale(final_net, eval_bm.station_scale.weight.detach().cpu().numpy())
+            torch_model.set_rise_upper_scale(final_net, eval_bm.rise_upper_scale.detach().cpu().numpy())
+
+    os.makedirs(base_path, exist_ok=True)
+    pt_path = os.path.join(base_path, 'lstm_model.pt')
+    torch_model.save_checkpoint(final_net, pt_path, extra_meta={'compute': cinfo})
+
+    training_config = {
+        'backend': 'torch',
+        'torch_version': torch.__version__,
+        'feature_set': feature_set,
+        'encoder_days': ENCODER_DAYS,
+        'decoder_days': DECODER_DAYS,
+        'encoder_features': enc_feats,
+        'decoder_features': dec_feats,
+        'window_built_decoder_features': [
+            c for c in windowing.ALL_WINDOW_BUILT_DECODER_FEATURES if c in dec_feats
+        ],
+        'target_features': list(windowing.TARGET_FEATURES),
+        'static_features': static_feature_names,
+        'static_scalers': static_scalers,
+        'seasonal_features': list(seas_feats) if seas_feats else [],
+        'seasonal_steps': windowing.SEASONAL_STEPS if seas_feats else 0,
+        'seasonal_block_days': windowing.SEASONAL_BLOCK_DAYS if seas_feats else 0,
+        'quantiles': [float(q) for q in (quantiles or ())],
+        'lstm_units': int(lstm_units),
+        'ensemble_size': int(ensemble_size),
+        'flow_units': 'mm_day' if station_areas_km2 else 'cfs',
+        'station_areas_km2': station_areas_km2,
+        'disabled_sources': list(disabled_sources),
+        'pruned_features': pruned,
+        'real_forecast_training': has_real_fc,
+        'seasonal_snow_density': _env_bool('OPENFLOW_SEASONAL_SNOW_DENSITY', True),
+        'hydro_multicoord': _env_bool('OPENFLOW_HYDRO_MULTICOORD', True),
+        'multimodel_forecast': _env_bool('OPENFLOW_MULTIMODEL_FORECAST', False),
+        'upstream_change_mode': 'mass_balance_hold',
+        'steady_stride': int(steady_stride),
+        'trained_at': datetime.now(timezone.utc).isoformat(),
+    }
+    with open(os.path.join(base_path, 'training_config.json'), 'w') as f:
+        json.dump(training_config, f, indent=2)
+    with open(os.path.join(base_path, 'scalers.json'), 'w') as f:
+        json.dump(scalers, f, indent=2)
+    with open(os.path.join(base_path, 'station_index.json'), 'w') as f:
+        json.dump(station_index, f, indent=2)
+    with open(os.path.join(base_path, 'basin_index.json'), 'w') as f:
+        json.dump(basin_index, f, indent=2)
+
+    if quality_report is not None:
+        with open(os.path.join(base_path, 'quality_report.json'), 'w') as f:
+            json.dump(quality_report, f, indent=2)
+        try:
+            with open(os.path.join(base_path, 'quality_report.md'), 'w') as f:
+                f.write(evaluate.to_markdown(quality_report))
+        except Exception:
+            pass
+
+    exported = None
+    if export_artifacts:
+        import export_torch
+        exported = export_torch.export_all(base_path)
+
+    return {
+        'model_path': pt_path,
+        'training_config': training_config,
+        'quality_report': quality_report,
+        'compute': cinfo,
+        'exported': exported,
+    }
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description='Train OpenFlow Seq2Seq model with PyTorch 2.x (RTX 6000 Ada)')
+    parser.add_argument('--base-path', default=combine_data.get_base_path())
+    parser.add_argument('--feature-set', default=os.getenv('OPENFLOW_FEATURE_SET', 'full'))
+    parser.add_argument('--epochs', type=int, default=_env_int('OPENFLOW_EPOCHS', DEFAULT_EPOCHS))
+    parser.add_argument('--steady-stride', type=int, default=_env_int('OPENFLOW_STEADY_STRIDE', 1))
+    parser.add_argument('--export', action='store_true', help='Run ONNX + CoreML 8+ export after saving')
+    parser.add_argument('--cpu', action='store_true', help='Force CPU training')
+    args = parser.parse_args(argv)
+
+    base_path = os.path.abspath(args.base_path)
+    from data import build_station_attributes as bsa
+    station_attrs = bsa.load_station_attributes()
+
+    cached = os.path.join(base_path, 'openFlowML', 'combined_data_all_sites.csv')
+    if _env_bool('OPENFLOW_REUSE_COMBINED', False) and os.path.exists(cached):
+        raw = pd.read_csv(cached)
+    else:
+        os.environ['OPENFLOW_SKIP_COMBINE_NORMALIZE'] = '1'
+        raw = combine_data.main()
+
+    station_areas_km2 = None
+    if _env_bool('OPENFLOW_SPECIFIC_DISCHARGE', True) and 'site_id' in raw.columns:
+        sites = sorted(raw['site_id'].dropna().unique())
+        areas = bsa.station_areas_map(sites, station_attrs)
+        if len(areas) == len(sites) and areas:
+            station_areas_km2 = areas
+
+    data = normalize_data.normalize_data(
+        raw, artifacts_dir=base_path, fit_mask=_train_fit_mask(raw),
+        station_areas_km2=station_areas_km2,
+    )
+    with open(os.path.join(base_path, 'scalers.json')) as f:
+        scalers = json.load(f)
+    with open(os.path.join(base_path, 'station_index.json')) as f:
+        station_index = json.load(f)
+    with open(os.path.join(base_path, 'basin_index.json')) as f:
+        basin_index = json.load(f)
+
+    forecast_table = None
+    if _env_bool('OPENFLOW_TRAIN_REAL_FORECASTS', True):
+        fc_dir = os.getenv('OPENFLOW_REFORECAST_DIR', '').strip() or combine_data._resolve_cache_dir()
+        if fc_dir:
+            try:
+                from data import get_gefs_reforecast
+                ft = get_gefs_reforecast.load_reforecast_table(fc_dir)
+                if ft is not None and not ft.empty:
+                    forecast_table = ft
+            except Exception as e:
+                logger.warning("Reforecast table skipped: %s", e)
+
+    disabled = sorted(
+        name for name in ('SMAP', 'DROUGHT', 'RESERVOIR', 'UPSTREAM', 'BASIN_PRECIP',
+                          'ENERGY', 'HYDRO_FORCING', 'GRIDDED_SWE', 'GROUNDWATER', 'PRIOR')
+        if _env_bool(f'OPENFLOW_DISABLE_{name}', False)
+    )
+    quantiles = (torch_model.DEFAULT_QUANTILES if _env_bool('OPENFLOW_BAND', True) else ())
+
+    res = train_pipeline(
+        data, scalers, station_index, basin_index,
+        base_path=base_path,
+        station_attrs=station_attrs,
+        station_areas_km2=station_areas_km2,
+        forecast_table=forecast_table,
+        feature_set=args.feature_set,
+        disabled_sources=disabled,
+        prune_dead_features=_env_bool('OPENFLOW_PRUNE_DEAD_FEATURES', True),
+        use_static_attributes=_env_bool('OPENFLOW_STATIC_ATTRIBUTES', True),
+        use_seasonal_encoder=_env_bool('OPENFLOW_SEASONAL_ENCODER', False),
+        lstm_units=_env_int('OPENFLOW_LSTM_UNITS', 64),
+        seasonal_units=_env_int('OPENFLOW_SEASONAL_UNITS', 32),
+        station_dropout=_env_float('OPENFLOW_STATION_DROPOUT', 0.1),
+        forget_gate_bias=_env_float('OPENFLOW_FORGET_GATE_BIAS', 3.0),
+        loss_type=os.getenv('OPENFLOW_LOSS', 'huber'),
+        underpredict_weight=_env_float('OPENFLOW_UNDERPREDICT_WEIGHT', 1.5),
+        quantiles=quantiles,
+        ensemble_size=_env_int('OPENFLOW_ENSEMBLE_SIZE', 3),
+        epochs=args.epochs,
+        learning_rate=_env_float('OPENFLOW_LEARNING_RATE', DEFAULT_LR),
+        steady_stride=args.steady_stride,
+        final_refit=_env_bool('OPENFLOW_FINAL_REFIT', True),
+        force_cpu=args.cpu,
+        export_artifacts=args.export,
+    )
+    logger.info("PyTorch training complete: %s", res['model_path'])
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

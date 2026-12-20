@@ -1,0 +1,34 @@
+# OpenFlow Phase B — PyTorch 2.x (RTX 6000 Ada 48 GB / CUDA 12.x) + CoreML 8+ + ONNX Runtime
+#
+# Install on NVIDIA RTX 6000 Ada (Linux, CUDA 12.4):
+#   pip install --index-url https://download.pytorch.org/whl/cu124 torch>=2.4
+#   pip install -r openFlowML/requirements-torch.txt
+#
+# Install on CPU-only dev/CI host:
+#   pip install --index-url https://download.pytorch.org/whl/cpu torch>=2.4
+#   pip install -r openFlowML/requirements-torch.txt
+
+torch>=2.4.0
+onnx>=1.16.0
+onnxruntime>=1.18.0
+coremltools>=8.0
+
+# Core scientific & data pipeline stack
+numpy>=1.26.0,<2.3
+pandas>=2.1.0
+scikit-learn>=1.4.0
+scipy>=1.11.0
+matplotlib>=3.8.0
+pyarrow>=14.0.0
+requests>=2.31.0
+pyyaml>=6.0
+
+# Optional remote archive / geospatial extras
+earthaccess>=0.9.0
+h5py>=3.10.0
+shapely>=2.0.0
+xarray>=2024.1.0
+zarr>=2.16.0,<3
+s3fs>=2024.2.0
+fsspec>=2024.2.0
+omfiles>=0.5.0
