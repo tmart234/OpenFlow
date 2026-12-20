@@ -1,6 +1,7 @@
 import argparse
 import logging
 from datetime import datetime
+from typing import Optional
 
 import pandas as pd
 
@@ -207,6 +208,181 @@ def get_open_meteo_extended_forecast(lat, lon, days=DEFAULT_HORIZON_DAYS,
         return _parse_extended_item(items[0])
 
     by_coord = {c: _parse_extended_item(it) for c, it in zip(all_coords, items)}
+    out = by_coord.get(gauge_key)
+    if out is None or out.empty:
+        return pd.DataFrame()
+    out = out.copy()
+    band_frames = [by_coord[c] for c in band_keys if c in by_coord and not by_coord[c].empty]
+    if band_frames:
+        band_df = pd.concat(band_frames, ignore_index=True)
+        e_map = band_df.groupby('Date', as_index=False)[['srad', 'pet', 'vpd']].mean().set_index('Date')
+        for col in ('srad', 'pet', 'vpd'):
+            mapped = out['Date'].map(e_map[col])
+            out[col] = mapped.where(mapped.notna(), out[col])
+        if multicoord_intensity:
+            i_map = band_df.groupby('Date', as_index=False).agg(
+                precip_max1h=('precip_max1h', 'max'),
+                precip_max3h=('precip_max3h', 'max'),
+                precip_wet_hours=('precip_wet_hours', 'mean'),
+            ).set_index('Date')
+            for col in ('precip_max1h', 'precip_max3h', 'precip_wet_hours'):
+                mapped = out['Date'].map(i_map[col])
+                out[col] = mapped.where(mapped.notna(), out[col])
+    return out
+
+
+MULTIMODEL_NWP_MODELS = ('ecmwf_ifs025', 'gfs_seamless', 'icon_seamless')
+
+
+def _extract_model_subitem(item: dict, model_name: str) -> Optional[dict]:
+    """Extract a single NWP model's suffixed daily/hourly series from a multi-model Open-Meteo item."""
+    suffix = f'_{model_name}'
+    daily_in = (item or {}).get('daily') or {}
+    hourly_in = (item or {}).get('hourly') or {}
+    d_out = {'time': daily_in.get('time') or []}
+    found = False
+    for k, v in daily_in.items():
+        if k.endswith(suffix):
+            d_out[k[:-len(suffix)]] = v
+            found = True
+    h_out = {}
+    found_h = False
+    for k, v in hourly_in.items():
+        if k.endswith(suffix):
+            h_out[k[:-len(suffix)]] = v
+            found_h = True
+    if found_h:
+        h_out['time'] = hourly_in.get('time') or []
+        found = True
+    if not found:
+        return None
+    return {'daily': d_out, 'hourly': h_out}
+
+
+def _parse_multimodel_item(item: dict,
+                           models=MULTIMODEL_NWP_MODELS,
+                           temperature_unit: str = 'celsius') -> pd.DataFrame:
+    """
+    Parse one multi-model Open-Meteo payload item (`ecmwf_ifs025`, `gfs_seamless`,
+    `icon_seamless`), blending available models via nanmean and computing
+    inter-model spread (`precip_spread_intermodel` mm, `temp_spread_intermodel`
+    in tenths of deg C when celsius) across the same forecast run.
+    """
+    import numpy as np
+
+    per_model = []
+    for m in models:
+        sub = _extract_model_subitem(item, m)
+        if sub is not None:
+            parsed = _parse_extended_item(sub)
+            if not parsed.empty:
+                per_model.append(parsed)
+    if not per_model:
+        # Single-model unsuffixed fallback
+        base = _parse_extended_item(item)
+        if base.empty:
+            return base
+        base = base.copy()
+        base['precip_spread_intermodel'] = 0.0
+        base['temp_spread_intermodel'] = 0.0
+        return base
+
+    dates = per_model[0]['Date'].tolist()
+    n = len(dates)
+    aligned = [df.set_index('Date').reindex(dates) for df in per_model]
+    cols = ('TMIN', 'TMAX', 'precipitation', 'srad', 'pet', 'vpd',
+            'precip_max1h', 'precip_max3h', 'precip_wet_hours')
+    out_data = {'Date': dates}
+    for col in cols:
+        stack = np.vstack([
+            pd.to_numeric(df[col], errors='coerce').to_numpy(dtype=float)
+            if col in df.columns else np.full(n, np.nan, dtype=float)
+            for df in aligned
+        ])
+        with np.errstate(all='ignore'):
+            out_data[col] = np.nanmean(stack, axis=0)
+
+    p_stack = np.vstack([
+        pd.to_numeric(df['precipitation'], errors='coerce').to_numpy(dtype=float)
+        for df in aligned
+    ])
+    t_stack = np.vstack([
+        pd.to_numeric(df['TMAX'], errors='coerce').to_numpy(dtype=float)
+        for df in aligned
+    ])
+    t_mult = 10.0 if str(temperature_unit).lower() == 'celsius' else 1.0
+    p_std = np.zeros(n, dtype=float)
+    p_p90 = np.zeros(n, dtype=float)
+    t_std = np.zeros(n, dtype=float)
+    for i in range(n):
+        pv = p_stack[:, i]
+        pv = pv[np.isfinite(pv)]
+        if len(pv) > 1:
+            p_std[i] = float(np.std(pv))
+        if len(pv):
+            p_p90[i] = float(np.percentile(pv, 90))
+        tv = t_stack[:, i]
+        tv = tv[np.isfinite(tv)]
+        if len(tv) > 1:
+            t_std[i] = float(np.std(tv)) * t_mult
+    out_data['precip_spread_intermodel'] = p_std
+    out_data['temp_spread_intermodel'] = t_std
+    out_data['precip_ens_std'] = p_std
+    out_data['precip_ens_p90'] = p_p90
+    out_data['temp_ens_std'] = t_std
+    return pd.DataFrame(out_data)
+
+
+def get_open_meteo_multimodel_forecast(lat, lon, days=DEFAULT_HORIZON_DAYS,
+                                       temperature_unit='celsius',
+                                       timezone='America/Denver',
+                                       extra_coords=None,
+                                       multicoord_intensity: bool = True,
+                                       models=MULTIMODEL_NWP_MODELS) -> pd.DataFrame:
+    """
+    Single-call 14-day Multi-NWP (ECMWF IFS + NOAA GFS + DWD ICON) forecast
+    returning blended weather, energy, hourly intensity, and inter-model spread.
+    Supports batched watershed `extra_coords` in the exact same single request.
+    """
+    if days < 1 or days > MAX_HORIZON_DAYS:
+        raise ValueError(f"days must be in 1..{MAX_HORIZON_DAYS}")
+    gauge_key = (round(float(lat), 4), round(float(lon), 4))
+    all_coords = [gauge_key]
+    band_keys = []
+    if extra_coords:
+        band_keys = list(dict.fromkeys((round(float(a), 4), round(float(b), 4)) for a, b in extra_coords))
+        all_coords = list(dict.fromkeys([gauge_key, *band_keys]))
+    lats_param = ','.join(f"{a:.4f}" for a, _ in all_coords) if len(all_coords) > 1 else lat
+    lons_param = ','.join(f"{b:.4f}" for _, b in all_coords) if len(all_coords) > 1 else lon
+    params = {
+        "latitude": lats_param,
+        "longitude": lons_param,
+        "daily": ("temperature_2m_max,temperature_2m_min,precipitation_sum,"
+                  "shortwave_radiation_sum,et0_fao_evapotranspiration"),
+        "hourly": "precipitation,vapour_pressure_deficit",
+        "models": ','.join(models),
+        "forecast_days": days,
+        "temperature_unit": temperature_unit,
+        "timezone": timezone,
+    }
+    response = data_utils.request_with_retry(OPEN_METEO_URL, params=params)
+    if response is None:
+        return pd.DataFrame()
+    try:
+        payload = response.json()
+    except ValueError:
+        logger.error("Open-Meteo multi-model forecast returned non-JSON")
+        return pd.DataFrame()
+    items = payload if isinstance(payload, list) else [payload]
+    if not items:
+        return pd.DataFrame()
+    if len(all_coords) <= 1 or len(items) != len(all_coords):
+        return _parse_multimodel_item(items[0], models=models, temperature_unit=temperature_unit)
+
+    by_coord = {
+        c: _parse_multimodel_item(it, models=models, temperature_unit=temperature_unit)
+        for c, it in zip(all_coords, items)
+    }
     out = by_coord.get(gauge_key)
     if out is None or out.empty:
         return pd.DataFrame()

@@ -368,6 +368,9 @@ def merge_dataframes(noaa_data, flow_data, site_id, start_date, end_date,
         hs_df = hydro_state.compute_hydro_state(combined, site_id=site_id)
         for col in hydro_state.HYDRO_STATE_FEATURES:
             combined[col] = hs_df[col].to_numpy(dtype='float64')
+        phys_df = hydro_state.compute_physics_interactions(combined, site_id=site_id)
+        for col in hydro_state.PHYSICS_DISTILLED_FEATURES:
+            combined[col] = phys_df[col].to_numpy(dtype='float64')
 
         combined['site_id'] = site_id
         # Basin identity (HUC8) is constant per station and is what the Phase 3

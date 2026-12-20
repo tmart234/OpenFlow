@@ -38,6 +38,9 @@ BOOL_KEYS = frozenset({
     'disable_groundwater',
     'disable_prior',
     'disable_smap',
+    'bf16',
+    'torch_compile',
+    'multimodel_forecast',
 })
 
 INT_KEYS = frozenset({
@@ -46,6 +49,7 @@ INT_KEYS = frozenset({
     'ensemble_size',
     'seasonal_units',
     'smap_cache_max_mb',
+    'steady_stride',
 })
 
 FLOAT_KEYS = frozenset({
@@ -131,8 +135,10 @@ def profile_to_env(profile: Dict[str, Any]) -> Dict[str, str]:
     """Convert a resolved profile dict into `OPENFLOW_*` environment variables."""
     b = lambda k, default=False: '1' if _parse_bool(profile.get(k, default)) else '0'
     disable_flag = lambda k: '1' if _parse_bool(profile.get(k, False)) else ''
-    return {
+    env = {
         'OPENFLOW_PROFILE': str(profile.get('profile', '')),
+        'OPENFLOW_BACKEND': str(profile.get('backend', 'tensorflow')),
+        'OPENFLOW_FEATURE_SET': str(profile.get('feature_set', 'full')),
         'OPENFLOW_SITE_IDS_FILE': str(profile.get('site_ids_file', '.github/site_ids_cpu.txt')),
         'OPENFLOW_TRAINING_YEARS': str(profile.get('training_years', 15)),
         'OPENFLOW_REFORECAST_START': str(profile.get('reforecast_start', '2024-01-01')),
@@ -155,7 +161,12 @@ def profile_to_env(profile: Dict[str, Any]) -> Dict[str, str]:
         'OPENFLOW_DISABLE_SMAP': disable_flag('disable_smap'),
         'OPENFLOW_SEASONAL_UNITS': str(profile.get('seasonal_units', 32)),
         'OPENFLOW_SMAP_CACHE_MAX_MB': str(profile.get('smap_cache_max_mb', 1024)),
+        'OPENFLOW_STEADY_STRIDE': str(profile.get('steady_stride', 1)),
+        'OPENFLOW_BF16': b('bf16', True),
+        'OPENFLOW_TORCH_COMPILE': b('torch_compile', False),
+        'OPENFLOW_MULTIMODEL_FORECAST': b('multimodel_forecast', False),
     }
+    return env
 
 
 def apply_profile_defaults(

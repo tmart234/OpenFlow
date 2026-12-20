@@ -62,6 +62,12 @@ HYDRO_STATE_FEATURES = [
 ]
 GROUNDWATER_FEATURES = ['gw_storage_index']
 ENSEMBLE_SPREAD_FEATURES = ['precip_ens_std', 'precip_ens_p90', 'temp_ens_std']
+INTERMODEL_SPREAD_FEATURES = ['precip_spread_intermodel', 'temp_spread_intermodel']
+PHYSICS_DISTILLED_FEATURES = [
+    'temp_mean', 'temp_range',
+    'rain_near', 'rain_far', 'snow_basin', 'swe_basin',
+    'melt_potential_idx', 'rain_on_snow_idx', 'sm_deep_anom',
+]
 
 # Phase 8 Dual-Clock Seasonal Encoder: 36 x 10-day causal block means (~360 days)
 # giving the encoder full water-year snowpack, aquifer, and soil carryover context.
@@ -70,6 +76,31 @@ SEASONAL_BLOCK_DAYS = 10
 SEASONAL_FEATURES = [
     'Min Flow', 'Max Flow', 'TMIN', 'TMAX', 'precipitation',
     'SWE', 'sm_rootzone', 'sm_deep', 'baseflow_q', 'wb_90d',
+]
+
+# Phase B Distilled Global Core Feature Set (~50% fewer channels, zero US-only
+# SNOTEL / SMAP / USDM / MTBS / USGS-72019 / NWM-prior lock-ins, adding
+# explicit multiplicative melt_potential_idx & rain_on_snow_idx physics terms).
+DISTILLED_ENCODER_FEATURES = [
+    'Min Flow', 'Max Flow', 'baseflow_q', 'quickflow_frac', 'recession_7d', 'recession_30d',
+    'rain_near', 'rain_far', 'snow_basin', 'precip_max3h', 'precip_wet_hours',
+    'temp_mean', 'temp_range', 'pet', 'srad',
+    'swe_basin', 'swe_high', 'melt_potential_idx', 'rain_on_snow_idx',
+    'sm_effective_sat', 'sm_deep_anom', 'soil_frozen_frac', 'wb_90d', 'wb_365d',
+    'upstream_flow', 'upstream_observed',
+    'doy_sin', 'doy_cos',
+]
+DISTILLED_DECODER_FEATURES = [
+    'temp_mean', 'temp_range', 'rain_near', 'rain_far', 'snow_basin',
+    'pet', 'srad', 'precip_max3h', 'precip_wet_hours',
+    'upstream_flow', 'upstream_known', 'upstream_change',
+    'precip_spread_intermodel', 'temp_spread_intermodel',
+    'forcing_is_forecast', 'lead_day_norm',
+    'doy_sin', 'doy_cos',
+]
+DISTILLED_SEASONAL_FEATURES = [
+    'Min Flow', 'Max Flow', 'temp_mean', 'rain_near', 'snow_basin',
+    'swe_basin', 'sm_effective_sat', 'baseflow_q',
 ]
 
 ENCODER_FEATURES = ['Min Flow', 'Max Flow', 'TMIN', 'TMAX', 'precipitation',
@@ -134,16 +165,23 @@ WINDOW_BUILT_DECODER_FEATURES = [
     'forcing_is_forecast', 'lead_day_norm',
     'prior_known', 'prior_change',
 ]
+# Superset including Phase B distilled-schema window-built decoder features.
+ALL_WINDOW_BUILT_DECODER_FEATURES = [
+    *WINDOW_BUILT_DECODER_FEATURES,
+    *INTERMODEL_SPREAD_FEATURES,
+]
 # Phase 1-7 auxiliary dataset columns that default cleanly to 0.0 when absent
 # from legacy datasets or minimal synthetic fixtures (Phase 0 columns remain
 # strictly required).
 OPTIONAL_DATASET_FEATURES = [
     *ENERGY_FEATURES, 'energy_observed',
     *INTENSITY_FEATURES, 'precip_intensity_observed',
+    *INTERMODEL_SPREAD_FEATURES,
     *HYDRO_SM_FEATURES, 'hydro_sm_observed',
     *DEEP_SOIL_FEATURES, 'deep_soil_observed',
     *GRIDDED_SWE_FEATURES, 'gridded_swe_observed',
     *HYDRO_STATE_FEATURES,
+    *PHYSICS_DISTILLED_FEATURES,
     *GROUNDWATER_FEATURES, 'gw_observed',
     'prior_flow', 'prior_observed',
 ]
@@ -160,6 +198,30 @@ TARGET_FEATURES = ['Min Flow', 'Max Flow']
 
 ENCODER_DAYS = 60
 DECODER_DAYS = 14
+
+
+def resolve_feature_set(
+    feature_set: str = 'full',
+    use_seasonal_encoder: bool = False,
+) -> Tuple[List[str], List[str], Optional[List[str]]]:
+    """
+    Resolve `(encoder_features, decoder_features, seasonal_features)` for
+    `'full'` (legacy 58/32 schema) or `'distilled'` (Phase B 28/18 global core).
+    """
+    fs = (feature_set or 'full').strip().lower()
+    if fs == 'distilled':
+        return (
+            list(DISTILLED_ENCODER_FEATURES),
+            list(DISTILLED_DECODER_FEATURES),
+            list(DISTILLED_SEASONAL_FEATURES) if use_seasonal_encoder else None,
+        )
+    if fs == 'full':
+        return (
+            list(ENCODER_FEATURES),
+            list(DECODER_FEATURES),
+            list(SEASONAL_FEATURES) if use_seasonal_encoder else None,
+        )
+    raise ValueError(f"Unknown feature_set {feature_set!r}; expected 'full' or 'distilled'")
 
 
 @dataclass
@@ -391,7 +453,37 @@ def apply_reforecast_to_window(dec: np.ndarray, issue_date: pd.Timestamp,
                 dec[d, f_idx[dec_col]] = _scale_value(float(val), scalers[dec_col])
                 replaced_any = True
                 replaced_cols.add(dec_col)
+        # Populate distilled temperature & rain/snow channels consistently from
+        # the same forecast run when using OPENFLOW_FEATURE_SET=distilled.
+        fc_tmin = row.get('fc_TMIN')
+        fc_tmax = row.get('fc_TMAX')
+        if (fc_tmin is not None and fc_tmax is not None
+                and np.isfinite(fc_tmin) and np.isfinite(fc_tmax)):
+            tmean_c = 0.5 * (float(fc_tmin) + float(fc_tmax)) / 10.0
+            trange_c = max(float(fc_tmax) - float(fc_tmin), 0.0) / 10.0
+            if 'temp_mean' in f_idx and 'temp_mean' in scalers:
+                dec[d, f_idx['temp_mean']] = _scale_value(tmean_c, scalers['temp_mean'])
+                replaced_any = True
+                replaced_cols.add('temp_mean')
+            if 'temp_range' in f_idx and 'temp_range' in scalers:
+                dec[d, f_idx['temp_range']] = _scale_value(trange_c, scalers['temp_range'])
+                replaced_any = True
+                replaced_cols.add('temp_range')
+            fc_p = row.get('fc_precipitation')
+            if fc_p is not None and np.isfinite(fc_p):
+                liq = float(np.clip(tmean_c / 2.0, 0.0, 1.0))
+                p_pos = max(float(fc_p), 0.0)
+                for col, raw_v in (
+                    ('rain_near', row.get('fc_rain_near', p_pos * liq)),
+                    ('rain_far', row.get('fc_rain_far', p_pos * liq)),
+                    ('snow_basin', row.get('fc_snow_basin', p_pos * (1.0 - liq))),
+                ):
+                    if col in f_idx and col in scalers and raw_v is not None and np.isfinite(raw_v):
+                        dec[d, f_idx[col]] = _scale_value(float(raw_v), scalers[col])
+                        replaced_any = True
+                        replaced_cols.add(col)
         if replaced_any:
+
             if 'forcing_is_forecast' in f_idx:
                 dec[d, f_idx['forcing_is_forecast']] = 1.0
             if mask_unreplaced_observed:
@@ -453,12 +545,21 @@ def apply_reforecast_to_window(dec: np.ndarray, issue_date: pd.Timestamp,
             dec[d, f_idx['temp_ens_std']] = s_tstd
             if 'ens_spread_known' in f_idx:
                 dec[d, f_idx['ens_spread_known']] = 1.0
+        ip_std = row.get('precip_spread_intermodel', p_std)
+        it_std = row.get('temp_spread_intermodel', t_std)
+        if ('precip_spread_intermodel' in f_idx and ip_std is not None and np.isfinite(ip_std)):
+            s_p, _, _ = scale_ensemble_spread(ip_std, ip_std, 0.0, scalers)
+            dec[d, f_idx['precip_spread_intermodel']] = s_p
+        if ('temp_spread_intermodel' in f_idx and it_std is not None and np.isfinite(it_std)):
+            _, _, s_t = scale_ensemble_spread(0.0, 0.0, it_std, scalers)
+            dec[d, f_idx['temp_spread_intermodel']] = s_t
     return dec
 
 
 # Core columns that dead-channel pruning never removes.
 _PRUNE_PROTECTED = {
     'Min Flow', 'Max Flow', 'TMIN', 'TMAX', 'precipitation',
+    'temp_mean', 'temp_range', 'rain_near', 'rain_far', 'snow_basin',
     'doy_sin', 'doy_cos', 'lead_day_norm',
 }
 
@@ -623,7 +724,7 @@ def _build_windows_for_station(station_df: pd.DataFrame,
 
     enc_matrix = df[enc_features].to_numpy(dtype=float)
     dec_frame = df.reindex(columns=dec_features)
-    for col in WINDOW_BUILT_DECODER_FEATURES:
+    for col in ALL_WINDOW_BUILT_DECODER_FEATURES:
         if col in dec_frame.columns:
             dec_frame[col] = 0.0
     dec_matrix = dec_frame.to_numpy(dtype=float)
@@ -794,7 +895,7 @@ def build_windows(df: pd.DataFrame,
     dec_features = list(decoder_features) if decoder_features is not None else list(DECODER_FEATURES)
     required = ((set(enc_features) | set(dec_features) | set(TARGET_FEATURES) | {
         'Date', 'site_id', 'station_idx'})
-        - set(WINDOW_BUILT_DECODER_FEATURES)
+        - set(ALL_WINDOW_BUILT_DECODER_FEATURES)
         - set(OPTIONAL_DATASET_FEATURES))
     missing = sorted(required - set(df.columns))
     if missing:
@@ -1573,7 +1674,7 @@ def build_indexed_windows(
     seas_features = list(seasonal_features) if seasonal_features else None
     required = ((set(enc_features) | set(dec_features) | set(TARGET_FEATURES) | {
         'Date', 'site_id', 'station_idx'})
-        - set(WINDOW_BUILT_DECODER_FEATURES)
+        - set(ALL_WINDOW_BUILT_DECODER_FEATURES)
         - set(OPTIONAL_DATASET_FEATURES))
     missing = sorted(required - set(df.columns))
     if missing:
@@ -1603,7 +1704,7 @@ def build_indexed_windows(
         day_gaps = np.diff(dates).astype('timedelta64[D]').astype(int)
         enc_matrix = sdf[enc_features].to_numpy(dtype='float32')
         dec_frame = sdf.reindex(columns=dec_features)
-        for col in WINDOW_BUILT_DECODER_FEATURES:
+        for col in ALL_WINDOW_BUILT_DECODER_FEATURES:
             if col in dec_frame.columns:
                 dec_frame[col] = 0.0
         dec_base = dec_frame.to_numpy(dtype='float32')
@@ -1699,7 +1800,7 @@ def build_indexed_windows(
         tgt_ok = (tgt_cs[total:] - tgt_cs[encoder_days:encoder_days + n_cand]) == 0
 
         # Non-window-built decoder columns that stay unmasked must also be finite.
-        masked_dec_cols = set(WINDOW_BUILT_DECODER_FEATURES)
+        masked_dec_cols = set(ALL_WINDOW_BUILT_DECODER_FEATURES)
         if has_up:
             masked_dec_cols.add('upstream_flow')
         if has_bp:

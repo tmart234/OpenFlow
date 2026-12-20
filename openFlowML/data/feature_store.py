@@ -317,6 +317,10 @@ def _recompute_hydro_state_if_present(df: pd.DataFrame, site_id: str) -> pd.Data
     out = df.copy()
     for col in hydro_state.HYDRO_STATE_FEATURES:
         out[col] = hs[col].to_numpy(dtype='float64')
+    if any(c in df.columns for c in hydro_state.PHYSICS_DISTILLED_FEATURES):
+        phys = hydro_state.compute_physics_interactions(out, site_id=site_id)
+        for col in hydro_state.PHYSICS_DISTILLED_FEATURES:
+            out[col] = phys[col].to_numpy(dtype='float64')
     return out
 
 
