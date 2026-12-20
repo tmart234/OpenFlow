@@ -20,6 +20,7 @@ xarray
 zarr<3
 s3fs
 fsspec
+omfiles
 
 # Bundled CUDA 11.8 + cuDNN 8.6 runtime libraries for TensorFlow 2.13 GPU
 nvidia-cublas-cu11==11.11.3.6

@@ -1,0 +1,261 @@
+#!/usr/bin/env python3
+"""
+Overall OpenFlow RTX 6000 pipeline progress & ETA dashboard (all stages + training).
+
+Parses ~/openflow_rtx6000.log (or --log PATH) and reports:
+  - Total weighted % done across data prefetch, feature store, GPU training, and mobile export
+  - Per-stage status, % done, and remaining ETA
+  - Live tmux session state and NVIDIA RTX 6000 Ada telemetry
+
+Usage:
+    python3 scripts/status.py
+    python3 scripts/status.py --watch 10
+"""
+
+import argparse
+import os
+import re
+import subprocess
+import sys
+import time
+from typing import Dict, List, Optional, Tuple
+
+DEFAULT_LOG = os.path.expanduser("~/openflow_rtx6000.log")
+
+# Ordered pipeline stages: (key, label, marker_regex, default_weight_min)
+STAGES = [
+    ("smap",   "1. NASA Earthdata SMAP",       r"Pre-extracting NASA Earthdata SMAP", 360.0),
+    ("era5",   "2. Open-Meteo S3 ERA5/SWE",    r"Pre-extracting Open-Meteo S3 ERA5",   35.0),
+    ("nwm",    "3. NOAA NWM v3.0 S3 Priors",   r"Pre-extracting NOAA NWM v3\.0",       75.0),
+    ("fstore", "4. Feature Store Sync (210)",  r"Syncing Feature Store",               80.0),
+    ("refc",   "5. Archived GFS Reforecasts",  r"get_gefs_reforecast|\(issue_date",     5.0),
+    ("train",  "6. RTX 6000 Ada Training",     r"Compute configured:|Training member|Epoch 1/", 20.0),
+    ("export", "7. Quality Gate & Export",     r"Running held-out quality gate|Exporting CoreML", 5.0),
+]
+
+
+def _bar(pct: float, width: int = 30) -> str:
+    pct = max(0.0, min(100.0, pct))
+    filled = int(round(width * pct / 100.0))
+    return "[" + "#" * filled + "-" * (width - filled) + f"] {pct:5.1f}%"
+
+
+def _fmt_min(mins: float) -> str:
+    if mins < 1.0:
+        return f"{int(round(mins * 60))}s"
+    if mins < 90.0:
+        return f"{mins:.0f}m"
+    h = int(mins // 60)
+    m = int(round(mins % 60))
+    return f"{h}h {m:02d}m"
+
+
+def _gpu_line() -> str:
+    try:
+        out = subprocess.check_output(
+            ["nvidia-smi", "--query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw",
+             "--format=csv,noheader,nounits"],
+            text=True, timeout=5, stderr=subprocess.DEVNULL,
+        ).strip()
+        if out:
+            name, util, used, total, temp, pwr = [x.strip() for x in out.split(",")]
+            return f"{name} | util {util}% | VRAM {used}/{total} MiB | {temp}C | {pwr}W"
+    except Exception:
+        pass
+    return "GPU telemetry unavailable"
+
+
+def _tmux_running() -> bool:
+    try:
+        out = subprocess.check_output(["tmux", "has-session", "-t", "openflow"], stderr=subprocess.DEVNULL)
+        return True
+    except Exception:
+        return False
+
+
+def parse_log(log_path: str) -> dict:
+    if not os.path.exists(log_path):
+        return {"exists": False}
+    text = open(log_path, errors="replace").read()
+    lines = text.splitlines()
+
+    # Check if SMAP was skipped
+    smap_enabled = bool(re.search(r"Pre-extracting NASA Earthdata SMAP", text))
+    done_all = bool(re.search(r"==> Done! Artifacts written", text))
+
+    # Determine highest stage reached
+    active_idx = -1
+    for idx, (key, _, pat, _) in enumerate(STAGES):
+        if re.search(pat, text):
+            active_idx = idx
+    if done_all:
+        active_idx = len(STAGES)
+
+    # Parse fine-grained progress inside each stage
+    pcts: Dict[str, float] = {k: 0.0 for k, _, _, _ in STAGES}
+    details: Dict[str, str] = {k: "pending" for k, _, _, _ in STAGES}
+    stage_eta_min: Dict[str, Optional[float]] = {k: None for k, _, _, _ in STAGES}
+
+    for idx, (key, _, _, _) in enumerate(STAGES):
+        if key == "smap" and not smap_enabled:
+            pcts[key] = 100.0
+            details[key] = "skipped"
+        elif idx < active_idx:
+            pcts[key] = 100.0
+            details[key] = "done"
+
+    # Stage 1: SMAP
+    m_smap = list(re.finditer(
+        r"SMAP:\s+(\d+)/(\d+)\s+\(([\d.]+)%\)\s+\|\s+([\d.]+)/min\s+\|\s+elapsed=([\d.]+)m\s+\|\s+eta=([\d.]+)m",
+        text,
+    ))
+    if m_smap:
+        g = m_smap[-1]
+        pcts["smap"] = float(g.group(3))
+        stage_eta_min["smap"] = float(g.group(6))
+        details["smap"] = f"{g.group(1)}/{g.group(2)} ({g.group(4)}/min, eta {_fmt_min(float(g.group(6)))})"
+    elif active_idx == 0:
+        details["smap"] = "starting workers..."
+    if re.search(r"SMAP prefetch complete", text):
+        pcts["smap"] = 100.0
+        stage_eta_min["smap"] = 0.0
+        details["smap"] = "done"
+
+    # Stage 2: ERA5 S3
+    m_era = list(re.finditer(
+        r"ERA5 S3 progress:\s+(\d+)/(\d+)\s+periods\s+\(([\d.]+)%\)\s+\|\s+elapsed=(\d+)s\s+\|\s+eta=(\d+)s",
+        text,
+    ))
+    if m_era:
+        g = m_era[-1]
+        done_p, tot_p = int(g.group(1)), int(g.group(2))
+        # First 21 periods are full years (~18x heavier than the 88 21-day chunks)
+        yr_w = min(done_p, 21) * 12.0 + max(0, done_p - 21) * 1.0
+        tot_w = min(tot_p, 21) * 12.0 + max(0, tot_p - 21) * 1.0
+        pcts["era5"] = 100.0 * yr_w / max(1.0, tot_w)
+        el_s = float(g.group(4))
+        rem_min = ((el_s / max(1.0, yr_w)) * max(0.0, tot_w - yr_w)) / 60.0
+        stage_eta_min["era5"] = rem_min
+        details["era5"] = f"{done_p}/{tot_p} periods (eta {_fmt_min(rem_min)})"
+    if re.search(r"ERA5 S3 prefetch complete", text):
+        pcts["era5"] = 100.0
+        stage_eta_min["era5"] = 0.0
+        details["era5"] = "done"
+
+    # Stage 3: NWM v3
+    m_nwm = list(re.finditer(
+        r"NWM:\s+(\d+)/(\d+)\s+chunks\s+\(([\d.]+)%\).*?eta=([\d.]+)m",
+        text,
+    ))
+    if m_nwm:
+        g = m_nwm[-1]
+        pcts["nwm"] = float(g.group(3))
+        stage_eta_min["nwm"] = float(g.group(4))
+        details["nwm"] = f"{g.group(1)}/{g.group(2)} chunks (eta {_fmt_min(float(g.group(4)))})"
+    if re.search(r"NWM v3 prefetch complete", text):
+        pcts["nwm"] = 100.0
+        stage_eta_min["nwm"] = 0.0
+        details["nwm"] = "done"
+
+    # Stage 4: Feature Store
+    m_fs = list(re.finditer(
+        r"Feature store:\s+(\d+)/(\d+)\s+\(([\d.]+)%\)\s+\|\s+elapsed=([\d.]+)m\s+\|\s+eta=([\d.]+)m",
+        text,
+    ))
+    if m_fs:
+        g = m_fs[-1]
+        pcts["fstore"] = float(g.group(3))
+        stage_eta_min["fstore"] = float(g.group(5))
+        details["fstore"] = f"{g.group(1)}/{g.group(2)} stations (eta {_fmt_min(float(g.group(5)))})"
+
+    # Stage 6: Training (5 ensemble members + 5 refit members = 10 training passes)
+    if active_idx == 5:
+        n_members = len(re.findall(r"Training ensemble member|Member \d+/\d+|Refit member \d+/\d+", text))
+        n_epochs = len(re.findall(r"Epoch \d+/\d+", text))
+        # Rough estimate: ~10 passes x ~15 epochs avg = ~150 epochs total
+        pcts["train"] = min(98.0, 100.0 * n_epochs / 150.0) if n_epochs else 2.0
+        details["train"] = f"epochs={n_epochs} (RTX 6000 Ada active)"
+
+    if done_all:
+        for k, _, _, _ in STAGES:
+            pcts[k] = 100.0
+            if details[k] != "skipped":
+                details[k] = "done"
+            stage_eta_min[k] = 0.0
+
+    # Weighted total % across ALL active stages (including GPU training & export!)
+    total_weight = 0.0
+    done_weight = 0.0
+    total_eta_min = 0.0
+    for key, _, _, w in STAGES:
+        if key == "smap" and not smap_enabled:
+            continue
+        # Dynamically replace default weight with measured total for active stage if known
+        eff_w = w
+        if stage_eta_min[key] is not None and 0.0 < pcts[key] < 100.0:
+            est_total = stage_eta_min[key] / max(0.01, (1.0 - pcts[key] / 100.0))
+            eff_w = max(1.0, est_total)
+        total_weight += eff_w
+        done_weight += eff_w * (pcts[key] / 100.0)
+        if pcts[key] < 100.0:
+            if stage_eta_min[key] is not None:
+                total_eta_min += stage_eta_min[key]
+            else:
+                total_eta_min += eff_w * (1.0 - pcts[key] / 100.0)
+
+    overall_pct = 100.0 * done_weight / max(1e-6, total_weight)
+    return {
+        "exists": True,
+        "overall_pct": overall_pct,
+        "total_eta_min": total_eta_min,
+        "active_idx": active_idx,
+        "done_all": done_all,
+        "paused_before_train": bool(re.search(r"PAUSED BEFORE STAGE 6", text)) and not bool(re.search(r"resuming Stage 6", text)),
+        "pcts": pcts,
+        "details": details,
+        "running": _tmux_running(),
+        "gpu": _gpu_line(),
+        "last_line": lines[-1] if lines else "",
+    }
+
+
+def render(log_path: str) -> None:
+    st = parse_log(log_path)
+    if not st.get("exists"):
+        print(f"No log found at {log_path}")
+        return
+    _paused = bool(st.get("paused_before_train"))
+    state = ("COMPLETED" if st["done_all"]
+             else ("PAUSED BEFORE STAGE 6 (awaiting confirmation)" if _paused
+                   else ("RUNNING (tmux: openflow)" if st["running"] else "STOPPED")))
+    print(f"OpenFlow RTX 6000 Pipeline  |  State: {state}")
+    print(f"TOTAL PROGRESS (data + GPU training + export): {_bar(st['overall_pct'], 32)}  |  Total ETA: {_fmt_min(st['total_eta_min'])}")
+    print(f"GPU: {st['gpu']}")
+    print("-" * 88)
+    for idx, (key, label, _, _) in enumerate(STAGES):
+        mark = "*" if idx == st["active_idx"] else ("+" if st["pcts"][key] >= 100.0 else " ")
+        print(f" {mark} {label:<28} {_bar(st['pcts'][key], 20)}  {st['details'][key]}")
+    print("-" * 88)
+    print(f"Last log: {st['last_line'][:110]}")
+
+
+def main() -> int:
+    p = argparse.ArgumentParser(description="OpenFlow overall pipeline progress & ETA dashboard")
+    p.add_argument("--log", default=DEFAULT_LOG)
+    p.add_argument("--watch", type=int, default=0, help="Refresh every N seconds")
+    args = p.parse_args()
+    if args.watch > 0:
+        try:
+            while True:
+                os.system("clear")
+                render(args.log)
+                time.sleep(args.watch)
+        except KeyboardInterrupt:
+            return 0
+    else:
+        render(args.log)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

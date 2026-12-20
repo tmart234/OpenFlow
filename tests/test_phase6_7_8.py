@@ -375,7 +375,7 @@ def test_curate_regional_sites_150k_cap_pinned_and_checked_in_catalog():
     repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     reg_sites = bsa._read_site_list(os.path.join(repo_root, '.github', 'site_ids_regional.txt'))
     attrs = bsa.load_station_attributes()
-    assert len(reg_sites) == 150
+    assert len(reg_sites) == 210
     for sid in reg_sites:
         assert sid in attrs, f"Missing station_attributes for regional site {sid}"
         assert attrs[sid]['area_km2'] > 0

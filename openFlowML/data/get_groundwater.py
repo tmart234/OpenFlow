@@ -16,6 +16,7 @@ wells report daily groundwater levels in the basin or when
 
 from datetime import datetime
 import logging
+import threading
 import os
 from typing import Dict, List, Optional
 
@@ -240,24 +241,28 @@ def load_baselines(path: Optional[str]) -> Dict[str, Dict[str, float]]:
         return {}
 
 
+_BASELINES_LOCK = threading.Lock()
+
+
 def save_baselines(baselines: Dict[str, Dict[str, float]], path: Optional[str]) -> None:
     """Merge and atomically persist well baselines to JSON."""
     if not path or not baselines:
         return
     import json
     import tempfile
-    merged = load_baselines(path)
-    merged.update(baselines)
-    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(path)), suffix='.tmp')
-    try:
-        with os.fdopen(fd, 'w') as f:
-            json.dump(merged, f, indent=2, sort_keys=True)
-        os.replace(tmp, path)
-    except Exception:
-        if os.path.exists(tmp):
-            os.unlink(tmp)
-        raise
+    with _BASELINES_LOCK:
+        merged = load_baselines(path)
+        merged.update(baselines)
+        os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(path)), suffix='.tmp')
+        try:
+            with os.fdopen(fd, 'w') as f:
+                json.dump(merged, f, indent=2, sort_keys=True)
+            os.replace(tmp, path)
+        except Exception:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+            raise
 
 
 def fit_well_baselines(well_df: pd.DataFrame,

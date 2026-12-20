@@ -230,6 +230,45 @@ def _aggregate_point_frames(frames: list) -> pd.DataFrame:
     return agg[['Date', *ALL_COLUMNS]].sort_values('Date').reset_index(drop=True)
 
 
+
+
+def _era5_series_dir() -> Optional[str]:
+    d = os.getenv('OPENFLOW_ERA5_SERIES_DIR', '').strip()
+    if d:
+        return d if os.path.isdir(d) else None
+    default = os.path.expanduser('~/.cache/openflow_era5_series')
+    return default if os.path.isdir(default) else None
+
+
+def _load_preextracted_hydro(coord: tuple, start: pd.Timestamp,
+                             end: pd.Timestamp) -> Optional[pd.DataFrame]:
+    sdir = _era5_series_dir()
+    if not sdir:
+        return None
+    ii = int(np.clip(round((float(coord[0]) + 90.0) / 0.1), 0, 1800))
+    jj = int(round((float(coord[1]) + 180.0) / 0.1)) % 3600
+    path = os.path.join(sdir, f"hydro_cell_{ii}_{jj}.csv")
+    if not os.path.exists(path):
+        path = os.path.join(sdir, f"hydro_{coord[0]:.4f}_{coord[1]:.4f}.csv")
+    if not os.path.exists(path):
+        return None
+    try:
+        df = pd.read_csv(path, parse_dates=['Date'])
+        if df.empty or 'Date' not in df.columns:
+            return None
+        df['Date'] = pd.to_datetime(df['Date']).dt.normalize()
+        # Require pre-extracted series to cover requested start (within 14d).
+        if df['Date'].min() > start + pd.Timedelta(days=14):
+            return None
+        sub = df[(df['Date'] >= start) & (df['Date'] <= end)].copy()
+        for col in ALL_COLUMNS:
+            if col not in sub.columns:
+                sub[col] = np.nan
+        return sub[['Date', *ALL_COLUMNS]].sort_values('Date').reset_index(drop=True)
+    except Exception:
+        return None
+
+
 def fetch_era5_daily(lat: float, lon: float, start_date, end_date,
                      tz: str = 'America/Denver',
                      extra_coords: Optional[list] = None,
@@ -277,11 +316,29 @@ def fetch_era5_daily(lat: float, lon: float, start_date, end_date,
 
     parts_by_coord = {c: [] for c in coords}
     swe_parts_by_coord = {c: [] for c in coords} if want_swe else None
+    uncached_coords = []
+    cached_hydro_missing_swe = set()
     if start <= archive_end:
+        for c in coords:
+            cached_df = _load_preextracted_hydro(c, start, archive_end)
+            if cached_df is not None and not cached_df.empty:
+                parts_by_coord[c].append(cached_df)
+                if want_swe:
+                    from data import get_gridded_swe
+                    cached_swe = get_gridded_swe._load_preextracted_swe(c, start, archive_end)
+                    if cached_swe is not None and not cached_swe.empty:
+                        swe_parts_by_coord[c].append(cached_swe)
+                    else:
+                        cached_hydro_missing_swe.add(c)
+            else:
+                uncached_coords.append(c)
+    if start <= archive_end and uncached_coords:
+        u_lats = ','.join(f"{a:.4f}" for a, _ in uncached_coords) if len(uncached_coords) > 1 else uncached_coords[0][0]
+        u_lons = ','.join(f"{b:.4f}" for _, b in uncached_coords) if len(uncached_coords) > 1 else uncached_coords[0][1]
         for cs, ce in data_utils.date_chunks(start.to_pydatetime(), archive_end.to_pydatetime(), ERA5_CHUNK_DAYS):
             params = {
-                'latitude': lats_param,
-                'longitude': lons_param,
+                'latitude': u_lats,
+                'longitude': u_lons,
                 'start_date': cs.strftime('%Y-%m-%d'),
                 'end_date': ce.strftime('%Y-%m-%d'),
                 'hourly': hourly_fields,
@@ -298,11 +355,11 @@ def fetch_era5_daily(lat: float, lon: float, start_date, end_date,
             except ValueError:
                 continue
             items = raw if isinstance(raw, list) else [raw]
-            if len(items) != len(coords):
+            if len(items) != len(uncached_coords):
                 items = items[:1]
-                coord_iter = coords[:1]
+                coord_iter = uncached_coords[:1]
             else:
-                coord_iter = coords
+                coord_iter = uncached_coords
             for c, item in zip(coord_iter, items):
                 hf = _parse_era5_payload(item)
                 if not hf.empty:
@@ -323,6 +380,8 @@ def fetch_era5_daily(lat: float, lon: float, start_date, end_date,
 
     if want_swe:
         for c in coords:
+            if c in cached_hydro_missing_swe:
+                continue
             slist = swe_parts_by_coord[c]
             s = pd.concat(slist).sort_index() if slist else pd.Series(dtype=float)
             snow_depth_out[c] = s[~s.index.duplicated(keep='last')].dropna()
@@ -339,6 +398,8 @@ def fetch_era5_daily(lat: float, lon: float, start_date, end_date,
         )
         if want_swe and gfs_swe_out:
             for c in coords:
+                if c in cached_hydro_missing_swe:
+                    continue
                 tail = gfs_swe_out.get(c, pd.Series(dtype=float))
                 series = snow_depth_out.get(c, pd.Series(dtype=float))
                 if not series.empty and not tail.empty:

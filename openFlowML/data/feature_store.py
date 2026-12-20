@@ -31,6 +31,7 @@ import argparse
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
+import threading
 import logging
 import os
 import sys
@@ -423,30 +424,41 @@ def _slice_window(df: pd.DataFrame, start: pd.Timestamp, end: pd.Timestamp) -> p
     return df.loc[mask].reset_index(drop=True)
 
 
+_MANIFEST_LOCK = threading.Lock()
+
+
 def _update_manifest(cache_dir: str, manifest: dict, site_id: str, fingerprint: str,
                      req_start: pd.Timestamp, req_end: pd.Timestamp,
                      df: pd.DataFrame, fmt: str) -> None:
-    manifest['schema_version'] = SCHEMA_VERSION
-    manifest['updated_utc'] = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
-    manifest.setdefault('stations', {})[site_id] = {
-        'schema_version': SCHEMA_VERSION,
-        'fingerprint': fingerprint,
-        'format': fmt,
-        'requested_start': str(req_start.date()),
-        'requested_end': str(req_end.date()),
-        'min_date': str(df['Date'].min().date()),
-        'max_date': str(df['Date'].max().date()),
-        'rows': int(len(df)),
-        'updated_utc': manifest['updated_utc'],
-    }
-    _atomic_write_json(_manifest_path(cache_dir), manifest)
+    with _MANIFEST_LOCK:
+        latest = load_manifest(cache_dir)
+        now_utc = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+        entry = {
+            'schema_version': SCHEMA_VERSION,
+            'fingerprint': fingerprint,
+            'format': fmt,
+            'requested_start': str(req_start.date()),
+            'requested_end': str(req_end.date()),
+            'min_date': str(df['Date'].min().date()),
+            'max_date': str(df['Date'].max().date()),
+            'rows': int(len(df)),
+            'updated_utc': now_utc,
+        }
+        latest['schema_version'] = SCHEMA_VERSION
+        latest['updated_utc'] = now_utc
+        latest.setdefault('stations', {})[site_id] = entry
+        manifest['schema_version'] = SCHEMA_VERSION
+        manifest['updated_utc'] = now_utc
+        manifest.setdefault('stations', {})[site_id] = entry
+        _atomic_write_json(_manifest_path(cache_dir), latest)
 
 
 def sync_all(cache_dir: str = DEFAULT_CACHE_DIR,
              training_years: Optional[int] = None,
              sites: Optional[Sequence[str]] = None,
              refresh_days: int = DEFAULT_REFRESH_DAYS,
-             force_rebuild: bool = False) -> Dict[str, str]:
+             force_rebuild: bool = False,
+             workers: int = 1) -> Dict[str, str]:
     """Incrementally sync all configured training stations into `cache_dir`."""
     import combine_data
     years = int(training_years or os.getenv('OPENFLOW_TRAINING_YEARS', '') or combine_data.TRAINING_YEARS)
@@ -454,8 +466,7 @@ def sync_all(cache_dir: str = DEFAULT_CACHE_DIR,
     end_date = datetime.now()
     start_date = end_date - timedelta(days=years * 365)
 
-    results: Dict[str, str] = {}
-    for site_id in site_list:
+    def _one(site_id: str):
         try:
             df, status = load_or_update_station(
                 site_id, start_date, end_date,
@@ -464,10 +475,45 @@ def sync_all(cache_dir: str = DEFAULT_CACHE_DIR,
                 refresh_days=refresh_days,
                 force_rebuild=force_rebuild,
             )
-            results[site_id] = f"{status} ({len(df)} rows)"
+            return site_id, f"{status} ({len(df)} rows)"
         except Exception as e:
             logger.error("Feature store sync failed for %s: %s", site_id, e)
-            results[site_id] = f"error: {e}"
+            return site_id, f"error: {e}"
+
+    results: Dict[str, str] = {}
+    if workers and workers > 1:
+        import time as _time
+        from concurrent.futures import ThreadPoolExecutor, as_completed
+        _t0 = _time.time()
+        # Pin OPENFLOW_GW_BASELINES_PATH once before worker threads spawn so
+        # concurrent load_or_update_station calls never race on os.environ.
+        _gw_bpath = os.path.join(cache_dir, 'gw_baselines.json')
+        _prev_gw = os.environ.get('OPENFLOW_GW_BASELINES_PATH')
+        if _prev_gw is None:
+            os.environ['OPENFLOW_GW_BASELINES_PATH'] = _gw_bpath
+        try:
+            with ThreadPoolExecutor(max_workers=int(workers)) as ex:
+                futs = [ex.submit(_one, sid) for sid in site_list]
+                done = 0
+                for fut in as_completed(futs):
+                    sid, msg = fut.result()
+                    results[sid] = msg
+                    done += 1
+                    if done % 5 == 0 or done == len(site_list):
+                        _el = _time.time() - _t0
+                        _eta = (_el / done) * (len(site_list) - done)
+                        logger.info("Feature store: %d/%d (%.1f%%) | elapsed=%.1fm | eta=%.1fm | last=%s: %s",
+                                    done, len(site_list), 100.0 * done / len(site_list),
+                                    _el / 60.0, _eta / 60.0, sid, msg)
+        finally:
+            if _prev_gw is None:
+                os.environ.pop('OPENFLOW_GW_BASELINES_PATH', None)
+            else:
+                os.environ['OPENFLOW_GW_BASELINES_PATH'] = _prev_gw
+    else:
+        for site_id in site_list:
+            sid, msg = _one(site_id)
+            results[sid] = msg
     return results
 
 
@@ -482,6 +528,7 @@ def main(argv=None) -> int:
                         help=f'Trailing days re-fetched on incremental update (default {DEFAULT_REFRESH_DAYS})')
     parser.add_argument('--site', action='append', help='Specific site_id(s) to sync; default all')
     parser.add_argument('--force', action='store_true', help='Force full rebuild of cached stations')
+    parser.add_argument('--workers', type=int, default=1, help='Parallel station workers (default 1)')
     parser.add_argument('--info', action='store_true', help='Print cache manifest without fetching')
     args = parser.parse_args(argv)
 
@@ -496,6 +543,7 @@ def main(argv=None) -> int:
         sites=args.site,
         refresh_days=args.refresh_days,
         force_rebuild=args.force,
+        workers=args.workers,
     )
     for site_id, summary in results.items():
         print(f"  {site_id:<16} {summary}")

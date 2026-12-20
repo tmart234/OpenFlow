@@ -23,6 +23,12 @@ from data import nasa_moisture
 _POLYGON = [(-106.5, 39.5), (-104.5, 39.5), (-104.5, 41.5), (-106.5, 41.5)]
 
 
+@pytest.fixture(autouse=True)
+def _isolate_series_dir(monkeypatch, tmp_path_factory):
+    """Keep tests away from any real pre-extracted series in ~/.cache."""
+    monkeypatch.setenv('OPENFLOW_SMAP_SERIES_DIR', str(tmp_path_factory.mktemp('no_series')))
+
+
 def _write_smap_h5(path, sm_am, sm_pm=None, qflag_am=None, qflag_pm=None):
     """Write a minimal SMAP-shaped HDF5 file at `path`."""
     lat = np.array([
@@ -447,3 +453,104 @@ def test_download_granule_skips_and_evicts_when_disk_space_low(monkeypatch, tmp_
     g = _FakeGranule('SMAP_L3_SM_P_E_20240118_R001_001.h5')
     assert nasa_moisture._download_granule(g, cache_dir) is None
     assert not os.path.exists(stale)
+
+
+def _write_series(tmp_path, huc8s, rows=''):
+    import json
+    d = tmp_path / 'series'
+    d.mkdir()
+    (d / '10190004.csv').write_text('Date,soil_moisture\n' + rows)
+    (d / '_coords_index.json').write_text(json.dumps({'10190004': [40.0, -105.0]}))
+    (d / '_done_dates.json').write_text(json.dumps({'huc8s': huc8s, 'dates': ['2024-01-15']}))
+    return str(d)
+
+
+@pytest.mark.parametrize('rows', ['', '2023-07-01,0.2\n'])
+def test_main_trusts_empty_prefetched_series(monkeypatch, tmp_path, rows):
+    # No rows at all, or none inside the window: never fall back to granules.
+    monkeypatch.setenv('OPENFLOW_SMAP_SERIES_DIR', _write_series(tmp_path, ['10190004'], rows))
+
+    def _boom(*a, **k):
+        raise AssertionError('fell back to granule download')
+
+    monkeypatch.setattr(nasa_moisture, '_get_huc8_polygon', _boom)
+    monkeypatch.setattr(nasa_moisture, '_login_earthdata', _boom)
+    out = nasa_moisture.main(40.0, -105.0, '2024-01-15', '2024-01-16')
+    assert out.empty
+    assert list(out.columns) == ['Date', 'soil_moisture']
+
+
+def test_main_still_falls_back_when_huc_not_prefetched(monkeypatch, tmp_path):
+    monkeypatch.setenv('OPENFLOW_SMAP_SERIES_DIR', _write_series(tmp_path, []))
+    calls = []
+    monkeypatch.setattr(nasa_moisture, '_get_huc8_polygon', lambda lat, lon: calls.append(1))
+    assert nasa_moisture.main(40.0, -105.0, '2024-01-15', '2024-01-16').empty
+    assert calls
+
+
+def test_failed_download_leaves_no_partial_file(monkeypatch, tmp_path):
+    import sys
+    nasa_moisture._GRANULE_PATH_CACHE.clear()
+    name = 'SMAP_L3_SM_P_E_20240115_R001_001.h5'
+
+    class _EA:
+        @staticmethod
+        def download(granules, local_path):
+            with open(os.path.join(local_path, name), 'wb') as f:
+                f.write(b'truncated')
+            return [RuntimeError('read timed out')]
+
+    monkeypatch.setitem(sys.modules, 'earthaccess', _EA)
+    assert nasa_moisture._download_granule(_FakeGranule(name), str(tmp_path)) is None
+    assert os.listdir(tmp_path) == []
+    assert name not in nasa_moisture._GRANULE_PATH_CACHE
+
+
+def test_concurrent_downloads_of_one_granule_run_once(monkeypatch, tmp_path):
+    import sys
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+    nasa_moisture._GRANULE_PATH_CACHE.clear()
+    name = 'SMAP_L3_SM_P_E_20240115_R001_001.h5'
+    calls = []
+
+    class _EA:
+        @staticmethod
+        def download(granules, local_path):
+            calls.append(1)
+            path = os.path.join(local_path, name)
+            with open(path, 'wb') as f:
+                f.write(b'a')
+                f.flush()
+                time.sleep(0.2)
+                f.write(b'b')
+            return [path]
+
+    monkeypatch.setitem(sys.modules, 'earthaccess', _EA)
+
+    def fetch(_):
+        with open(nasa_moisture._download_granule(_FakeGranule(name), str(tmp_path)), 'rb') as f:
+            return f.read()
+
+    with ThreadPoolExecutor(4) as ex:
+        assert list(ex.map(fetch, range(4))) == [b'ab'] * 4
+    assert len(calls) == 1
+
+
+def test_login_session_gets_default_timeout():
+    seen = []
+
+    class _Session:
+        def request(self, method, url, **kw):
+            seen.append(kw.get('timeout'))
+
+    class _Auth:
+        def get_session(self):
+            return _Session()
+
+    auth = _Auth()
+    nasa_moisture._apply_download_timeout(auth)
+    nasa_moisture._apply_download_timeout(auth)
+    auth.get_session().request('GET', 'http://x')
+    auth.get_session().request('GET', 'http://x', timeout=5)
+    assert seen == [nasa_moisture.DOWNLOAD_TIMEOUT, 5]

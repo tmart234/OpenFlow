@@ -308,6 +308,39 @@ def _open_nwm_zarr(store_root: str):
     return ds
 
 
+
+
+def _nwm_prior_dir() -> Optional[str]:
+    d = os.getenv('OPENFLOW_NWM_PRIOR_DIR', '').strip()
+    if d:
+        return d if os.path.isdir(d) else None
+    default = os.path.expanduser('~/.cache/openflow_nwm_prior')
+    return default if os.path.isdir(default) else None
+
+
+def _load_preextracted_nwm(reach_id: int, start_date, end_date) -> Optional[pd.DataFrame]:
+    ndir = _nwm_prior_dir()
+    if not ndir:
+        return None
+    path = os.path.join(ndir, f"{int(reach_id)}.csv")
+    if not os.path.exists(path):
+        return None
+    try:
+        df = pd.read_csv(path, parse_dates=['Date'])
+        if df.empty or 'Date' not in df.columns or 'prior_flow' not in df.columns:
+            return None
+        df['Date'] = pd.to_datetime(df['Date']).dt.normalize()
+        start_ts = pd.Timestamp(start_date).normalize()
+        end_ts = pd.Timestamp(end_date).normalize()
+        sub = df[(df['Date'] >= start_ts) & (df['Date'] <= end_ts)].copy()
+        if sub.empty:
+            return _empty()
+        sub['prior_flow'] = np.maximum(pd.to_numeric(sub['prior_flow'], errors='coerce'), 0.0)
+        return sub[['Date', 'prior_flow']].dropna().sort_values('Date').reset_index(drop=True)
+    except Exception:
+        return None
+
+
 def fetch_historical_prior(site_id: str, start_date, end_date,
                            nws_lid: Optional[str] = None,
                            usgs_id: Optional[str] = None) -> pd.DataFrame:
@@ -319,6 +352,12 @@ def fetch_historical_prior(site_id: str, start_date, end_date,
     if _disabled():
         logger.info("OPENFLOW_DISABLE_PRIOR set -- skipping NWM historical prior for %s", site_id)
         return _empty()
+    rid = resolve_reach_id(site_id, nws_lid=nws_lid, usgs_id=usgs_id)
+    if rid is None:
+        return _empty()
+    cached = _load_preextracted_nwm(rid, start_date, end_date)
+    if cached is not None:
+        return cached
     try:
         ds = _open_nwm_zarr('noaa-nwm-retrospective-3-0-pds/CONUS/zarr/chrtout.zarr')
     except ImportError:
@@ -326,9 +365,6 @@ def fetch_historical_prior(site_id: str, start_date, end_date,
         return _empty()
     except Exception as e:
         logger.warning("Failed opening NWM v3 chrtout.zarr: %s", e)
-        return _empty()
-    rid = resolve_reach_id(site_id, nws_lid=nws_lid, usgs_id=usgs_id)
-    if rid is None:
         return _empty()
     try:
         start_s = pd.Timestamp(start_date).strftime('%Y-%m-%d')

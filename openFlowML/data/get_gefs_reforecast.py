@@ -194,7 +194,7 @@ def fetch_open_meteo_reforecast(site_id: str, lat: float, lon: float,
             'models': 'gfs_seamless',
             'timezone': tz,
         }
-        resp = data_utils.request_with_retry(PREVIOUS_RUNS_URL, params=params, timeout=180)
+        resp = data_utils.request_with_retry(PREVIOUS_RUNS_URL, params=params, timeout=180, wait_for_quota=True)
         if resp is None:
             logger.warning("Open-Meteo Previous Runs failed for %s %s..%s",
                            site_id, params['start_date'], params['end_date'])
@@ -460,7 +460,7 @@ def fetch_open_meteo_historical_forecast(site_id: str, lat: float, lon: float,
             'models': 'gfs_seamless',
             'timezone': tz,
         }
-        resp = data_utils.request_with_retry(HISTORICAL_FORECAST_URL, params=params, timeout=180)
+        resp = data_utils.request_with_retry(HISTORICAL_FORECAST_URL, params=params, timeout=180, wait_for_quota=True)
         if resp is None:
             logger.warning("Open-Meteo Historical Forecast failed for %s %s..%s",
                            site_id, params['start_date'], params['end_date'])
@@ -671,7 +671,7 @@ def sync_reforecasts(cache_dir: str, sites: Optional[Sequence[str]] = None,
     end = pd.Timestamp(end_date or datetime.now()).normalize()
     req_start = pd.Timestamp(start_date).normalize()
     counts: Dict[str, int] = {}
-    for site_id in site_list:
+    for n_done, site_id in enumerate(site_list):
         try:
             existing = load_reforecast_table(cache_dir, [site_id])
             coords = ml_inference._coords(site_id)
@@ -715,6 +715,10 @@ def sync_reforecasts(cache_dir: str, sites: Optional[Sequence[str]] = None,
             if not combined.empty:
                 save_reforecast_table(combined, site_id, cache_dir)
             counts[site_id] = len(combined)
+        except data_utils.DailyQuotaExhausted:
+            logger.warning("Daily quota used up: %d of %d stations not synced; the next run continues from here",
+                           len(site_list) - n_done, len(site_list))
+            break
         except Exception as e:
             logger.warning("Reforecast sync failed for %s: %s", site_id, e)
             counts[site_id] = 0

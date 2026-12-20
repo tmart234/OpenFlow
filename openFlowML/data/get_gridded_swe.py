@@ -95,6 +95,19 @@ def _resolve_band_points(site_id: str, fallback_lat: float, fallback_lon: float,
         res = {b: (float(fallback_lat), float(fallback_lon)) for b in BANDS}
         _BAND_POINT_CACHE[site_id] = res
         return res
+    sdir = _era5_series_dir()
+    if sdir:
+        bp_file = os.path.join(sdir, '_band_points.json')
+        if os.path.exists(bp_file):
+            try:
+                import json
+                cached_bp = json.load(open(bp_file)).get(site_id)
+                if isinstance(cached_bp, dict) and all(b in cached_bp for b in BANDS):
+                    res = {b: (float(cached_bp[b][0]), float(cached_bp[b][1])) for b in BANDS}
+                    _BAND_POINT_CACHE[site_id] = res
+                    return res
+            except Exception:
+                pass
     lats = ','.join(f"{p['lat']:.4f}" for p in pts)
     lons = ','.join(f"{p['lon']:.4f}" for p in pts)
     resp = data_utils.request_with_retry(ELEVATION_URL, params={'latitude': lats, 'longitude': lons}, timeout=30)
@@ -173,6 +186,51 @@ def _parse_hourly_swe_block(payload: Optional[dict],
     return pd.Series(dtype=float)
 
 
+
+
+def _era5_series_dir() -> Optional[str]:
+    d = os.getenv('OPENFLOW_ERA5_SERIES_DIR', '').strip()
+    if d:
+        return d if os.path.isdir(d) else None
+    default = os.path.expanduser('~/.cache/openflow_era5_series')
+    return default if os.path.isdir(default) else None
+
+
+def _load_preextracted_swe(coord: Tuple[float, float], start: pd.Timestamp,
+                           end: pd.Timestamp) -> Optional[pd.Series]:
+    sdir = _era5_series_dir()
+    if not sdir:
+        return None
+    ii = int(np.clip(round((float(coord[0]) + 90.0) / 0.1), 0, 1800))
+    jj = int(round((float(coord[1]) + 180.0) / 0.1)) % 3600
+    path = os.path.join(sdir, f"swe_cell_{ii}_{jj}.csv")
+    if not os.path.exists(path):
+        path = os.path.join(sdir, f"swe_{coord[0]:.4f}_{coord[1]:.4f}.csv")
+    if not os.path.exists(path):
+        return None
+    try:
+        df = pd.read_csv(path, parse_dates=['Date'])
+        if df.empty or 'Date' not in df.columns or 'snow_depth_m' not in df.columns:
+            return None
+        df['Date'] = pd.to_datetime(df['Date']).dt.normalize()
+        if df['Date'].min() > start + pd.Timedelta(days=14):
+            return None
+        sub = df[(df['Date'] >= start) & (df['Date'] <= end)]
+        if sub.empty:
+            return None
+        daily_sd = pd.Series(
+            pd.to_numeric(sub['snow_depth_m'], errors='coerce').to_numpy(dtype=float),
+            index=pd.DatetimeIndex(sub['Date']),
+        ).dropna()
+        if daily_sd.empty:
+            return None
+        if _seasonal_density_enabled():
+            return (daily_sd * seasonal_snow_density(daily_sd.index)).clip(lower=0.0)
+        return (daily_sd * float(SNOW_DEPTH_TO_SWE_MM)).clip(lower=0.0)
+    except Exception:
+        return None
+
+
 def _fetch_points_swe(coords: List[Tuple[float, float]], start: pd.Timestamp,
                       end: pd.Timestamp, tz: str = 'America/Denver') -> Dict[Tuple[float, float], pd.Series]:
     """
@@ -189,11 +247,21 @@ def _fetch_points_swe(coords: List[Tuple[float, float]], start: pd.Timestamp,
     lons_param = ','.join(f"{lon:.4f}" for _, lon in coords) if len(coords) > 1 else round(float(coords[0][1]), 4)
 
     parts_by_coord: Dict[Tuple[float, float], List[pd.Series]] = {c: [] for c in coords}
+    uncached_coords = []
     if start <= archive_end:
+        for c in coords:
+            cached_s = _load_preextracted_swe(c, start, archive_end)
+            if cached_s is not None and not cached_s.empty:
+                parts_by_coord[c].append(cached_s)
+            else:
+                uncached_coords.append(c)
+    if start <= archive_end and uncached_coords:
+        u_lats = ','.join(f"{lat:.4f}" for lat, _ in uncached_coords) if len(uncached_coords) > 1 else round(float(uncached_coords[0][0]), 4)
+        u_lons = ','.join(f"{lon:.4f}" for _, lon in uncached_coords) if len(uncached_coords) > 1 else round(float(uncached_coords[0][1]), 4)
         for cs, ce in data_utils.date_chunks(start.to_pydatetime(), archive_end.to_pydatetime(), ERA5_CHUNK_DAYS):
             params = {
-                'latitude': lats_param,
-                'longitude': lons_param,
+                'latitude': u_lats,
+                'longitude': u_lons,
                 'start_date': cs.strftime('%Y-%m-%d'),
                 'end_date': ce.strftime('%Y-%m-%d'),
                 'hourly': 'snow_depth',
@@ -208,9 +276,9 @@ def _fetch_points_swe(coords: List[Tuple[float, float]], start: pd.Timestamp,
             except ValueError:
                 continue
             items = raw if isinstance(raw, list) else [raw]
-            if len(items) != len(coords):
+            if len(items) != len(uncached_coords):
                 continue
-            for coord, item in zip(coords, items):
+            for coord, item in zip(uncached_coords, items):
                 daily = _parse_hourly_swe_block(item)
                 if not daily.empty:
                     parts_by_coord[coord].append(daily)
