@@ -105,9 +105,20 @@ class MetaStackerNet(nn.Module):
         fused = blended + bias_corr
 
         # Disagreement + base conformal band in log1p-flow space
-        t_steps = fused.size(1)
-        lo_base = self.q_lo_scale[:, :t_steps] if t_steps <= self.max_steps else self.q_lo_scale[:, -1:].expand(1, t_steps)
-        hi_base = self.q_hi_scale[:, :t_steps] if t_steps <= self.max_steps else self.q_hi_scale[:, -1:].expand(1, t_steps)
+        t_steps = int(fused.shape[1])
+        if t_steps == self.max_steps:
+            lo_base = self.q_lo_scale
+            hi_base = self.q_hi_scale
+        elif t_steps < self.max_steps:
+            lo_base = self.q_lo_scale[:, :t_steps]
+            hi_base = self.q_hi_scale[:, :t_steps]
+        else:
+            lo_base = F.interpolate(
+                self.q_lo_scale.unsqueeze(1), size=t_steps, mode='linear', align_corners=True
+            ).squeeze(1)
+            hi_base = F.interpolate(
+                self.q_hi_scale.unsqueeze(1), size=t_steps, mode='linear', align_corners=True
+            ).squeeze(1)
         neural_w = torch.clamp(context[:, :, 1], min=0.0)
         disagree = torch.clamp(context[:, :, 2], min=0.0)
         spread_lo = torch.sqrt(lo_base * lo_base + 0.25 * neural_w * neural_w + (self.disagree_mult * disagree) ** 2 + 1e-8)

@@ -769,6 +769,8 @@ def fetch_and_process_data(prefix, site_id, start_date, end_date, flow_data, noa
         'prior_data': prior_data,
         'gw_data': gw_data,
         'huc8': huc8,
+        'latitude': latitude,
+        'longitude': longitude,
     }
 
 
@@ -858,7 +860,7 @@ def fetch_station_merged(site_id, start_date, end_date):
         logger.warning(f"No usable data for site ID {site_id}. Skipping...")
         return pd.DataFrame()
 
-    return merge_dataframes(
+    merged = merge_dataframes(
         fetched['noaa_data'], flow_dataframe, site_id, start_date, end_date,
         swe_data=fetched['swe_data'],
         sm_data=fetched['sm_data'],
@@ -873,6 +875,14 @@ def fetch_station_merged(site_id, start_date, end_date):
         gridded_swe_data=fetched.get('gridded_swe_data'),
         prior_data=fetched.get('prior_data'),
         gw_data=fetched.get('gw_data'))
+    if not merged.empty and not gauge_providers.is_us_site(
+        site_id, lat=fetched.get('latitude'), lon=fetched.get('longitude')
+    ):
+        if fetched.get('latitude') is not None:
+            merged['latitude'] = float(fetched['latitude'])
+        if fetched.get('longitude') is not None:
+            merged['longitude'] = float(fetched['longitude'])
+    return merged
 
 
 def _resolve_cache_dir(cache_dir=None):

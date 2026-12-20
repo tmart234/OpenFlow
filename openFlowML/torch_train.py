@@ -470,6 +470,7 @@ def train_pipeline(
     station_areas_km2: Optional[dict] = None,
     forecast_table: Optional[pd.DataFrame] = None,
     feature_set: str = 'full',
+    static_schema: str = 'streamcat',
     disabled_sources: Sequence[str] = (),
     prune_dead_features: bool = True,
     use_static_attributes: bool = True,
@@ -498,10 +499,17 @@ def train_pipeline(
     calibration, step-matched final refit, and artifact persistence.
     """
     from data import build_station_attributes as bsa
+    from data import global_catalog
 
     cinfo = configure_torch_compute(force_cpu=force_cpu)
     bs = int(batch_size or cinfo['batch_size'])
-    attrs = station_attrs if station_attrs is not None else bsa.load_station_attributes()
+    schema_key = (static_schema or 'streamcat').strip().lower()
+    if station_attrs is not None:
+        attrs = station_attrs
+    elif schema_key == 'global':
+        attrs = global_catalog.build_global_catalog(include_chile_flagships=True)
+    else:
+        attrs = bsa.load_station_attributes()
     all_sites = sorted(data['site_id'].dropna().unique())
 
     enc_feats, dec_feats, seas_feats = windowing.resolve_feature_set(
@@ -518,12 +526,18 @@ def train_pipeline(
         )
 
     use_static = bool(use_static_attributes and any(isinstance(attrs.get(s), dict) for s in all_sites))
-    static_feature_names = list(bsa.STATIC_FEATURE_NAMES) if use_static else []
     static_scalers = None
     static_vectors = None
-    if use_static:
+    if use_static and schema_key == 'global':
+        static_feature_names = list(global_catalog.GLOBAL_STATIC_FEATURE_NAMES)
+        static_scalers = global_catalog.fit_global_static_scalers(attrs, all_sites, static_feature_names)
+        static_vectors = global_catalog.build_global_static_vectors(all_sites, attrs, static_scalers, static_feature_names)
+    elif use_static:
+        static_feature_names = list(bsa.STATIC_FEATURE_NAMES)
         static_scalers = bsa.fit_static_scalers(attrs, all_sites, static_feature_names)
         static_vectors = bsa.build_static_vectors(all_sites, attrs, static_scalers, static_feature_names)
+    else:
+        static_feature_names = []
 
     idx_all = windowing.build_indexed_windows(
         data, ENCODER_DAYS, DECODER_DAYS, scalers=scalers,
@@ -645,6 +659,7 @@ def train_pipeline(
             c for c in windowing.ALL_WINDOW_BUILT_DECODER_FEATURES if c in dec_feats
         ],
         'target_features': list(windowing.TARGET_FEATURES),
+        'static_schema': schema_key,
         'static_features': static_feature_names,
         'static_scalers': static_scalers,
         'seasonal_features': list(seas_feats) if seas_feats else [],
@@ -701,6 +716,7 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description='Train OpenFlow Seq2Seq model with PyTorch 2.x (RTX 6000 Ada)')
     parser.add_argument('--base-path', default=combine_data.get_base_path())
     parser.add_argument('--feature-set', default=os.getenv('OPENFLOW_FEATURE_SET', 'full'))
+    parser.add_argument('--static-schema', default=os.getenv('OPENFLOW_STATIC_SCHEMA', 'streamcat'))
     parser.add_argument('--epochs', type=int, default=_env_int('OPENFLOW_EPOCHS', DEFAULT_EPOCHS))
     parser.add_argument('--steady-stride', type=int, default=_env_int('OPENFLOW_STEADY_STRIDE', 1))
     parser.add_argument('--export', action='store_true', help='Run ONNX + CoreML 8+ export after saving')
@@ -709,7 +725,11 @@ def main(argv=None) -> int:
 
     base_path = os.path.abspath(args.base_path)
     from data import build_station_attributes as bsa
-    station_attrs = bsa.load_station_attributes()
+    from data import global_catalog
+    if args.static_schema.strip().lower() == 'global':
+        station_attrs = global_catalog.build_global_catalog(include_chile_flagships=True)
+    else:
+        station_attrs = bsa.load_station_attributes()
 
     cached = os.path.join(base_path, 'openFlowML', 'combined_data_all_sites.csv')
     if _env_bool('OPENFLOW_REUSE_COMBINED', False) and os.path.exists(cached):
@@ -762,6 +782,7 @@ def main(argv=None) -> int:
         station_areas_km2=station_areas_km2,
         forecast_table=forecast_table,
         feature_set=args.feature_set,
+        static_schema=args.static_schema,
         disabled_sources=disabled,
         prune_dead_features=_env_bool('OPENFLOW_PRUNE_DEAD_FEATURES', True),
         use_static_attributes=_env_bool('OPENFLOW_STATIC_ATTRIBUTES', True),

@@ -490,9 +490,15 @@ def prepare_inputs(site_id: str, art: dict, today=None, tz: Optional[str] = None
     if 'multimodel_forecast' in cfg_tc:
         os.environ['OPENFLOW_MULTIMODEL_FORECAST'] = '1' if cfg_tc['multimodel_forecast'] else '0'
     try:
+        from data import gauge_providers
         enc_days, dec_days = cfg_tc['encoder_days'], cfg_tc['decoder_days']
         reg = art['registry'].get(site_id)
-        tz = tz or (reg or {}).get('timezone', 'America/Denver')
+        prefix, sid = site_id.split(':', 1)
+        coords = _coords(site_id)
+        is_us = gauge_providers.is_us_site(site_id, lat=coords['lat'], lon=coords['lon'])
+        tz = tz or (reg or {}).get('timezone') or (
+            'America/Denver' if is_us else gauge_providers.resolve_timezone(coords['lat'], coords['lon'])
+        )
         now = pd.Timestamp.now(tz=tz) if today is None else pd.Timestamp(today)
         today = (now.tz_convert(tz).tz_localize(None) if now.tzinfo else now).normalize()
         hist_days = max(enc_days, seas_steps * seas_block) if seasonal_feats else enc_days
@@ -501,8 +507,6 @@ def prepare_inputs(site_id: str, art: dict, today=None, tz: Optional[str] = None
         elif 'wb_90d' in all_model_cols and 'wb_90d' in scalers:
             hist_days = max(hist_days, enc_days + 90)
         start = today - pd.Timedelta(days=hist_days + HISTORY_PAD_DAYS)
-        prefix, sid = site_id.split(':', 1)
-        coords = _coords(site_id)
 
         flow = _flow(site_id, start.to_pydatetime(), today.to_pydatetime(),
                      nws_lid=(reg or {}).get('nws_lid'), tz=tz)
@@ -518,7 +522,7 @@ def prepare_inputs(site_id: str, art: dict, today=None, tz: Optional[str] = None
         )
         fetched = combine_data.fetch_and_process_data(
             prefix, sid, start.to_pydatetime(), today.to_pydatetime(), flow,
-            noaa_fallback=gridmet_point_weather, coords=coords,
+            noaa_fallback=gridmet_point_weather if is_us else None, coords=coords,
             weather_source_override=wx_source,
             hydro_source_override=hydro_source,
             include_historical_prior=False,
@@ -537,7 +541,7 @@ def prepare_inputs(site_id: str, art: dict, today=None, tz: Optional[str] = None
             weather_fc = forecast_weather(coords['lat'], coords['lon'], tz, site_id=site_id)
         except TypeError:
             weather_fc = forecast_weather(coords['lat'], coords['lon'], tz)
-        if combine_data._disabled('OPENFLOW_DISABLE_BASIN_PRECIP'):
+        if (not is_us) or combine_data._disabled('OPENFLOW_DISABLE_BASIN_PRECIP'):
             _z_days = pd.date_range(today - pd.Timedelta(days=enc_days - 1),
                                     today + pd.Timedelta(days=dec_days), name='Date')
             zones_daily = pd.DataFrame(
@@ -699,6 +703,10 @@ def prepare_inputs(site_id: str, art: dict, today=None, tz: Optional[str] = None
             area_km2 = float(cfg_tc['station_areas_km2'][site_id])
         if not area_km2:
             area_km2 = bsa.station_area_km2(site_id, station_attrs)
+        if not area_km2:
+            meta_area = gauge_providers.get_metadata(site_id).get('area_km2')
+            if meta_area:
+                area_km2 = float(meta_area)
         if flow_units == 'mm_day' and (not area_km2 or area_km2 <= 0.0):
             raise InferenceError(f"Model expects specific discharge (mm/day) but area_km2 missing for {site_id}")
 

@@ -143,11 +143,11 @@ def solar_day_of_year_features(dates, latitude=None):
     """
     dt = pd.to_datetime(dates)
     if isinstance(dt, pd.DatetimeIndex):
-        day_of_year = dt.day_of_year.to_numpy(dtype='float64')
-        days_in_year = (365 + dt.is_leap_year.astype(int)).to_numpy(dtype='float64')
+        day_of_year = np.asarray(dt.day_of_year, dtype='float64')
+        days_in_year = 365.0 + np.asarray(dt.is_leap_year, dtype='float64')
     else:
-        day_of_year = dt.dt.day_of_year.to_numpy(dtype='float64')
-        days_in_year = (365 + dt.dt.is_leap_year.astype(int)).to_numpy(dtype='float64')
+        day_of_year = np.asarray(dt.dt.day_of_year, dtype='float64')
+        days_in_year = 365.0 + np.asarray(dt.dt.is_leap_year, dtype='float64')
     angle = 2.0 * np.pi * (day_of_year - 1.0) / days_in_year
     if latitude is not None:
         lat_arr = np.asarray(latitude, dtype='float64')

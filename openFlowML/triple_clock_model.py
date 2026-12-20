@@ -432,7 +432,7 @@ class TripleClockHydroModel(nn.Module):
         hh = self.drop(hh)
 
         # Condition hourly decoder on Clock 2's corresponding day prediction (Days 1..4 repeated 24x)
-        n_h_dec = h_dec_x.size(1)
+        n_h_dec = int(h_dec_x.shape[1])
         n_lead_days = max((n_h_dec + 23) // 24, 1)
         daily_guide = daily_flow[:, :n_lead_days, :].repeat_interleave(24, dim=1)[:, :n_h_dec, :]
 
