@@ -1,0 +1,3454 @@
+{
+  "_doc": [
+    "Upstream watershed wildfire burn histories built from MTBS / USGS HydroShare Fire-to-Faucet v1.2.0.",
+    "Each event records (year, month, burned_frac) for months where >= 0.5% of the upstream watershed burned.",
+    "Consumed by openFlowML/data/hydro_state.py to compute causal post-fire hydrological recovery (tau = 4 yr)."
+  ],
+  "_generated": "2026-12-09",
+  "USGS:10109000": [
+    {
+      "year": 2016,
+      "month": 8,
+      "burned_frac": 0.00882,
+      "burned_sqkm": 5.59
+    }
+  ],
+  "USGS:10113500": [
+    {
+      "year": 2012,
+      "month": 10,
+      "burned_frac": 0.02791,
+      "burned_sqkm": 18.92
+    }
+  ],
+  "DWR:ARKCANCO": [
+    {
+      "year": 2016,
+      "month": 7,
+      "burned_frac": 0.01111,
+      "burned_sqkm": 72.6
+    }
+  ],
+  "USGS:10219000": [
+    {
+      "year": 2002,
+      "month": 5,
+      "burned_frac": 0.02548,
+      "burned_sqkm": 331.25
+    },
+    {
+      "year": 2010,
+      "month": 7,
+      "burned_frac": 0.00811,
+      "burned_sqkm": 105.42
+    },
+    {
+      "year": 2012,
+      "month": 6,
+      "burned_frac": 0.00954,
+      "burned_sqkm": 123.98
+    },
+    {
+      "year": 2017,
+      "month": 6,
+      "burned_frac": 0.01608,
+      "burned_sqkm": 209.08
+    }
+  ],
+  "USGS:10234500": [
+    {
+      "year": 2016,
+      "month": 8,
+      "burned_frac": 0.05208,
+      "burned_sqkm": 12.41
+    },
+    {
+      "year": 2019,
+      "month": 6,
+      "burned_frac": 0.02831,
+      "burned_sqkm": 6.75
+    },
+    {
+      "year": 2019,
+      "month": 10,
+      "burned_frac": 0.02805,
+      "burned_sqkm": 6.69
+    }
+  ],
+  "USGS:09037500": [
+    {
+      "year": 2018,
+      "month": 6,
+      "burned_frac": 0.01032,
+      "burned_sqkm": 4.92
+    },
+    {
+      "year": 2020,
+      "month": 8,
+      "burned_frac": 0.12449,
+      "burned_sqkm": 59.41
+    }
+  ],
+  "USGS:09070500": [
+    {
+      "year": 2018,
+      "month": 7,
+      "burned_frac": 0.00577,
+      "burned_sqkm": 65.46
+    },
+    {
+      "year": 2020,
+      "month": 8,
+      "burned_frac": 0.00524,
+      "burned_sqkm": 59.41
+    },
+    {
+      "year": 2020,
+      "month": 10,
+      "burned_frac": 0.06743,
+      "burned_sqkm": 764.47
+    }
+  ],
+  "USGS:09085000": [
+    {
+      "year": 2018,
+      "month": 7,
+      "burned_frac": 0.01344,
+      "burned_sqkm": 50.61
+    }
+  ],
+  "USGS:09239500": [
+    {
+      "year": 2002,
+      "month": 7,
+      "burned_frac": 0.00674,
+      "burned_sqkm": 9.76
+    },
+    {
+      "year": 2018,
+      "month": 7,
+      "burned_frac": 0.01272,
+      "burned_sqkm": 18.41
+    },
+    {
+      "year": 2021,
+      "month": 6,
+      "burned_frac": 0.01193,
+      "burned_sqkm": 17.27
+    }
+  ],
+  "USGS:09266500": [
+    {
+      "year": 2000,
+      "month": 8,
+      "burned_frac": 0.01378,
+      "burned_sqkm": 3.64
+    }
+  ],
+  "USGS:07133000": [
+    {
+      "year": 2011,
+      "month": 6,
+      "burned_frac": 0.00594,
+      "burned_sqkm": 297.87
+    },
+    {
+      "year": 2018,
+      "month": 6,
+      "burned_frac": 0.00677,
+      "burned_sqkm": 339.63
+    }
+  ],
+  "USGS:07130500": [
+    {
+      "year": 2011,
+      "month": 6,
+      "burned_frac": 0.0063,
+      "burned_sqkm": 297.87
+    },
+    {
+      "year": 2018,
+      "month": 6,
+      "burned_frac": 0.00718,
+      "burned_sqkm": 339.63
+    }
+  ],
+  "USGS:06719505": [
+    {
+      "year": 2011,
+      "month": 3,
+      "burned_frac": 0.00503,
+      "burned_sqkm": 5.17
+    }
+  ],
+  "USGS:06751150": [
+    {
+      "year": 2017,
+      "month": 4,
+      "burned_frac": 0.00697,
+      "burned_sqkm": 6.4
+    },
+    {
+      "year": 2018,
+      "month": 3,
+      "burned_frac": 0.0059,
+      "burned_sqkm": 5.42
+    }
+  ],
+  "DWR:CLAFTCCO": [
+    {
+      "year": 2004,
+      "month": 3,
+      "burned_frac": 0.00884,
+      "burned_sqkm": 24.17
+    },
+    {
+      "year": 2012,
+      "month": 6,
+      "burned_frac": 0.08466,
+      "burned_sqkm": 231.43
+    },
+    {
+      "year": 2020,
+      "month": 8,
+      "burned_frac": 0.20427,
+      "burned_sqkm": 558.42
+    }
+  ],
+  "USGS:06186500": [
+    {
+      "year": 1988,
+      "month": 6,
+      "burned_frac": 0.04712,
+      "burned_sqkm": 122.52
+    },
+    {
+      "year": 1988,
+      "month": 7,
+      "burned_frac": 0.22558,
+      "burned_sqkm": 586.47
+    },
+    {
+      "year": 1994,
+      "month": 8,
+      "burned_frac": 0.01325,
+      "burned_sqkm": 34.44
+    },
+    {
+      "year": 2001,
+      "month": 8,
+      "burned_frac": 0.00631,
+      "burned_sqkm": 16.41
+    },
+    {
+      "year": 2002,
+      "month": 8,
+      "burned_frac": 0.00599,
+      "burned_sqkm": 15.58
+    },
+    {
+      "year": 2003,
+      "month": 8,
+      "burned_frac": 0.03205,
+      "burned_sqkm": 83.33
+    },
+    {
+      "year": 2007,
+      "month": 8,
+      "burned_frac": 0.01347,
+      "burned_sqkm": 35.02
+    },
+    {
+      "year": 2009,
+      "month": 9,
+      "burned_frac": 0.0167,
+      "burned_sqkm": 43.41
+    },
+    {
+      "year": 2013,
+      "month": 8,
+      "burned_frac": 0.00509,
+      "burned_sqkm": 13.24
+    }
+  ],
+  "USGS:09432000": [
+    {
+      "year": 1989,
+      "month": 6,
+      "burned_frac": 0.00703,
+      "burned_sqkm": 58.29
+    },
+    {
+      "year": 1992,
+      "month": 6,
+      "burned_frac": 0.01225,
+      "burned_sqkm": 101.54
+    },
+    {
+      "year": 1993,
+      "month": 5,
+      "burned_frac": 0.03153,
+      "burned_sqkm": 261.38
+    },
+    {
+      "year": 1995,
+      "month": 4,
+      "burned_frac": 0.00705,
+      "burned_sqkm": 58.41
+    },
+    {
+      "year": 1995,
+      "month": 6,
+      "burned_frac": 0.0095,
+      "burned_sqkm": 78.79
+    },
+    {
+      "year": 1996,
+      "month": 6,
+      "burned_frac": 0.00995,
+      "burned_sqkm": 82.46
+    },
+    {
+      "year": 1997,
+      "month": 4,
+      "burned_frac": 0.01108,
+      "burned_sqkm": 91.83
+    },
+    {
+      "year": 2000,
+      "month": 6,
+      "burned_frac": 0.00966,
+      "burned_sqkm": 80.09
+    },
+    {
+      "year": 2000,
+      "month": 7,
+      "burned_frac": 0.01563,
+      "burned_sqkm": 129.6
+    },
+    {
+      "year": 2001,
+      "month": 6,
+      "burned_frac": 0.01056,
+      "burned_sqkm": 87.51
+    },
+    {
+      "year": 2002,
+      "month": 3,
+      "burned_frac": 0.01811,
+      "burned_sqkm": 150.12
+    },
+    {
+      "year": 2002,
+      "month": 6,
+      "burned_frac": 0.00597,
+      "burned_sqkm": 49.52
+    },
+    {
+      "year": 2003,
+      "month": 4,
+      "burned_frac": 0.02772,
+      "burned_sqkm": 229.84
+    },
+    {
+      "year": 2003,
+      "month": 5,
+      "burned_frac": 0.05563,
+      "burned_sqkm": 461.16
+    },
+    {
+      "year": 2003,
+      "month": 6,
+      "burned_frac": 0.00673,
+      "burned_sqkm": 55.8
+    },
+    {
+      "year": 2004,
+      "month": 6,
+      "burned_frac": 0.00602,
+      "burned_sqkm": 49.88
+    },
+    {
+      "year": 2005,
+      "month": 5,
+      "burned_frac": 0.03425,
+      "burned_sqkm": 283.93
+    },
+    {
+      "year": 2006,
+      "month": 5,
+      "burned_frac": 0.00555,
+      "burned_sqkm": 46.04
+    },
+    {
+      "year": 2006,
+      "month": 6,
+      "burned_frac": 0.0213,
+      "burned_sqkm": 176.56
+    },
+    {
+      "year": 2007,
+      "month": 6,
+      "burned_frac": 0.00895,
+      "burned_sqkm": 74.16
+    },
+    {
+      "year": 2009,
+      "month": 5,
+      "burned_frac": 0.01563,
+      "burned_sqkm": 129.58
+    },
+    {
+      "year": 2009,
+      "month": 6,
+      "burned_frac": 0.00624,
+      "burned_sqkm": 51.72
+    },
+    {
+      "year": 2011,
+      "month": 4,
+      "burned_frac": 0.04138,
+      "burned_sqkm": 343.01
+    },
+    {
+      "year": 2012,
+      "month": 5,
+      "burned_frac": 0.09428,
+      "burned_sqkm": 781.56
+    },
+    {
+      "year": 2013,
+      "month": 6,
+      "burned_frac": 0.00561,
+      "burned_sqkm": 46.53
+    },
+    {
+      "year": 2016,
+      "month": 5,
+      "burned_frac": 0.00531,
+      "burned_sqkm": 43.99
+    },
+    {
+      "year": 2016,
+      "month": 7,
+      "burned_frac": 0.00639,
+      "burned_sqkm": 53.01
+    },
+    {
+      "year": 2017,
+      "month": 6,
+      "burned_frac": 0.02218,
+      "burned_sqkm": 183.85
+    },
+    {
+      "year": 2019,
+      "month": 6,
+      "burned_frac": 0.00716,
+      "burned_sqkm": 59.36
+    },
+    {
+      "year": 2020,
+      "month": 6,
+      "burned_frac": 0.02704,
+      "burned_sqkm": 224.19
+    },
+    {
+      "year": 2021,
+      "month": 5,
+      "burned_frac": 0.05309,
+      "burned_sqkm": 440.09
+    },
+    {
+      "year": 2022,
+      "month": 5,
+      "burned_frac": 0.0847,
+      "burned_sqkm": 702.15
+    },
+    {
+      "year": 2023,
+      "month": 5,
+      "burned_frac": 0.03225,
+      "burned_sqkm": 267.39
+    },
+    {
+      "year": 2023,
+      "month": 7,
+      "burned_frac": 0.01913,
+      "burned_sqkm": 158.62
+    }
+  ],
+  "USGS:09251000": [
+    {
+      "year": 2002,
+      "month": 7,
+      "burned_frac": 0.01194,
+      "burned_sqkm": 104.29
+    },
+    {
+      "year": 2020,
+      "month": 9,
+      "burned_frac": 0.00966,
+      "burned_sqkm": 84.36
+    }
+  ],
+  "USGS:09260050": [
+    {
+      "year": 2002,
+      "month": 7,
+      "burned_frac": 0.00514,
+      "burned_sqkm": 104.29
+    },
+    {
+      "year": 2008,
+      "month": 8,
+      "burned_frac": 0.00644,
+      "burned_sqkm": 130.69
+    }
+  ],
+  "USGS:09163500": [
+    {
+      "year": 2020,
+      "month": 7,
+      "burned_frac": 0.01212,
+      "burned_sqkm": 559.01
+    },
+    {
+      "year": 2020,
+      "month": 10,
+      "burned_frac": 0.01658,
+      "burned_sqkm": 764.47
+    }
+  ],
+  "USGS:09095500": [
+    {
+      "year": 2018,
+      "month": 7,
+      "burned_frac": 0.00616,
+      "burned_sqkm": 126.96
+    },
+    {
+      "year": 2020,
+      "month": 7,
+      "burned_frac": 0.01767,
+      "burned_sqkm": 364.29
+    },
+    {
+      "year": 2020,
+      "month": 8,
+      "burned_frac": 0.00891,
+      "burned_sqkm": 183.66
+    },
+    {
+      "year": 2020,
+      "month": 10,
+      "burned_frac": 0.03709,
+      "burned_sqkm": 764.47
+    }
+  ],
+  "USGS:09223000": [
+    {
+      "year": 2008,
+      "month": 9,
+      "burned_frac": 0.01647,
+      "burned_sqkm": 5.5
+    },
+    {
+      "year": 2010,
+      "month": 9,
+      "burned_frac": 0.05217,
+      "burned_sqkm": 17.42
+    },
+    {
+      "year": 2017,
+      "month": 8,
+      "burned_frac": 0.02638,
+      "burned_sqkm": 8.81
+    }
+  ],
+  "USGS:09224700": [
+    {
+      "year": 2010,
+      "month": 9,
+      "burned_frac": 0.00671,
+      "burned_sqkm": 51.73
+    }
+  ],
+  "USGS:08361000": [
+    {
+      "year": 2011,
+      "month": 6,
+      "burned_frac": 0.00954,
+      "burned_sqkm": 650.19
+    },
+    {
+      "year": 2013,
+      "month": 6,
+      "burned_frac": 0.00509,
+      "burned_sqkm": 346.86
+    }
+  ],
+  "USGS:09180500": [
+    {
+      "year": 2018,
+      "month": 7,
+      "burned_frac": 0.00584,
+      "burned_sqkm": 361.56
+    },
+    {
+      "year": 2020,
+      "month": 7,
+      "burned_frac": 0.00902,
+      "burned_sqkm": 559.01
+    },
+    {
+      "year": 2020,
+      "month": 10,
+      "burned_frac": 0.01234,
+      "burned_sqkm": 764.47
+    }
+  ],
+  "USGS:10217000": [
+    {
+      "year": 2002,
+      "month": 5,
+      "burned_frac": 0.02617,
+      "burned_sqkm": 331.25
+    },
+    {
+      "year": 2010,
+      "month": 7,
+      "burned_frac": 0.00833,
+      "burned_sqkm": 105.42
+    },
+    {
+      "year": 2012,
+      "month": 6,
+      "burned_frac": 0.0098,
+      "burned_sqkm": 123.98
+    },
+    {
+      "year": 2017,
+      "month": 6,
+      "burned_frac": 0.01652,
+      "burned_sqkm": 209.08
+    }
+  ],
+  "USGS:09314500": [
+    {
+      "year": 2012,
+      "month": 6,
+      "burned_frac": 0.01867,
+      "burned_sqkm": 84.49
+    },
+    {
+      "year": 2021,
+      "month": 6,
+      "burned_frac": 0.01134,
+      "burned_sqkm": 51.33
+    }
+  ],
+  "USGS:06025500": [
+    {
+      "year": 2000,
+      "month": 7,
+      "burned_frac": 0.02372,
+      "burned_sqkm": 151.94
+    },
+    {
+      "year": 2007,
+      "month": 7,
+      "burned_frac": 0.00851,
+      "burned_sqkm": 54.52
+    },
+    {
+      "year": 2007,
+      "month": 8,
+      "burned_frac": 0.01632,
+      "burned_sqkm": 104.55
+    },
+    {
+      "year": 2021,
+      "month": 7,
+      "burned_frac": 0.05687,
+      "burned_sqkm": 364.31
+    },
+    {
+      "year": 2022,
+      "month": 8,
+      "burned_frac": 0.00606,
+      "burned_sqkm": 38.82
+    }
+  ],
+  "USGS:06207500": [
+    {
+      "year": 1988,
+      "month": 6,
+      "burned_frac": 0.00727,
+      "burned_sqkm": 21.93
+    },
+    {
+      "year": 1988,
+      "month": 7,
+      "burned_frac": 0.13023,
+      "burned_sqkm": 393.16
+    },
+    {
+      "year": 2003,
+      "month": 7,
+      "burned_frac": 0.00733,
+      "burned_sqkm": 22.12
+    },
+    {
+      "year": 2011,
+      "month": 8,
+      "burned_frac": 0.00879,
+      "burned_sqkm": 26.54
+    }
+  ],
+  "USGS:09306500": [
+    {
+      "year": 1996,
+      "month": 8,
+      "burned_frac": 0.00508,
+      "burned_sqkm": 51.24
+    },
+    {
+      "year": 2000,
+      "month": 7,
+      "burned_frac": 0.00507,
+      "burned_sqkm": 51.18
+    },
+    {
+      "year": 2002,
+      "month": 7,
+      "burned_frac": 0.00861,
+      "burned_sqkm": 86.88
+    },
+    {
+      "year": 2012,
+      "month": 6,
+      "burned_frac": 0.00503,
+      "burned_sqkm": 50.77
+    },
+    {
+      "year": 2017,
+      "month": 6,
+      "burned_frac": 0.00716,
+      "burned_sqkm": 72.21
+    },
+    {
+      "year": 2018,
+      "month": 7,
+      "burned_frac": 0.00757,
+      "burned_sqkm": 76.4
+    },
+    {
+      "year": 2021,
+      "month": 6,
+      "burned_frac": 0.00505,
+      "burned_sqkm": 50.97
+    }
+  ],
+  "USGS:06324500": [
+    {
+      "year": 2012,
+      "month": 6,
+      "burned_frac": 0.00522,
+      "burned_sqkm": 108.52
+    },
+    {
+      "year": 2024,
+      "month": 8,
+      "burned_frac": 0.04787,
+      "burned_sqkm": 994.97
+    }
+  ],
+  "USGS:10011500": [
+    {
+      "year": 2002,
+      "month": 6,
+      "burned_frac": 0.06991,
+      "burned_sqkm": 31.9
+    }
+  ],
+  "USGS:10038000": [
+    {
+      "year": 1994,
+      "month": 8,
+      "burned_frac": 0.00712,
+      "burned_sqkm": 44.25
+    },
+    {
+      "year": 1999,
+      "month": 8,
+      "burned_frac": 0.00988,
+      "burned_sqkm": 61.41
+    },
+    {
+      "year": 2002,
+      "month": 6,
+      "burned_frac": 0.00764,
+      "burned_sqkm": 47.44
+    },
+    {
+      "year": 2007,
+      "month": 9,
+      "burned_frac": 0.01059,
+      "burned_sqkm": 65.79
+    }
+  ],
+  "USGS:06317000": [
+    {
+      "year": 2024,
+      "month": 8,
+      "burned_frac": 0.04627,
+      "burned_sqkm": 709.22
+    }
+  ],
+  "USGS:09406000": [
+    {
+      "year": 1996,
+      "month": 7,
+      "burned_frac": 0.01397,
+      "burned_sqkm": 33.38
+    },
+    {
+      "year": 1997,
+      "month": 5,
+      "burned_frac": 0.00797,
+      "burned_sqkm": 19.04
+    },
+    {
+      "year": 2002,
+      "month": 6,
+      "burned_frac": 0.00993,
+      "burned_sqkm": 23.73
+    },
+    {
+      "year": 2004,
+      "month": 9,
+      "burned_frac": 0.00522,
+      "burned_sqkm": 12.47
+    },
+    {
+      "year": 2006,
+      "month": 6,
+      "burned_frac": 0.02885,
+      "burned_sqkm": 68.94
+    },
+    {
+      "year": 2007,
+      "month": 7,
+      "burned_frac": 0.01388,
+      "burned_sqkm": 33.16
+    },
+    {
+      "year": 2012,
+      "month": 7,
+      "burned_frac": 0.0114,
+      "burned_sqkm": 27.24
+    }
+  ],
+  "USGS:09408150": [
+    {
+      "year": 1986,
+      "month": 6,
+      "burned_frac": 0.00895,
+      "burned_sqkm": 34.47
+    },
+    {
+      "year": 1996,
+      "month": 7,
+      "burned_frac": 0.00867,
+      "burned_sqkm": 33.38
+    },
+    {
+      "year": 2002,
+      "month": 6,
+      "burned_frac": 0.00616,
+      "burned_sqkm": 23.73
+    },
+    {
+      "year": 2002,
+      "month": 7,
+      "burned_frac": 0.00863,
+      "burned_sqkm": 33.22
+    },
+    {
+      "year": 2005,
+      "month": 6,
+      "burned_frac": 0.01396,
+      "burned_sqkm": 53.76
+    },
+    {
+      "year": 2006,
+      "month": 6,
+      "burned_frac": 0.01791,
+      "burned_sqkm": 68.94
+    },
+    {
+      "year": 2006,
+      "month": 7,
+      "burned_frac": 0.00623,
+      "burned_sqkm": 23.98
+    },
+    {
+      "year": 2007,
+      "month": 7,
+      "burned_frac": 0.00861,
+      "burned_sqkm": 33.16
+    },
+    {
+      "year": 2009,
+      "month": 7,
+      "burned_frac": 0.01425,
+      "burned_sqkm": 54.85
+    },
+    {
+      "year": 2012,
+      "month": 7,
+      "burned_frac": 0.00708,
+      "burned_sqkm": 27.24
+    }
+  ],
+  "USGS:09217000": [
+    {
+      "year": 2012,
+      "month": 6,
+      "burned_frac": 0.00963,
+      "burned_sqkm": 235.23
+    }
+  ],
+  "USGS:09234500": [
+    {
+      "year": 2012,
+      "month": 6,
+      "burned_frac": 0.00614,
+      "burned_sqkm": 235.23
+    }
+  ],
+  "USGS:10130500": [
+    {
+      "year": 1992,
+      "month": 7,
+      "burned_frac": 0.00898,
+      "burned_sqkm": 9.58
+    },
+    {
+      "year": 2013,
+      "month": 8,
+      "burned_frac": 0.00765,
+      "burned_sqkm": 8.17
+    },
+    {
+      "year": 2016,
+      "month": 7,
+      "burned_frac": 0.01698,
+      "burned_sqkm": 18.13
+    },
+    {
+      "year": 2024,
+      "month": 6,
+      "burned_frac": 0.01432,
+      "burned_sqkm": 15.28
+    }
+  ],
+  "USGS:10128500": [
+    {
+      "year": 2016,
+      "month": 7,
+      "burned_frac": 0.04298,
+      "burned_sqkm": 18.13
+    }
+  ],
+  "USGS:10150500": [
+    {
+      "year": 2001,
+      "month": 7,
+      "burned_frac": 0.01166,
+      "burned_sqkm": 19.0
+    },
+    {
+      "year": 2009,
+      "month": 7,
+      "burned_frac": 0.00579,
+      "burned_sqkm": 9.43
+    },
+    {
+      "year": 2010,
+      "month": 7,
+      "burned_frac": 0.00505,
+      "burned_sqkm": 8.22
+    },
+    {
+      "year": 2012,
+      "month": 6,
+      "burned_frac": 0.04586,
+      "burned_sqkm": 74.71
+    },
+    {
+      "year": 2016,
+      "month": 9,
+      "burned_frac": 0.00772,
+      "burned_sqkm": 12.57
+    },
+    {
+      "year": 2017,
+      "month": 8,
+      "burned_frac": 0.0271,
+      "burned_sqkm": 44.15
+    },
+    {
+      "year": 2018,
+      "month": 8,
+      "burned_frac": 0.07656,
+      "burned_sqkm": 124.75
+    },
+    {
+      "year": 2018,
+      "month": 9,
+      "burned_frac": 0.253,
+      "burned_sqkm": 412.22
+    },
+    {
+      "year": 2021,
+      "month": 6,
+      "burned_frac": 0.02058,
+      "burned_sqkm": 33.54
+    }
+  ],
+  "USGS:10155000": [
+    {
+      "year": 2001,
+      "month": 8,
+      "burned_frac": 0.01687,
+      "burned_sqkm": 9.36
+    },
+    {
+      "year": 2024,
+      "month": 9,
+      "burned_frac": 0.12649,
+      "burned_sqkm": 70.15
+    }
+  ],
+  "USGS:10171000": [
+    {
+      "year": 1995,
+      "month": 8,
+      "burned_frac": 0.00602,
+      "burned_sqkm": 49.62
+    },
+    {
+      "year": 2000,
+      "month": 7,
+      "burned_frac": 0.01082,
+      "burned_sqkm": 89.18
+    },
+    {
+      "year": 2001,
+      "month": 7,
+      "burned_frac": 0.00741,
+      "burned_sqkm": 61.08
+    },
+    {
+      "year": 2007,
+      "month": 7,
+      "burned_frac": 0.01004,
+      "burned_sqkm": 82.81
+    },
+    {
+      "year": 2012,
+      "month": 6,
+      "burned_frac": 0.01127,
+      "burned_sqkm": 92.91
+    },
+    {
+      "year": 2017,
+      "month": 8,
+      "burned_frac": 0.00536,
+      "burned_sqkm": 44.15
+    },
+    {
+      "year": 2018,
+      "month": 8,
+      "burned_frac": 0.02504,
+      "burned_sqkm": 206.46
+    },
+    {
+      "year": 2018,
+      "month": 9,
+      "burned_frac": 0.05026,
+      "burned_sqkm": 414.38
+    },
+    {
+      "year": 2019,
+      "month": 8,
+      "burned_frac": 0.00543,
+      "burned_sqkm": 44.73
+    },
+    {
+      "year": 2020,
+      "month": 6,
+      "burned_frac": 0.00616,
+      "burned_sqkm": 50.79
+    },
+    {
+      "year": 2024,
+      "month": 9,
+      "burned_frac": 0.00851,
+      "burned_sqkm": 70.15
+    }
+  ],
+  "USGS:10189000": [
+    {
+      "year": 2002,
+      "month": 5,
+      "burned_frac": 0.09022,
+      "burned_sqkm": 280.12
+    },
+    {
+      "year": 2022,
+      "month": 5,
+      "burned_frac": 0.00564,
+      "burned_sqkm": 17.5
+    }
+  ],
+  "USGS:10183500": [
+    {
+      "year": 1989,
+      "month": 7,
+      "burned_frac": 0.01131,
+      "burned_sqkm": 31.2
+    },
+    {
+      "year": 1996,
+      "month": 6,
+      "burned_frac": 0.00522,
+      "burned_sqkm": 14.4
+    },
+    {
+      "year": 2002,
+      "month": 5,
+      "burned_frac": 0.01853,
+      "burned_sqkm": 51.13
+    },
+    {
+      "year": 2017,
+      "month": 6,
+      "burned_frac": 0.07578,
+      "burned_sqkm": 209.08
+    },
+    {
+      "year": 2023,
+      "month": 8,
+      "burned_frac": 0.00767,
+      "burned_sqkm": 21.16
+    }
+  ],
+  "USGS:10174500": [
+    {
+      "year": 1989,
+      "month": 7,
+      "burned_frac": 0.04305,
+      "burned_sqkm": 31.2
+    },
+    {
+      "year": 2012,
+      "month": 7,
+      "burned_frac": 0.00776,
+      "burned_sqkm": 5.62
+    },
+    {
+      "year": 2017,
+      "month": 6,
+      "burned_frac": 0.0248,
+      "burned_sqkm": 17.97
+    }
+  ],
+  "USGS:09288000": [
+    {
+      "year": 2018,
+      "month": 7,
+      "burned_frac": 0.03674,
+      "burned_sqkm": 13.41
+    }
+  ],
+  "USGS:09277500": [
+    {
+      "year": 2018,
+      "month": 8,
+      "burned_frac": 0.02222,
+      "burned_sqkm": 20.56
+    },
+    {
+      "year": 2024,
+      "month": 9,
+      "burned_frac": 0.07928,
+      "burned_sqkm": 73.35
+    }
+  ],
+  "USGS:09295000": [
+    {
+      "year": 2018,
+      "month": 7,
+      "burned_frac": 0.04246,
+      "burned_sqkm": 282.25
+    },
+    {
+      "year": 2020,
+      "month": 8,
+      "burned_frac": 0.06587,
+      "burned_sqkm": 437.87
+    },
+    {
+      "year": 2024,
+      "month": 9,
+      "burned_frac": 0.01104,
+      "burned_sqkm": 73.35
+    }
+  ],
+  "USGS:06115200": [
+    {
+      "year": 1988,
+      "month": 7,
+      "burned_frac": 0.01499,
+      "burned_sqkm": 1540.04
+    },
+    {
+      "year": 2021,
+      "month": 7,
+      "burned_frac": 0.00757,
+      "burned_sqkm": 777.48
+    }
+  ],
+  "USGS:06089000": [
+    {
+      "year": 1988,
+      "month": 6,
+      "burned_frac": 0.0289,
+      "burned_sqkm": 132.71
+    },
+    {
+      "year": 1988,
+      "month": 7,
+      "burned_frac": 0.03745,
+      "burned_sqkm": 171.96
+    },
+    {
+      "year": 2001,
+      "month": 9,
+      "burned_frac": 0.00643,
+      "burned_sqkm": 29.53
+    },
+    {
+      "year": 2007,
+      "month": 6,
+      "burned_frac": 0.05056,
+      "burned_sqkm": 232.18
+    },
+    {
+      "year": 2012,
+      "month": 7,
+      "burned_frac": 0.01704,
+      "burned_sqkm": 78.23
+    },
+    {
+      "year": 2013,
+      "month": 7,
+      "burned_frac": 0.01208,
+      "burned_sqkm": 55.49
+    },
+    {
+      "year": 2015,
+      "month": 8,
+      "burned_frac": 0.01357,
+      "burned_sqkm": 62.33
+    }
+  ],
+  "USGS:06090800": [
+    {
+      "year": 1988,
+      "month": 6,
+      "burned_frac": 0.00584,
+      "burned_sqkm": 365.58
+    },
+    {
+      "year": 1988,
+      "month": 7,
+      "burned_frac": 0.02461,
+      "burned_sqkm": 1540.04
+    },
+    {
+      "year": 2000,
+      "month": 7,
+      "burned_frac": 0.00528,
+      "burned_sqkm": 330.35
+    },
+    {
+      "year": 2000,
+      "month": 8,
+      "burned_frac": 0.00659,
+      "burned_sqkm": 412.55
+    },
+    {
+      "year": 2021,
+      "month": 7,
+      "burned_frac": 0.01242,
+      "burned_sqkm": 777.48
+    }
+  ],
+  "USGS:06120500": [
+    {
+      "year": 1988,
+      "month": 8,
+      "burned_frac": 0.00716,
+      "burned_sqkm": 20.66
+    }
+  ],
+  "USGS:06130500": [
+    {
+      "year": 1984,
+      "month": 8,
+      "burned_frac": 0.01421,
+      "burned_sqkm": 285.43
+    },
+    {
+      "year": 1999,
+      "month": 7,
+      "burned_frac": 0.00675,
+      "burned_sqkm": 135.63
+    },
+    {
+      "year": 2008,
+      "month": 8,
+      "burned_frac": 0.00522,
+      "burned_sqkm": 104.79
+    },
+    {
+      "year": 2012,
+      "month": 8,
+      "burned_frac": 0.00935,
+      "burned_sqkm": 187.82
+    },
+    {
+      "year": 2020,
+      "month": 9,
+      "burned_frac": 0.00677,
+      "burned_sqkm": 136.05
+    }
+  ],
+  "USGS:06287000": [
+    {
+      "year": 1996,
+      "month": 8,
+      "burned_frac": 0.00977,
+      "burned_sqkm": 498.01
+    },
+    {
+      "year": 2000,
+      "month": 8,
+      "burned_frac": 0.01142,
+      "burned_sqkm": 581.85
+    },
+    {
+      "year": 2008,
+      "month": 7,
+      "burned_frac": 0.00554,
+      "burned_sqkm": 282.19
+    }
+  ],
+  "USGS:06279500": [
+    {
+      "year": 1996,
+      "month": 8,
+      "burned_frac": 0.0122,
+      "burned_sqkm": 498.01
+    },
+    {
+      "year": 2000,
+      "month": 8,
+      "burned_frac": 0.01412,
+      "burned_sqkm": 576.26
+    }
+  ],
+  "USGS:06235500": [
+    {
+      "year": 2002,
+      "month": 6,
+      "burned_frac": 0.01132,
+      "burned_sqkm": 55.87
+    },
+    {
+      "year": 2002,
+      "month": 8,
+      "burned_frac": 0.01126,
+      "burned_sqkm": 55.56
+    },
+    {
+      "year": 2012,
+      "month": 8,
+      "burned_frac": 0.01038,
+      "burned_sqkm": 51.2
+    }
+  ],
+  "USGS:06228000": [
+    {
+      "year": 2011,
+      "month": 7,
+      "burned_frac": 0.01757,
+      "burned_sqkm": 105.32
+    },
+    {
+      "year": 2012,
+      "month": 8,
+      "burned_frac": 0.0179,
+      "burned_sqkm": 107.26
+    },
+    {
+      "year": 2016,
+      "month": 7,
+      "burned_frac": 0.00989,
+      "burned_sqkm": 59.3
+    }
+  ],
+  "USGS:06309000": [
+    {
+      "year": 1988,
+      "month": 6,
+      "burned_frac": 0.0057,
+      "burned_sqkm": 701.77
+    },
+    {
+      "year": 1988,
+      "month": 7,
+      "burned_frac": 0.02199,
+      "burned_sqkm": 2709.27
+    },
+    {
+      "year": 1996,
+      "month": 8,
+      "burned_frac": 0.00642,
+      "burned_sqkm": 790.94
+    },
+    {
+      "year": 2006,
+      "month": 7,
+      "burned_frac": 0.00991,
+      "burned_sqkm": 1221.23
+    },
+    {
+      "year": 2006,
+      "month": 8,
+      "burned_frac": 0.00865,
+      "burned_sqkm": 1065.86
+    },
+    {
+      "year": 2012,
+      "month": 6,
+      "burned_frac": 0.00863,
+      "burned_sqkm": 1062.69
+    },
+    {
+      "year": 2012,
+      "month": 7,
+      "burned_frac": 0.00584,
+      "burned_sqkm": 719.83
+    },
+    {
+      "year": 2012,
+      "month": 8,
+      "burned_frac": 0.00671,
+      "burned_sqkm": 827.14
+    },
+    {
+      "year": 2017,
+      "month": 8,
+      "burned_frac": 0.00643,
+      "burned_sqkm": 792.76
+    },
+    {
+      "year": 2021,
+      "month": 8,
+      "burned_frac": 0.00616,
+      "burned_sqkm": 758.43
+    },
+    {
+      "year": 2024,
+      "month": 8,
+      "burned_frac": 0.00569,
+      "burned_sqkm": 700.81
+    }
+  ],
+  "USGS:06630000": [
+    {
+      "year": 2016,
+      "month": 6,
+      "burned_frac": 0.01636,
+      "burned_sqkm": 178.96
+    },
+    {
+      "year": 2018,
+      "month": 9,
+      "burned_frac": 0.01068,
+      "burned_sqkm": 116.78
+    },
+    {
+      "year": 2020,
+      "month": 9,
+      "burned_frac": 0.06044,
+      "burned_sqkm": 661.15
+    }
+  ],
+  "USGS:06625000": [
+    {
+      "year": 2016,
+      "month": 8,
+      "burned_frac": 0.01166,
+      "burned_sqkm": 7.92
+    },
+    {
+      "year": 2018,
+      "month": 9,
+      "burned_frac": 0.01603,
+      "burned_sqkm": 10.88
+    }
+  ],
+  "USGS:06627000": [
+    {
+      "year": 2016,
+      "month": 6,
+      "burned_frac": 0.02449,
+      "burned_sqkm": 178.96
+    },
+    {
+      "year": 2018,
+      "month": 9,
+      "burned_frac": 0.01598,
+      "burned_sqkm": 116.78
+    },
+    {
+      "year": 2020,
+      "month": 9,
+      "burned_frac": 0.08626,
+      "burned_sqkm": 630.34
+    }
+  ],
+  "USGS:06620000": [
+    {
+      "year": 2002,
+      "month": 8,
+      "burned_frac": 0.00568,
+      "burned_sqkm": 20.96
+    },
+    {
+      "year": 2016,
+      "month": 6,
+      "burned_frac": 0.01501,
+      "burned_sqkm": 55.36
+    },
+    {
+      "year": 2020,
+      "month": 9,
+      "burned_frac": 0.00836,
+      "burned_sqkm": 30.85
+    }
+  ],
+  "USGS:09371000": [
+    {
+      "year": 1989,
+      "month": 7,
+      "burned_frac": 0.00722,
+      "burned_sqkm": 9.82
+    },
+    {
+      "year": 1996,
+      "month": 8,
+      "burned_frac": 0.01426,
+      "burned_sqkm": 19.4
+    },
+    {
+      "year": 2000,
+      "month": 7,
+      "burned_frac": 0.06722,
+      "burned_sqkm": 91.45
+    },
+    {
+      "year": 2000,
+      "month": 8,
+      "burned_frac": 0.01554,
+      "burned_sqkm": 21.14
+    },
+    {
+      "year": 2002,
+      "month": 7,
+      "burned_frac": 0.00773,
+      "burned_sqkm": 10.52
+    },
+    {
+      "year": 2003,
+      "month": 7,
+      "burned_frac": 0.00686,
+      "burned_sqkm": 9.33
+    },
+    {
+      "year": 2005,
+      "month": 7,
+      "burned_frac": 0.00556,
+      "burned_sqkm": 7.57
+    },
+    {
+      "year": 2012,
+      "month": 6,
+      "burned_frac": 0.03242,
+      "burned_sqkm": 44.1
+    }
+  ],
+  "USGS:09361500": [
+    {
+      "year": 2002,
+      "month": 6,
+      "burned_frac": 0.01552,
+      "burned_sqkm": 27.32
+    },
+    {
+      "year": 2018,
+      "month": 6,
+      "burned_frac": 0.12668,
+      "burned_sqkm": 223.07
+    }
+  ],
+  "USGS:09363500": [
+    {
+      "year": 1994,
+      "month": 7,
+      "burned_frac": 0.0123,
+      "burned_sqkm": 34.55
+    },
+    {
+      "year": 2002,
+      "month": 6,
+      "burned_frac": 0.03771,
+      "burned_sqkm": 105.95
+    },
+    {
+      "year": 2018,
+      "month": 6,
+      "burned_frac": 0.0794,
+      "burned_sqkm": 223.07
+    }
+  ],
+  "USGS:09364500": [
+    {
+      "year": 1994,
+      "month": 7,
+      "burned_frac": 0.0099,
+      "burned_sqkm": 34.55
+    },
+    {
+      "year": 2002,
+      "month": 6,
+      "burned_frac": 0.03037,
+      "burned_sqkm": 105.95
+    },
+    {
+      "year": 2018,
+      "month": 6,
+      "burned_frac": 0.06394,
+      "burned_sqkm": 223.07
+    }
+  ],
+  "USGS:09342500": [
+    {
+      "year": 2013,
+      "month": 6,
+      "burned_frac": 0.10452,
+      "burned_sqkm": 76.02
+    },
+    {
+      "year": 2013,
+      "month": 9,
+      "burned_frac": 0.00739,
+      "burned_sqkm": 5.37
+    },
+    {
+      "year": 2023,
+      "month": 8,
+      "burned_frac": 0.01436,
+      "burned_sqkm": 10.45
+    }
+  ],
+  "USGS:06670500": [
+    {
+      "year": 2002,
+      "month": 6,
+      "burned_frac": 0.00681,
+      "burned_sqkm": 79.42
+    },
+    {
+      "year": 2011,
+      "month": 8,
+      "burned_frac": 0.00593,
+      "burned_sqkm": 69.17
+    },
+    {
+      "year": 2012,
+      "month": 6,
+      "burned_frac": 0.03261,
+      "burned_sqkm": 380.22
+    },
+    {
+      "year": 2018,
+      "month": 6,
+      "burned_frac": 0.00662,
+      "burned_sqkm": 77.17
+    },
+    {
+      "year": 2018,
+      "month": 8,
+      "burned_frac": 0.00823,
+      "burned_sqkm": 95.91
+    },
+    {
+      "year": 2020,
+      "month": 9,
+      "burned_frac": 0.00839,
+      "burned_sqkm": 97.81
+    }
+  ],
+  "USGS:08290000": [
+    {
+      "year": 2010,
+      "month": 6,
+      "burned_frac": 0.00639,
+      "burned_sqkm": 50.93
+    }
+  ],
+  "USGS:08276500": [
+    {
+      "year": 2013,
+      "month": 6,
+      "burned_frac": 0.01966,
+      "burned_sqkm": 329.48
+    },
+    {
+      "year": 2018,
+      "month": 6,
+      "burned_frac": 0.00634,
+      "burned_sqkm": 106.26
+    }
+  ],
+  "USGS:08279500": [
+    {
+      "year": 2013,
+      "month": 6,
+      "burned_frac": 0.0179,
+      "burned_sqkm": 329.48
+    },
+    {
+      "year": 2018,
+      "month": 6,
+      "burned_frac": 0.00624,
+      "burned_sqkm": 114.86
+    }
+  ],
+  "USGS:08313000": [
+    {
+      "year": 2011,
+      "month": 6,
+      "burned_frac": 0.00537,
+      "burned_sqkm": 151.55
+    },
+    {
+      "year": 2013,
+      "month": 6,
+      "burned_frac": 0.01228,
+      "burned_sqkm": 346.86
+    }
+  ],
+  "USGS:09260000": [
+    {
+      "year": 2008,
+      "month": 8,
+      "burned_frac": 0.01049,
+      "burned_sqkm": 107.32
+    },
+    {
+      "year": 2014,
+      "month": 7,
+      "burned_frac": 0.00802,
+      "burned_sqkm": 82.04
+    },
+    {
+      "year": 2018,
+      "month": 6,
+      "burned_frac": 0.00626,
+      "burned_sqkm": 63.99
+    }
+  ],
+  "USGS:09211200": [
+    {
+      "year": 1988,
+      "month": 8,
+      "burned_frac": 0.01091,
+      "burned_sqkm": 118.31
+    },
+    {
+      "year": 2000,
+      "month": 8,
+      "burned_frac": 0.00552,
+      "burned_sqkm": 59.89
+    },
+    {
+      "year": 2008,
+      "month": 7,
+      "burned_frac": 0.00542,
+      "burned_sqkm": 58.77
+    },
+    {
+      "year": 2012,
+      "month": 6,
+      "burned_frac": 0.02169,
+      "burned_sqkm": 235.23
+    },
+    {
+      "year": 2018,
+      "month": 9,
+      "burned_frac": 0.00636,
+      "burned_sqkm": 68.93
+    }
+  ],
+  "USGS:09188500": [
+    {
+      "year": 2006,
+      "month": 6,
+      "burned_frac": 0.00946,
+      "burned_sqkm": 11.47
+    },
+    {
+      "year": 2007,
+      "month": 7,
+      "burned_frac": 0.00843,
+      "burned_sqkm": 10.23
+    }
+  ],
+  "USGS:09205000": [
+    {
+      "year": 1988,
+      "month": 8,
+      "burned_frac": 0.03663,
+      "burned_sqkm": 118.31
+    },
+    {
+      "year": 1996,
+      "month": 10,
+      "burned_frac": 0.00665,
+      "burned_sqkm": 21.48
+    },
+    {
+      "year": 2008,
+      "month": 7,
+      "burned_frac": 0.0182,
+      "burned_sqkm": 58.77
+    }
+  ],
+  "USGS:09210500": [
+    {
+      "year": 1997,
+      "month": 10,
+      "burned_frac": 0.01029,
+      "burned_sqkm": 4.1
+    },
+    {
+      "year": 2000,
+      "month": 8,
+      "burned_frac": 0.1401,
+      "burned_sqkm": 55.81
+    },
+    {
+      "year": 2002,
+      "month": 8,
+      "burned_frac": 0.03666,
+      "burned_sqkm": 14.6
+    }
+  ],
+  "USGS:09209400": [
+    {
+      "year": 1988,
+      "month": 8,
+      "burned_frac": 0.01198,
+      "burned_sqkm": 118.31
+    },
+    {
+      "year": 2008,
+      "month": 7,
+      "burned_frac": 0.00595,
+      "burned_sqkm": 58.77
+    },
+    {
+      "year": 2012,
+      "month": 6,
+      "burned_frac": 0.02382,
+      "burned_sqkm": 235.23
+    },
+    {
+      "year": 2018,
+      "month": 9,
+      "burned_frac": 0.00698,
+      "burned_sqkm": 68.93
+    }
+  ],
+  "USGS:09180000": [
+    {
+      "year": 2002,
+      "month": 7,
+      "burned_frac": 0.01238,
+      "burned_sqkm": 146.66
+    },
+    {
+      "year": 2018,
+      "month": 7,
+      "burned_frac": 0.01979,
+      "burned_sqkm": 234.45
+    }
+  ],
+  "USGS:07216500": [
+    {
+      "year": 2020,
+      "month": 10,
+      "burned_frac": 0.05711,
+      "burned_sqkm": 39.61
+    },
+    {
+      "year": 2022,
+      "month": 4,
+      "burned_frac": 0.47563,
+      "burned_sqkm": 329.91
+    }
+  ],
+  "USGS:07203000": [
+    {
+      "year": 1988,
+      "month": 5,
+      "burned_frac": 0.01378,
+      "burned_sqkm": 12.37
+    },
+    {
+      "year": 1990,
+      "month": 6,
+      "burned_frac": 0.0114,
+      "burned_sqkm": 10.23
+    },
+    {
+      "year": 2001,
+      "month": 4,
+      "burned_frac": 0.01362,
+      "burned_sqkm": 12.23
+    },
+    {
+      "year": 2002,
+      "month": 6,
+      "burned_frac": 0.00981,
+      "burned_sqkm": 8.81
+    },
+    {
+      "year": 2008,
+      "month": 6,
+      "burned_frac": 0.02451,
+      "burned_sqkm": 22.0
+    },
+    {
+      "year": 2010,
+      "month": 5,
+      "burned_frac": 0.01981,
+      "burned_sqkm": 17.78
+    }
+  ],
+  "USGS:08396500": [
+    {
+      "year": 2004,
+      "month": 5,
+      "burned_frac": 0.00656,
+      "burned_sqkm": 245.02
+    },
+    {
+      "year": 2011,
+      "month": 6,
+      "burned_frac": 0.01319,
+      "burned_sqkm": 492.52
+    },
+    {
+      "year": 2011,
+      "month": 8,
+      "burned_frac": 0.00547,
+      "burned_sqkm": 204.32
+    },
+    {
+      "year": 2022,
+      "month": 4,
+      "burned_frac": 0.01792,
+      "burned_sqkm": 669.07
+    }
+  ],
+  "USGS:08384500": [
+    {
+      "year": 2000,
+      "month": 5,
+      "burned_frac": 0.00826,
+      "burned_sqkm": 90.93
+    },
+    {
+      "year": 2022,
+      "month": 4,
+      "burned_frac": 0.05761,
+      "burned_sqkm": 634.28
+    }
+  ],
+  "USGS:08378500": [
+    {
+      "year": 2002,
+      "month": 6,
+      "burned_frac": 0.02882,
+      "burned_sqkm": 12.83
+    },
+    {
+      "year": 2013,
+      "month": 5,
+      "burned_frac": 0.0465,
+      "burned_sqkm": 20.7
+    },
+    {
+      "year": 2013,
+      "month": 6,
+      "burned_frac": 0.04759,
+      "burned_sqkm": 21.19
+    },
+    {
+      "year": 2022,
+      "month": 4,
+      "burned_frac": 0.24449,
+      "burned_sqkm": 108.84
+    }
+  ],
+  "USGS:08380500": [
+    {
+      "year": 2000,
+      "month": 5,
+      "burned_frac": 0.02376,
+      "burned_sqkm": 4.74
+    },
+    {
+      "year": 2022,
+      "month": 4,
+      "burned_frac": 0.99462,
+      "burned_sqkm": 198.35
+    }
+  ],
+  "USGS:12354500": [
+    {
+      "year": 1988,
+      "month": 6,
+      "burned_frac": 0.01378,
+      "burned_sqkm": 375.48
+    },
+    {
+      "year": 2000,
+      "month": 7,
+      "burned_frac": 0.04391,
+      "burned_sqkm": 1196.35
+    },
+    {
+      "year": 2000,
+      "month": 8,
+      "burned_frac": 0.01197,
+      "burned_sqkm": 326.24
+    },
+    {
+      "year": 2003,
+      "month": 8,
+      "burned_frac": 0.02184,
+      "burned_sqkm": 595.19
+    },
+    {
+      "year": 2005,
+      "month": 8,
+      "burned_frac": 0.00516,
+      "burned_sqkm": 140.69
+    },
+    {
+      "year": 2007,
+      "month": 7,
+      "burned_frac": 0.01873,
+      "burned_sqkm": 510.33
+    },
+    {
+      "year": 2007,
+      "month": 8,
+      "burned_frac": 0.00587,
+      "burned_sqkm": 159.9
+    },
+    {
+      "year": 2011,
+      "month": 8,
+      "burned_frac": 0.00543,
+      "burned_sqkm": 148.0
+    },
+    {
+      "year": 2017,
+      "month": 7,
+      "burned_frac": 0.05325,
+      "burned_sqkm": 1451.06
+    }
+  ],
+  "USGS:12340500": [
+    {
+      "year": 1988,
+      "month": 6,
+      "burned_frac": 0.02468,
+      "burned_sqkm": 375.48
+    },
+    {
+      "year": 2000,
+      "month": 7,
+      "burned_frac": 0.00765,
+      "burned_sqkm": 116.36
+    },
+    {
+      "year": 2000,
+      "month": 8,
+      "burned_frac": 0.00607,
+      "burned_sqkm": 92.34
+    },
+    {
+      "year": 2003,
+      "month": 8,
+      "burned_frac": 0.0194,
+      "burned_sqkm": 295.13
+    },
+    {
+      "year": 2007,
+      "month": 7,
+      "burned_frac": 0.02563,
+      "burned_sqkm": 389.97
+    },
+    {
+      "year": 2007,
+      "month": 8,
+      "burned_frac": 0.0084,
+      "burned_sqkm": 127.72
+    },
+    {
+      "year": 2017,
+      "month": 7,
+      "burned_frac": 0.06719,
+      "burned_sqkm": 1022.2
+    }
+  ],
+  "USGS:12389000": [
+    {
+      "year": 1988,
+      "month": 6,
+      "burned_frac": 0.00739,
+      "burned_sqkm": 375.48
+    },
+    {
+      "year": 2000,
+      "month": 7,
+      "burned_frac": 0.0251,
+      "burned_sqkm": 1275.78
+    },
+    {
+      "year": 2000,
+      "month": 8,
+      "burned_frac": 0.00844,
+      "burned_sqkm": 429.16
+    },
+    {
+      "year": 2001,
+      "month": 8,
+      "burned_frac": 0.00642,
+      "burned_sqkm": 326.37
+    },
+    {
+      "year": 2003,
+      "month": 7,
+      "burned_frac": 0.01377,
+      "burned_sqkm": 699.64
+    },
+    {
+      "year": 2003,
+      "month": 8,
+      "burned_frac": 0.02144,
+      "burned_sqkm": 1089.49
+    },
+    {
+      "year": 2007,
+      "month": 7,
+      "burned_frac": 0.0173,
+      "burned_sqkm": 879.23
+    },
+    {
+      "year": 2015,
+      "month": 8,
+      "burned_frac": 0.01018,
+      "burned_sqkm": 517.27
+    },
+    {
+      "year": 2017,
+      "month": 7,
+      "burned_frac": 0.03463,
+      "burned_sqkm": 1759.92
+    },
+    {
+      "year": 2023,
+      "month": 7,
+      "burned_frac": 0.00635,
+      "burned_sqkm": 322.98
+    }
+  ],
+  "USGS:12414500": [
+    {
+      "year": 2015,
+      "month": 8,
+      "burned_frac": 0.00528,
+      "burned_sqkm": 14.04
+    },
+    {
+      "year": 2021,
+      "month": 7,
+      "burned_frac": 0.02011,
+      "burned_sqkm": 53.52
+    }
+  ],
+  "USGS:12419000": [
+    {
+      "year": 2015,
+      "month": 8,
+      "burned_frac": 0.01285,
+      "burned_sqkm": 125.14
+    },
+    {
+      "year": 2021,
+      "month": 7,
+      "burned_frac": 0.01136,
+      "burned_sqkm": 110.67
+    }
+  ],
+  "USGS:13011000": [
+    {
+      "year": 1988,
+      "month": 6,
+      "burned_frac": 0.05256,
+      "burned_sqkm": 109.73
+    },
+    {
+      "year": 1988,
+      "month": 7,
+      "burned_frac": 0.05529,
+      "burned_sqkm": 115.43
+    },
+    {
+      "year": 1988,
+      "month": 8,
+      "burned_frac": 0.1834,
+      "burned_sqkm": 382.88
+    },
+    {
+      "year": 2000,
+      "month": 8,
+      "burned_frac": 0.01949,
+      "burned_sqkm": 40.69
+    },
+    {
+      "year": 2016,
+      "month": 7,
+      "burned_frac": 0.04029,
+      "burned_sqkm": 84.11
+    }
+  ],
+  "USGS:13027500": [
+    {
+      "year": 1988,
+      "month": 8,
+      "burned_frac": 0.01597,
+      "burned_sqkm": 31.79
+    }
+  ],
+  "USGS:13056500": [
+    {
+      "year": 1988,
+      "month": 7,
+      "burned_frac": 0.02532,
+      "burned_sqkm": 192.87
+    }
+  ],
+  "USGS:13047500": [
+    {
+      "year": 1988,
+      "month": 7,
+      "burned_frac": 0.08755,
+      "burned_sqkm": 74.28
+    },
+    {
+      "year": 1994,
+      "month": 9,
+      "burned_frac": 0.02238,
+      "burned_sqkm": 18.99
+    },
+    {
+      "year": 2000,
+      "month": 8,
+      "burned_frac": 0.02613,
+      "burned_sqkm": 22.17
+    }
+  ],
+  "USGS:13075500": [
+    {
+      "year": 1996,
+      "month": 8,
+      "burned_frac": 0.00591,
+      "burned_sqkm": 16.48
+    },
+    {
+      "year": 2003,
+      "month": 7,
+      "burned_frac": 0.00904,
+      "burned_sqkm": 25.22
+    }
+  ],
+  "USGS:13081500": [
+    {
+      "year": 1988,
+      "month": 7,
+      "burned_frac": 0.00961,
+      "burned_sqkm": 399.61
+    },
+    {
+      "year": 1988,
+      "month": 8,
+      "burned_frac": 0.01356,
+      "burned_sqkm": 563.61
+    },
+    {
+      "year": 1996,
+      "month": 8,
+      "burned_frac": 0.01041,
+      "burned_sqkm": 432.74
+    },
+    {
+      "year": 2000,
+      "month": 7,
+      "burned_frac": 0.01608,
+      "burned_sqkm": 668.41
+    },
+    {
+      "year": 2006,
+      "month": 8,
+      "burned_frac": 0.00861,
+      "burned_sqkm": 357.83
+    },
+    {
+      "year": 2016,
+      "month": 7,
+      "burned_frac": 0.00554,
+      "burned_sqkm": 230.33
+    },
+    {
+      "year": 2016,
+      "month": 8,
+      "burned_frac": 0.00639,
+      "burned_sqkm": 265.66
+    },
+    {
+      "year": 2017,
+      "month": 8,
+      "burned_frac": 0.00702,
+      "burned_sqkm": 292.0
+    }
+  ],
+  "USGS:13077000": [
+    {
+      "year": 1988,
+      "month": 7,
+      "burned_frac": 0.01086,
+      "burned_sqkm": 399.61
+    },
+    {
+      "year": 1988,
+      "month": 8,
+      "burned_frac": 0.01532,
+      "burned_sqkm": 563.61
+    },
+    {
+      "year": 1996,
+      "month": 8,
+      "burned_frac": 0.00868,
+      "burned_sqkm": 319.15
+    },
+    {
+      "year": 2000,
+      "month": 7,
+      "burned_frac": 0.016,
+      "burned_sqkm": 588.68
+    },
+    {
+      "year": 2006,
+      "month": 8,
+      "burned_frac": 0.00905,
+      "burned_sqkm": 332.96
+    },
+    {
+      "year": 2016,
+      "month": 7,
+      "burned_frac": 0.00626,
+      "burned_sqkm": 230.33
+    },
+    {
+      "year": 2016,
+      "month": 8,
+      "burned_frac": 0.00708,
+      "burned_sqkm": 260.6
+    },
+    {
+      "year": 2017,
+      "month": 8,
+      "burned_frac": 0.00794,
+      "burned_sqkm": 292.0
+    }
+  ],
+  "USGS:13082500": [
+    {
+      "year": 1989,
+      "month": 7,
+      "burned_frac": 0.02631,
+      "burned_sqkm": 43.01
+    },
+    {
+      "year": 1992,
+      "month": 8,
+      "burned_frac": 0.00886,
+      "burned_sqkm": 14.48
+    },
+    {
+      "year": 1994,
+      "month": 7,
+      "burned_frac": 0.02775,
+      "burned_sqkm": 45.36
+    },
+    {
+      "year": 1995,
+      "month": 10,
+      "burned_frac": 0.00923,
+      "burned_sqkm": 15.09
+    },
+    {
+      "year": 1996,
+      "month": 9,
+      "burned_frac": 0.00598,
+      "burned_sqkm": 9.77
+    },
+    {
+      "year": 1999,
+      "month": 7,
+      "burned_frac": 0.07955,
+      "burned_sqkm": 130.03
+    },
+    {
+      "year": 1999,
+      "month": 8,
+      "burned_frac": 0.02262,
+      "burned_sqkm": 36.97
+    },
+    {
+      "year": 1999,
+      "month": 11,
+      "burned_frac": 0.01962,
+      "burned_sqkm": 32.06
+    },
+    {
+      "year": 2000,
+      "month": 8,
+      "burned_frac": 0.04248,
+      "burned_sqkm": 69.44
+    },
+    {
+      "year": 2001,
+      "month": 8,
+      "burned_frac": 0.01788,
+      "burned_sqkm": 29.23
+    },
+    {
+      "year": 2006,
+      "month": 8,
+      "burned_frac": 0.01868,
+      "burned_sqkm": 30.53
+    },
+    {
+      "year": 2007,
+      "month": 7,
+      "burned_frac": 0.26449,
+      "burned_sqkm": 432.32
+    },
+    {
+      "year": 2010,
+      "month": 8,
+      "burned_frac": 0.00988,
+      "burned_sqkm": 16.16
+    },
+    {
+      "year": 2011,
+      "month": 10,
+      "burned_frac": 0.00512,
+      "burned_sqkm": 8.37
+    },
+    {
+      "year": 2017,
+      "month": 7,
+      "burned_frac": 0.10134,
+      "burned_sqkm": 165.64
+    },
+    {
+      "year": 2018,
+      "month": 7,
+      "burned_frac": 0.0335,
+      "burned_sqkm": 54.75
+    },
+    {
+      "year": 2019,
+      "month": 8,
+      "burned_frac": 0.01698,
+      "burned_sqkm": 27.75
+    },
+    {
+      "year": 2020,
+      "month": 9,
+      "burned_frac": 0.01916,
+      "burned_sqkm": 31.32
+    }
+  ],
+  "USGS:13127000": [
+    {
+      "year": 2010,
+      "month": 9,
+      "burned_frac": 0.00503,
+      "burned_sqkm": 9.75
+    }
+  ],
+  "USGS:13142500": [
+    {
+      "year": 1990,
+      "month": 8,
+      "burned_frac": 0.01709,
+      "burned_sqkm": 66.9
+    },
+    {
+      "year": 1992,
+      "month": 8,
+      "burned_frac": 0.02645,
+      "burned_sqkm": 103.58
+    },
+    {
+      "year": 1996,
+      "month": 10,
+      "burned_frac": 0.01672,
+      "burned_sqkm": 65.47
+    },
+    {
+      "year": 2001,
+      "month": 9,
+      "burned_frac": 0.01916,
+      "burned_sqkm": 75.03
+    },
+    {
+      "year": 2007,
+      "month": 8,
+      "burned_frac": 0.05557,
+      "burned_sqkm": 217.6
+    },
+    {
+      "year": 2013,
+      "month": 8,
+      "burned_frac": 0.13778,
+      "burned_sqkm": 539.48
+    },
+    {
+      "year": 2022,
+      "month": 9,
+      "burned_frac": 0.00907,
+      "burned_sqkm": 35.53
+    }
+  ],
+  "USGS:13154500": [
+    {
+      "year": 1988,
+      "month": 7,
+      "burned_frac": 0.0066,
+      "burned_sqkm": 408.59
+    },
+    {
+      "year": 1988,
+      "month": 8,
+      "burned_frac": 0.0091,
+      "burned_sqkm": 563.61
+    },
+    {
+      "year": 1990,
+      "month": 8,
+      "burned_frac": 0.00558,
+      "burned_sqkm": 345.8
+    },
+    {
+      "year": 1996,
+      "month": 8,
+      "burned_frac": 0.00728,
+      "burned_sqkm": 451.18
+    },
+    {
+      "year": 2000,
+      "month": 7,
+      "burned_frac": 0.01157,
+      "burned_sqkm": 716.74
+    },
+    {
+      "year": 2000,
+      "month": 8,
+      "burned_frac": 0.00755,
+      "burned_sqkm": 467.54
+    },
+    {
+      "year": 2006,
+      "month": 8,
+      "burned_frac": 0.00704,
+      "burned_sqkm": 435.94
+    },
+    {
+      "year": 2007,
+      "month": 7,
+      "burned_frac": 0.01577,
+      "burned_sqkm": 976.92
+    },
+    {
+      "year": 2007,
+      "month": 8,
+      "burned_frac": 0.00501,
+      "burned_sqkm": 310.17
+    },
+    {
+      "year": 2010,
+      "month": 8,
+      "burned_frac": 0.00804,
+      "burned_sqkm": 498.21
+    },
+    {
+      "year": 2011,
+      "month": 8,
+      "burned_frac": 0.00556,
+      "burned_sqkm": 344.12
+    },
+    {
+      "year": 2013,
+      "month": 8,
+      "burned_frac": 0.00911,
+      "burned_sqkm": 564.14
+    },
+    {
+      "year": 2017,
+      "month": 8,
+      "burned_frac": 0.01033,
+      "burned_sqkm": 639.77
+    },
+    {
+      "year": 2018,
+      "month": 7,
+      "burned_frac": 0.00554,
+      "burned_sqkm": 343.34
+    }
+  ],
+  "USGS:13172500": [
+    {
+      "year": 1984,
+      "month": 8,
+      "burned_frac": 0.00584,
+      "burned_sqkm": 456.91
+    },
+    {
+      "year": 1985,
+      "month": 7,
+      "burned_frac": 0.0082,
+      "burned_sqkm": 641.68
+    },
+    {
+      "year": 1986,
+      "month": 8,
+      "burned_frac": 0.00531,
+      "burned_sqkm": 415.43
+    },
+    {
+      "year": 1988,
+      "month": 7,
+      "burned_frac": 0.00522,
+      "burned_sqkm": 408.59
+    },
+    {
+      "year": 1988,
+      "month": 8,
+      "burned_frac": 0.00785,
+      "burned_sqkm": 614.35
+    },
+    {
+      "year": 1992,
+      "month": 8,
+      "burned_frac": 0.0059,
+      "burned_sqkm": 461.45
+    },
+    {
+      "year": 1995,
+      "month": 7,
+      "burned_frac": 0.00762,
+      "burned_sqkm": 596.13
+    },
+    {
+      "year": 1996,
+      "month": 8,
+      "burned_frac": 0.00955,
+      "burned_sqkm": 746.9
+    },
+    {
+      "year": 2000,
+      "month": 7,
+      "burned_frac": 0.00934,
+      "burned_sqkm": 730.49
+    },
+    {
+      "year": 2000,
+      "month": 8,
+      "burned_frac": 0.00863,
+      "burned_sqkm": 674.76
+    },
+    {
+      "year": 2005,
+      "month": 7,
+      "burned_frac": 0.00953,
+      "burned_sqkm": 745.6
+    },
+    {
+      "year": 2006,
+      "month": 8,
+      "burned_frac": 0.01228,
+      "burned_sqkm": 960.53
+    },
+    {
+      "year": 2007,
+      "month": 7,
+      "burned_frac": 0.03678,
+      "burned_sqkm": 2877.12
+    },
+    {
+      "year": 2010,
+      "month": 8,
+      "burned_frac": 0.02042,
+      "burned_sqkm": 1597.51
+    },
+    {
+      "year": 2011,
+      "month": 8,
+      "burned_frac": 0.00992,
+      "burned_sqkm": 776.26
+    },
+    {
+      "year": 2012,
+      "month": 7,
+      "burned_frac": 0.01511,
+      "burned_sqkm": 1182.04
+    },
+    {
+      "year": 2012,
+      "month": 8,
+      "burned_frac": 0.00645,
+      "burned_sqkm": 504.38
+    },
+    {
+      "year": 2013,
+      "month": 8,
+      "burned_frac": 0.01064,
+      "burned_sqkm": 832.38
+    },
+    {
+      "year": 2017,
+      "month": 8,
+      "burned_frac": 0.00917,
+      "burned_sqkm": 717.3
+    },
+    {
+      "year": 2018,
+      "month": 7,
+      "burned_frac": 0.01082,
+      "burned_sqkm": 846.71
+    }
+  ],
+  "USGS:13185000": [
+    {
+      "year": 1992,
+      "month": 8,
+      "burned_frac": 0.0508,
+      "burned_sqkm": 109.5
+    },
+    {
+      "year": 2000,
+      "month": 8,
+      "burned_frac": 0.06119,
+      "burned_sqkm": 131.89
+    },
+    {
+      "year": 2003,
+      "month": 7,
+      "burned_frac": 0.04825,
+      "burned_sqkm": 104.0
+    },
+    {
+      "year": 2006,
+      "month": 9,
+      "burned_frac": 0.00552,
+      "burned_sqkm": 11.89
+    },
+    {
+      "year": 2007,
+      "month": 7,
+      "burned_frac": 0.00933,
+      "burned_sqkm": 20.11
+    },
+    {
+      "year": 2012,
+      "month": 8,
+      "burned_frac": 0.16453,
+      "burned_sqkm": 354.63
+    },
+    {
+      "year": 2013,
+      "month": 8,
+      "burned_frac": 0.05189,
+      "burned_sqkm": 111.85
+    },
+    {
+      "year": 2016,
+      "month": 7,
+      "burned_frac": 0.09666,
+      "burned_sqkm": 208.35
+    }
+  ],
+  "USGS:13302500": [
+    {
+      "year": 2005,
+      "month": 9,
+      "burned_frac": 0.01892,
+      "burned_sqkm": 165.12
+    },
+    {
+      "year": 2006,
+      "month": 7,
+      "burned_frac": 0.00881,
+      "burned_sqkm": 76.87
+    },
+    {
+      "year": 2012,
+      "month": 7,
+      "burned_frac": 0.03669,
+      "burned_sqkm": 320.25
+    },
+    {
+      "year": 2013,
+      "month": 7,
+      "burned_frac": 0.01038,
+      "burned_sqkm": 90.62
+    },
+    {
+      "year": 2018,
+      "month": 8,
+      "burned_frac": 0.01076,
+      "burned_sqkm": 93.92
+    },
+    {
+      "year": 2022,
+      "month": 8,
+      "burned_frac": 0.01463,
+      "burned_sqkm": 127.71
+    }
+  ],
+  "USGS:13317000": [
+    {
+      "year": 1985,
+      "month": 7,
+      "burned_frac": 0.00521,
+      "burned_sqkm": 174.4
+    },
+    {
+      "year": 1987,
+      "month": 8,
+      "burned_frac": 0.00642,
+      "burned_sqkm": 214.65
+    },
+    {
+      "year": 1988,
+      "month": 7,
+      "burned_frac": 0.00646,
+      "burned_sqkm": 216.06
+    },
+    {
+      "year": 1988,
+      "month": 8,
+      "burned_frac": 0.0125,
+      "burned_sqkm": 418.06
+    },
+    {
+      "year": 1989,
+      "month": 7,
+      "burned_frac": 0.00695,
+      "burned_sqkm": 232.57
+    },
+    {
+      "year": 1992,
+      "month": 8,
+      "burned_frac": 0.00689,
+      "burned_sqkm": 230.55
+    },
+    {
+      "year": 1994,
+      "month": 8,
+      "burned_frac": 0.01211,
+      "burned_sqkm": 404.91
+    },
+    {
+      "year": 2000,
+      "month": 7,
+      "burned_frac": 0.07938,
+      "burned_sqkm": 2654.57
+    },
+    {
+      "year": 2000,
+      "month": 8,
+      "burned_frac": 0.0102,
+      "burned_sqkm": 341.23
+    },
+    {
+      "year": 2003,
+      "month": 8,
+      "burned_frac": 0.00867,
+      "burned_sqkm": 289.99
+    },
+    {
+      "year": 2005,
+      "month": 8,
+      "burned_frac": 0.00946,
+      "burned_sqkm": 316.43
+    },
+    {
+      "year": 2006,
+      "month": 8,
+      "burned_frac": 0.02074,
+      "burned_sqkm": 693.74
+    },
+    {
+      "year": 2007,
+      "month": 6,
+      "burned_frac": 0.00597,
+      "burned_sqkm": 199.74
+    },
+    {
+      "year": 2007,
+      "month": 7,
+      "burned_frac": 0.1119,
+      "burned_sqkm": 3742.33
+    },
+    {
+      "year": 2011,
+      "month": 8,
+      "burned_frac": 0.00502,
+      "burned_sqkm": 168.04
+    },
+    {
+      "year": 2012,
+      "month": 7,
+      "burned_frac": 0.06171,
+      "burned_sqkm": 2063.71
+    },
+    {
+      "year": 2012,
+      "month": 8,
+      "burned_frac": 0.00817,
+      "burned_sqkm": 273.39
+    },
+    {
+      "year": 2012,
+      "month": 9,
+      "burned_frac": 0.00777,
+      "burned_sqkm": 259.98
+    },
+    {
+      "year": 2013,
+      "month": 7,
+      "burned_frac": 0.00644,
+      "burned_sqkm": 215.37
+    },
+    {
+      "year": 2015,
+      "month": 8,
+      "burned_frac": 0.01702,
+      "burned_sqkm": 569.1
+    },
+    {
+      "year": 2017,
+      "month": 7,
+      "burned_frac": 0.01416,
+      "burned_sqkm": 473.64
+    },
+    {
+      "year": 2021,
+      "month": 7,
+      "burned_frac": 0.01183,
+      "burned_sqkm": 395.5
+    },
+    {
+      "year": 2021,
+      "month": 8,
+      "burned_frac": 0.01302,
+      "burned_sqkm": 435.52
+    },
+    {
+      "year": 2022,
+      "month": 7,
+      "burned_frac": 0.02,
+      "burned_sqkm": 668.87
+    },
+    {
+      "year": 2022,
+      "month": 8,
+      "burned_frac": 0.00816,
+      "burned_sqkm": 272.77
+    },
+    {
+      "year": 2023,
+      "month": 7,
+      "burned_frac": 0.00624,
+      "burned_sqkm": 208.62
+    },
+    {
+      "year": 2024,
+      "month": 9,
+      "burned_frac": 0.01318,
+      "burned_sqkm": 440.92
+    }
+  ],
+  "USGS:13247500": [
+    {
+      "year": 1986,
+      "month": 8,
+      "burned_frac": 0.01703,
+      "burned_sqkm": 97.84
+    },
+    {
+      "year": 1989,
+      "month": 7,
+      "burned_frac": 0.00963,
+      "burned_sqkm": 55.32
+    },
+    {
+      "year": 1994,
+      "month": 8,
+      "burned_frac": 0.04105,
+      "burned_sqkm": 235.82
+    },
+    {
+      "year": 2006,
+      "month": 8,
+      "burned_frac": 0.04017,
+      "burned_sqkm": 230.79
+    },
+    {
+      "year": 2007,
+      "month": 7,
+      "burned_frac": 0.02918,
+      "burned_sqkm": 167.61
+    },
+    {
+      "year": 2014,
+      "month": 7,
+      "burned_frac": 0.00559,
+      "burned_sqkm": 32.09
+    },
+    {
+      "year": 2016,
+      "month": 7,
+      "burned_frac": 0.07504,
+      "burned_sqkm": 431.07
+    },
+    {
+      "year": 2017,
+      "month": 8,
+      "burned_frac": 0.01589,
+      "burned_sqkm": 91.29
+    }
+  ],
+  "USGS:13239000": [
+    {
+      "year": 1994,
+      "month": 8,
+      "burned_frac": 0.54601,
+      "burned_sqkm": 210.88
+    },
+    {
+      "year": 2007,
+      "month": 7,
+      "burned_frac": 0.01553,
+      "burned_sqkm": 6.0
+    }
+  ],
+  "USGS:12370000": [
+    {
+      "year": 2003,
+      "month": 8,
+      "burned_frac": 0.02565,
+      "burned_sqkm": 44.97
+    },
+    {
+      "year": 2012,
+      "month": 7,
+      "burned_frac": 0.01351,
+      "burned_sqkm": 23.69
+    }
+  ],
+  "USGS:12372000": [
+    {
+      "year": 1988,
+      "month": 9,
+      "burned_frac": 0.00756,
+      "burned_sqkm": 136.97
+    },
+    {
+      "year": 1994,
+      "month": 8,
+      "burned_frac": 0.00917,
+      "burned_sqkm": 165.95
+    },
+    {
+      "year": 2001,
+      "month": 8,
+      "burned_frac": 0.01803,
+      "burned_sqkm": 326.37
+    },
+    {
+      "year": 2003,
+      "month": 7,
+      "burned_frac": 0.0383,
+      "burned_sqkm": 693.47
+    },
+    {
+      "year": 2003,
+      "month": 8,
+      "burned_frac": 0.02725,
+      "burned_sqkm": 493.38
+    },
+    {
+      "year": 2007,
+      "month": 6,
+      "burned_frac": 0.00625,
+      "burned_sqkm": 113.12
+    },
+    {
+      "year": 2007,
+      "month": 7,
+      "burned_frac": 0.01292,
+      "burned_sqkm": 233.96
+    },
+    {
+      "year": 2015,
+      "month": 8,
+      "burned_frac": 0.02387,
+      "burned_sqkm": 432.16
+    },
+    {
+      "year": 2017,
+      "month": 7,
+      "burned_frac": 0.01401,
+      "burned_sqkm": 253.67
+    },
+    {
+      "year": 2017,
+      "month": 8,
+      "burned_frac": 0.00974,
+      "burned_sqkm": 176.44
+    },
+    {
+      "year": 2018,
+      "month": 8,
+      "burned_frac": 0.00513,
+      "burned_sqkm": 92.84
+    }
+  ],
+  "USGS:13022500": [
+    {
+      "year": 1988,
+      "month": 6,
+      "burned_frac": 0.01232,
+      "burned_sqkm": 109.73
+    },
+    {
+      "year": 1988,
+      "month": 7,
+      "burned_frac": 0.02187,
+      "burned_sqkm": 194.83
+    },
+    {
+      "year": 1988,
+      "month": 8,
+      "burned_frac": 0.05823,
+      "burned_sqkm": 518.8
+    },
+    {
+      "year": 2000,
+      "month": 8,
+      "burned_frac": 0.00818,
+      "burned_sqkm": 72.92
+    },
+    {
+      "year": 2006,
+      "month": 8,
+      "burned_frac": 0.00739,
+      "burned_sqkm": 65.83
+    },
+    {
+      "year": 2011,
+      "month": 8,
+      "burned_frac": 0.00682,
+      "burned_sqkm": 60.78
+    },
+    {
+      "year": 2012,
+      "month": 8,
+      "burned_frac": 0.01286,
+      "burned_sqkm": 114.59
+    },
+    {
+      "year": 2016,
+      "month": 7,
+      "burned_frac": 0.02585,
+      "burned_sqkm": 230.33
+    },
+    {
+      "year": 2018,
+      "month": 9,
+      "burned_frac": 0.0176,
+      "burned_sqkm": 156.84
+    }
+  ],
+  "USGS:13018750": [
+    {
+      "year": 1988,
+      "month": 6,
+      "burned_frac": 0.01586,
+      "burned_sqkm": 109.73
+    },
+    {
+      "year": 1988,
+      "month": 7,
+      "burned_frac": 0.02816,
+      "burned_sqkm": 194.83
+    },
+    {
+      "year": 1988,
+      "month": 8,
+      "burned_frac": 0.07499,
+      "burned_sqkm": 518.8
+    },
+    {
+      "year": 2000,
+      "month": 8,
+      "burned_frac": 0.01054,
+      "burned_sqkm": 72.91
+    },
+    {
+      "year": 2006,
+      "month": 8,
+      "burned_frac": 0.00891,
+      "burned_sqkm": 61.63
+    },
+    {
+      "year": 2009,
+      "month": 9,
+      "burned_frac": 0.00553,
+      "burned_sqkm": 38.27
+    },
+    {
+      "year": 2011,
+      "month": 8,
+      "burned_frac": 0.00879,
+      "burned_sqkm": 60.78
+    },
+    {
+      "year": 2012,
+      "month": 8,
+      "burned_frac": 0.01656,
+      "burned_sqkm": 114.59
+    },
+    {
+      "year": 2016,
+      "month": 7,
+      "burned_frac": 0.01216,
+      "burned_sqkm": 84.11
+    }
+  ],
+  "USGS:13037500": [
+    {
+      "year": 1988,
+      "month": 6,
+      "burned_frac": 0.00753,
+      "burned_sqkm": 109.73
+    },
+    {
+      "year": 1988,
+      "month": 7,
+      "burned_frac": 0.01386,
+      "burned_sqkm": 201.91
+    },
+    {
+      "year": 1988,
+      "month": 8,
+      "burned_frac": 0.0387,
+      "burned_sqkm": 563.61
+    },
+    {
+      "year": 2000,
+      "month": 8,
+      "burned_frac": 0.00716,
+      "burned_sqkm": 104.3
+    },
+    {
+      "year": 2012,
+      "month": 8,
+      "burned_frac": 0.00787,
+      "burned_sqkm": 114.59
+    },
+    {
+      "year": 2016,
+      "month": 7,
+      "burned_frac": 0.01581,
+      "burned_sqkm": 230.33
+    },
+    {
+      "year": 2018,
+      "month": 9,
+      "burned_frac": 0.01241,
+      "burned_sqkm": 180.82
+    }
+  ],
+  "USGS:13069500": [
+    {
+      "year": 1988,
+      "month": 7,
+      "burned_frac": 0.01332,
+      "burned_sqkm": 394.78
+    },
+    {
+      "year": 1988,
+      "month": 8,
+      "burned_frac": 0.01902,
+      "burned_sqkm": 563.61
+    },
+    {
+      "year": 2000,
+      "month": 8,
+      "burned_frac": 0.00521,
+      "burned_sqkm": 154.5
+    },
+    {
+      "year": 2016,
+      "month": 7,
+      "burned_frac": 0.00777,
+      "burned_sqkm": 230.33
+    },
+    {
+      "year": 2016,
+      "month": 8,
+      "burned_frac": 0.00715,
+      "burned_sqkm": 211.81
+    },
+    {
+      "year": 2018,
+      "month": 9,
+      "burned_frac": 0.0061,
+      "burned_sqkm": 180.82
+    }
+  ],
+  "USGS:12363000": [
+    {
+      "year": 1988,
+      "month": 9,
+      "burned_frac": 0.01182,
+      "burned_sqkm": 136.97
+    },
+    {
+      "year": 1994,
+      "month": 8,
+      "burned_frac": 0.01054,
+      "burned_sqkm": 122.14
+    },
+    {
+      "year": 2000,
+      "month": 7,
+      "burned_frac": 0.00686,
+      "burned_sqkm": 79.43
+    },
+    {
+      "year": 2001,
+      "month": 8,
+      "burned_frac": 0.02817,
+      "burned_sqkm": 326.37
+    },
+    {
+      "year": 2003,
+      "month": 7,
+      "burned_frac": 0.05985,
+      "burned_sqkm": 693.47
+    },
+    {
+      "year": 2003,
+      "month": 8,
+      "burned_frac": 0.0387,
+      "burned_sqkm": 448.41
+    },
+    {
+      "year": 2007,
+      "month": 6,
+      "burned_frac": 0.00976,
+      "burned_sqkm": 113.12
+    },
+    {
+      "year": 2007,
+      "month": 7,
+      "burned_frac": 0.01128,
+      "burned_sqkm": 130.64
+    },
+    {
+      "year": 2015,
+      "month": 8,
+      "burned_frac": 0.03684,
+      "burned_sqkm": 426.81
+    },
+    {
+      "year": 2017,
+      "month": 7,
+      "burned_frac": 0.02189,
+      "burned_sqkm": 253.67
+    },
+    {
+      "year": 2017,
+      "month": 8,
+      "burned_frac": 0.01523,
+      "burned_sqkm": 176.44
+    },
+    {
+      "year": 2018,
+      "month": 8,
+      "burned_frac": 0.00801,
+      "burned_sqkm": 92.84
+    }
+  ]
+}
