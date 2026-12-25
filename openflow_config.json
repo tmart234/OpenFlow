@@ -106,7 +106,8 @@
       "disable_groundwater": true,
       "disable_prior": true,
       "disable_smap": false,
-      "smap_cache_max_mb": 50000
+      "smap_cache_max_mb": 50000,
+      "asymmetric_smap_distill": true
     },
     "rtx6000_global_triple_clock": {
       "description": "NVIDIA RTX 6000 Ada 48 GB (Phases C+D Global US+Chile Caravan + Triple-Clock MTS-LSTM Hydro-MoE -> Distilled FP16 CoreML 8+ Student + Level-2 Meta-Stacker) -- 14-feature HydroATLAS static catalog, Multi-NWP + GloFAS v4, 5-member 384-unit Teacher distilled to 128-unit Student.",

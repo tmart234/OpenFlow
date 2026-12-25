@@ -278,6 +278,7 @@ def export_onnx(
     pt_path: str,
     out_dir: str,
     *,
+    onnx_name: str = ONNX_NAME,
     opset: int = 17,
     verify_parity: bool = True,
     max_abs_tol: float = 1e-4,
@@ -311,7 +312,7 @@ def export_onnx(
             parity_batches.append((feed_pt, feed_ort))
 
     return _run_onnx_export(
-        wrapper, ex_inputs, in_names, out_names, out_dir, ONNX_NAME,
+        wrapper, ex_inputs, in_names, out_names, out_dir, onnx_name,
         opset=opset, verify_parity=verify_parity, max_abs_tol=max_abs_tol,
         parity_batches=parity_batches, optional_ort=True, label='ONNX',
     )
@@ -321,6 +322,7 @@ def export_coreml(
     pt_path: str,
     out_dir: str,
     *,
+    mlpackage_name: str = MLPACKAGE_NAME,
     ios_target: str = 'iOS18',
     fp16: bool = True,
 ) -> Optional[Dict[str, object]]:
@@ -336,7 +338,7 @@ def export_coreml(
     in_names, ex_inputs = _example_inputs_and_names(net, batch=1)
     out_names = _output_names(net)
     return _run_coreml_export(
-        wrapper, ex_inputs, in_names, out_names, out_dir, MLPACKAGE_NAME,
+        wrapper, ex_inputs, in_names, out_names, out_dir, mlpackage_name,
         ios_target=ios_target, fp16=fp16, count_lstm=True,
         allow_export_fallback=True, optional_coreml=True,
     )
@@ -398,16 +400,28 @@ def write_manifest(base_path: str, onnx_info: Optional[dict] = None,
 
 def export_all(base_path: str, *, ios_target: str = 'iOS18', fp16: bool = True,
                verify_onnx_parity: bool = True) -> dict:
-    """Export `lstm_model.pt` in `base_path` to ONNX, CoreML 8+, and `manifest.json`."""
+    """Export `lstm_model.pt` (and zero-auth `OpenFlowStudent.pt` if present) to ONNX, CoreML 8+, and `manifest.json`."""
     pt_path = os.path.join(base_path, PT_NAME)
     if not os.path.exists(pt_path):
         raise FileNotFoundError(f"PyTorch checkpoint missing: {pt_path}")
     onnx_info = export_onnx(pt_path, base_path, verify_parity=verify_onnx_parity)
     coreml_info = export_coreml(pt_path, base_path, ios_target=ios_target, fp16=fp16)
+    student_pt = os.path.join(base_path, 'OpenFlowStudent.pt')
+    student_onnx = None
+    student_coreml = None
+    if os.path.exists(student_pt):
+        student_onnx = export_onnx(
+            student_pt, base_path, onnx_name=STUDENT_ONNX_NAME, verify_parity=verify_onnx_parity
+        )
+        student_coreml = export_coreml(
+            student_pt, base_path, mlpackage_name=STUDENT_MLPACKAGE_NAME, ios_target=ios_target, fp16=fp16
+        )
     manifest_path = write_manifest(base_path, onnx_info=onnx_info, coreml_info=coreml_info)
     return {
         'onnx': onnx_info,
         'coreml': coreml_info,
+        'student_onnx': student_onnx,
+        'student_coreml': student_coreml,
         'manifest_path': manifest_path,
     }
 

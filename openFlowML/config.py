@@ -44,6 +44,7 @@ BOOL_KEYS = frozenset({
     'triple_clock',
     'hydro_moe',
     'distill_student',
+    'asymmetric_smap_distill',
 })
 
 INT_KEYS = frozenset({
@@ -179,6 +180,7 @@ def profile_to_env(profile: Dict[str, Any]) -> Dict[str, str]:
         'OPENFLOW_TRIPLE_CLOCK': b('triple_clock', False),
         'OPENFLOW_HYDRO_MOE': b('hydro_moe', False),
         'OPENFLOW_DISTILL_STUDENT': b('distill_student', False),
+        'OPENFLOW_ASYMMETRIC_SMAP_DISTILL': b('asymmetric_smap_distill', False),
     }
     return env
 

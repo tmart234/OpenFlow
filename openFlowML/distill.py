@@ -26,12 +26,64 @@ import triple_clock_model as tcm
 logger = logging.getLogger(__name__)
 
 
-def _slice_batch_to_device(d: Dict[str, np.ndarray], device: torch.device, idx: np.ndarray) -> Dict[str, torch.Tensor]:
+def _slice_batch_to_device(
+    d: Dict[str, np.ndarray],
+    device: torch.device,
+    idx: np.ndarray,
+    encoder_indices: Optional[List[int]] = None,
+) -> Dict[str, torch.Tensor]:
     out: Dict[str, torch.Tensor] = {}
     for k, v in d.items():
         arr = np.asarray(v[idx], dtype=np.float32)
+        if k == 'encoder_input' and encoder_indices is not None:
+            arr = arr[..., encoder_indices]
         out[k] = torch.from_numpy(arr).to(device)
     return out
+
+
+def slice_encoder_inputs(
+    inputs: Dict[str, np.ndarray],
+    encoder_indices: Optional[List[int]] = None,
+) -> Dict[str, np.ndarray]:
+    """Return a shallow copy of `inputs` with `encoder_input` sliced to `encoder_indices`."""
+    if encoder_indices is None or 'encoder_input' not in inputs:
+        return inputs
+    out = dict(inputs)
+    out['encoder_input'] = np.asarray(inputs['encoder_input'], dtype=np.float32)[..., encoder_indices]
+    return out
+
+
+class SlicedEncoderDataset:
+    """Zero-copy view over an IndexedDataset that strips privileged encoder columns on the fly."""
+
+    def __init__(self, dataset, encoder_indices: Optional[List[int]] = None):
+        self._ds = dataset
+        self._idx = None if encoder_indices is None else [int(i) for i in encoder_indices]
+
+    def __len__(self) -> int:
+        return len(self._ds)
+
+    def get_batch(self, indices):
+        out = self._ds.get_batch(indices)
+        if isinstance(out, tuple):
+            x, y = out
+            if self._idx is not None and isinstance(x, dict) and 'encoder_input' in x:
+                x = dict(x)
+                x['encoder_input'] = x['encoder_input'][..., self._idx]
+            return x, y
+        if self._idx is not None and isinstance(out, dict) and 'encoder_input' in out:
+            out = dict(out)
+            out['encoder_input'] = out['encoder_input'][..., self._idx]
+        return out
+
+    def targets_and_persistence(self):
+        return self._ds.targets_and_persistence()
+
+    def station_indices(self):
+        return self._ds.station_indices()
+
+    def __getattr__(self, name):
+        return getattr(self._ds, name)
 
 
 def build_student_from_teacher(
@@ -41,16 +93,19 @@ def build_student_from_teacher(
     student_seasonal_units: int = 32,
     student_hourly_units: int = 64,
     student_static_emb_dim: int = 16,
+    student_encoder_features: Optional[int] = None,
     dropout: float = 0.05,
 ) -> tcm.TripleClockHydroModel:
     """
     Construct ONE ultra-compact, mobile-optimized Student `TripleClockHydroModel`
-    matching the exact input/output tensor contract of `teacher`, replacing
+    matching the output contract of `teacher` (optionally with fewer zero-auth
+    `student_encoder_features` for Asymmetric SMAP Distillation), replacing
     multi-member MoE decoders with a single fast rolled LSTM decoder (~1.5–2.5 MB FP16).
     """
     cfg = dict(teacher.config)
+    enc_dim = int(cfg['encoder_features']) if student_encoder_features is None else int(student_encoder_features)
     return tcm.TripleClockHydroModel(
-        encoder_features=int(cfg['encoder_features']),
+        encoder_features=enc_dim,
         decoder_features=int(cfg['decoder_features']),
         target_features=int(cfg['target_features']),
         encoder_days=int(cfg['encoder_days']),
@@ -145,6 +200,7 @@ def distill_teacher_to_student(
     val_inputs: Optional[Dict[str, np.ndarray]] = None,
     val_targets: Optional[Dict[str, np.ndarray]] = None,
     student: Optional[tcm.TripleClockHydroModel] = None,
+    student_encoder_indices: Optional[List[int]] = None,
     student_lstm_units: int = 128,
     student_seasonal_units: int = 32,
     student_hourly_units: int = 64,
@@ -175,12 +231,14 @@ def distill_teacher_to_student(
     for p in teacher.parameters():
         p.requires_grad_(False)
 
+    s_enc_idx = None if student_encoder_indices is None else [int(i) for i in student_encoder_indices]
     if student is None:
         student = build_student_from_teacher(
             teacher,
             student_lstm_units=student_lstm_units,
             student_seasonal_units=student_seasonal_units,
             student_hourly_units=student_hourly_units,
+            student_encoder_features=(None if s_enc_idx is None else len(s_enc_idx)),
         )
     student = student.to(dev)
 
@@ -206,13 +264,17 @@ def distill_teacher_to_student(
     if gt_weight == 0.0:
         kd_weight = 1.0
 
+    val_student_in = slice_encoder_inputs(val_inputs, s_enc_idx) if val_inputs is not None else None
+    has_val = bool(val_student_in is not None and val_targets is not None and len(val_student_in['encoder_input']) > 0)
+    best_val = float('inf')
+    best_state = None
     last_kd = 0.0
     for _ in range(int(epochs)):
         student.train()
         order = rng.permutation(n)
         for s0 in range(0, n, int(batch_size)):
             idx = order[s0:s0 + int(batch_size)]
-            bx = _slice_batch_to_device(train_inputs, dev, idx)
+            bx = _slice_batch_to_device(train_inputs, dev, idx, encoder_indices=s_enc_idx)
             st_out = student(bx)
 
             # Soft-target KD loss across every output head
@@ -258,18 +320,35 @@ def distill_teacher_to_student(
             opt.step()
             last_kd = float(kd_loss.detach().cpu())
 
+        if has_val:
+            student.eval()
+            with torch.no_grad():
+                vidx = np.arange(len(val_student_in['encoder_input']))
+                vx = _slice_batch_to_device(val_student_in, dev, vidx)
+                vy = _slice_batch_to_device(val_targets, dev, vidx)
+                vloss, _ = gt_crit(student(vx), vy)
+                vval = float(vloss.cpu())
+                if vval < best_val:
+                    best_val = vval
+                    best_state = {k: v.detach().cpu().clone() for k, v in student.state_dict().items()}
+
+    if best_state is not None:
+        student.load_state_dict(best_state)
     student.eval()
     cal_stats: Dict[str, float] = {'kd_loss': last_kd}
-    if val_inputs is not None and val_targets is not None and len(val_inputs['encoder_input']) > 0:
-        cal_stats.update(calibrate_student_bands(student, val_inputs, val_targets, device=device))
+    if best_state is not None:
+        cal_stats['best_val_loss'] = best_val
+    if has_val:
+        cal_stats.update(calibrate_student_bands(student, val_student_in, val_targets, device=device))
 
-    # Measure Teacher <-> Student agreement on training/val inputs
+    # Measure Teacher (full features) <-> Student (zero-auth sliced features) agreement
     check_in = val_inputs if (val_inputs is not None and len(val_inputs['encoder_input']) > 0) else train_inputs
     with torch.no_grad():
         cidx = np.arange(len(check_in['encoder_input']))
-        cx = _slice_batch_to_device(check_in, dev, cidx)
-        t_out = teacher(cx)
-        s_out = student(cx)
+        cx_t = _slice_batch_to_device(check_in, dev, cidx)
+        cx_s = _slice_batch_to_device(check_in, dev, cidx, encoder_indices=s_enc_idx)
+        t_out = teacher(cx_t)
+        s_out = student(cx_s)
         cal_stats['teacher_student_daily_mae'] = float(
             torch.mean(torch.abs(t_out['daily_flow'] - s_out['daily_flow'])).cpu()
         )
@@ -342,3 +421,200 @@ def calibrate_student_bands(
         stats['hourly_conformal_cov'] = float(np.mean((hy >= hq2[..., 0]) & (hy <= hq2[..., -1])))
 
     return stats
+
+
+def build_dual_clock_student_from_teacher(
+    teacher: nn.Module,
+    *,
+    student_encoder_features: Optional[int] = None,
+    student_lstm_units: Optional[int] = None,
+    student_seasonal_units: Optional[int] = None,
+    dropout: float = 0.05,
+) -> 'torch_model.FlowSeq2SeqModel':
+    """
+    Construct a compact single-member zero-auth `FlowSeq2SeqModel` Student from a
+    trained Dual-Clock `TorchEnsemble` or `FlowSeq2SeqModel` Teacher.
+    """
+    import torch_model as tm
+    base = teacher.members[0] if isinstance(teacher, tm.TorchEnsemble) else teacher
+    cfg = dict(base.config)
+    enc_dim = int(cfg['encoder_features']) if student_encoder_features is None else int(student_encoder_features)
+    return tm.FlowSeq2SeqModel(
+        num_stations=int(cfg['num_stations']),
+        num_basins=int(cfg['num_basins']),
+        encoder_features=enc_dim,
+        decoder_features=int(cfg['decoder_features']),
+        target_features=int(cfg['target_features']),
+        encoder_days=int(cfg['encoder_days']),
+        decoder_days=int(cfg['decoder_days']),
+        lstm_units=int(cfg['lstm_units']) if student_lstm_units is None else int(student_lstm_units),
+        embedding_dim=int(cfg.get('embedding_dim', 8)),
+        dropout=float(dropout),
+        station_dropout=0.0,
+        basin_dropout=0.0,
+        linear_skip=bool(cfg.get('linear_skip', True)),
+        upstream_change_index=cfg.get('upstream_change_index'),
+        quantiles=cfg.get('quantiles', tm.DEFAULT_QUANTILES),
+        band_units=int(cfg.get('band_units', 32)),
+        static_features=int(cfg.get('static_features', 0)),
+        static_units=int(cfg.get('static_units', 32)),
+        static_dropout=0.0,
+        static_noise_std=0.0,
+        seasonal_steps=int(cfg.get('seasonal_steps', 0)),
+        seasonal_features=int(cfg.get('seasonal_features', 0)),
+        seasonal_units=(int(cfg.get('seasonal_units', 32))
+                        if student_seasonal_units is None else int(student_seasonal_units)),
+        forget_gate_bias=float(cfg.get('forget_gate_bias', 3.0)),
+    )
+
+
+def distill_dual_clock_teacher_to_student(
+    teacher: nn.Module,
+    train_ds,
+    *,
+    val_ds=None,
+    student: Optional[nn.Module] = None,
+    student_encoder_indices: Optional[List[int]] = None,
+    student_lstm_units: Optional[int] = None,
+    student_seasonal_units: Optional[int] = None,
+    alpha_gt: float = 0.30,
+    epochs: int = 12,
+    batch_size: int = 256,
+    lr: float = 1.5e-3,
+    seed: int = 101,
+    device: str = 'cpu',
+    bf16: bool = False,
+) -> Tuple[nn.Module, Dict[str, float]]:
+    """
+    Asymmetric SMAP Knowledge Distillation for Dual-Clock `FlowSeq2SeqModel`
+    (`rtx6000_ada_torch`): Teacher receives full `encoder_input` (with SMAP),
+    while the zero-auth Student receives `encoder_input[..., student_encoder_indices]`.
+    Streams batches directly from `IndexedDataset` (zero extra full-dataset RAM copy),
+    tracks best validation loss, and re-calibrates split-conformal bands on the
+    zero-auth validation set.
+    """
+    import torch_model as tm
+    torch.manual_seed(int(seed))
+    np.random.seed(int(seed))
+    dev = torch.device(device)
+    use_amp = bool(bf16 and dev.type == 'cuda')
+
+    teacher = teacher.to(dev)
+    teacher.eval()
+    for param in teacher.parameters():
+        param.requires_grad_(False)
+
+    s_enc_idx = None if student_encoder_indices is None else [int(i) for i in student_encoder_indices]
+    if student is None:
+        student = build_dual_clock_student_from_teacher(
+            teacher,
+            student_encoder_features=(None if s_enc_idx is None else len(s_enc_idx)),
+            student_lstm_units=student_lstm_units,
+            student_seasonal_units=student_seasonal_units,
+        )
+    student = student.to(dev)
+
+    opt = torch.optim.AdamW(student.parameters(), lr=float(lr), weight_decay=1e-4)
+    quantiles = list(student.config.get('quantiles') or ())
+    n = len(train_ds)
+    rng = np.random.default_rng(int(seed))
+    kd_weight = float(np.clip(1.0 - alpha_gt, 0.0, 1.0))
+    gt_weight = float(np.clip(alpha_gt, 0.0, 1.0))
+
+    val_student_ds = SlicedEncoderDataset(val_ds, s_enc_idx) if val_ds is not None else None
+    best_val = float('inf')
+    best_state = None
+    last_kd = 0.0
+
+    def _to_dev(bx_dict, slice_idx=None):
+        out = {}
+        for k, v in bx_dict.items():
+            arr = np.asarray(v)
+            if k == 'encoder_input' and slice_idx is not None:
+                arr = arr[..., slice_idx]
+            if k in ('station_input', 'basin_input'):
+                out[k] = torch.from_numpy(arr.astype(np.int64, copy=False)).to(dev)
+            else:
+                out[k] = torch.from_numpy(arr.astype(np.float32, copy=False)).to(dev)
+        return out
+
+    for ep in range(int(epochs)):
+        student.train()
+        order = rng.permutation(n)
+        for s0 in range(0, n, int(batch_size)):
+            idx = order[s0:s0 + int(batch_size)]
+            bx_np, by_np = train_ds.get_batch(idx)
+            bx_t = _to_dev(bx_np, slice_idx=None)
+            bx_s = _to_dev(bx_np, slice_idx=s_enc_idx)
+            by_t = torch.from_numpy(np.asarray(by_np, dtype=np.float32)).to(dev)
+
+            with torch.no_grad(), torch.amp.autocast(device_type=dev.type, dtype=torch.bfloat16, enabled=use_amp):
+                t_out = teacher(bx_t)
+
+            with torch.amp.autocast(device_type=dev.type, dtype=torch.bfloat16, enabled=use_amp):
+                s_out = student(bx_s)
+                kd_loss = F.huber_loss(s_out[tm.POINT_OUTPUT].float(), t_out[tm.POINT_OUTPUT].float(), delta=0.25)
+                if tm.QUANTILE_OUTPUT in s_out and tm.QUANTILE_OUTPUT in t_out:
+                    kd_loss = kd_loss + 0.5 * F.huber_loss(
+                        s_out[tm.QUANTILE_OUTPUT].float(), t_out[tm.QUANTILE_OUTPUT].float(), delta=0.25
+                    )
+                loss = kd_weight * kd_loss
+                if gt_weight > 0.0:
+                    gt_l = tm.compute_point_loss(by_t, s_out[tm.POINT_OUTPUT].float(), loss_type='huber')
+                    if quantiles and tm.QUANTILE_OUTPUT in s_out:
+                        gt_l = gt_l + 0.5 * tm.compute_pinball_loss(
+                            by_t, s_out[tm.QUANTILE_OUTPUT].float(), quantiles
+                        )
+                    loss = loss + gt_weight * gt_l
+
+            opt.zero_grad(set_to_none=True)
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(student.parameters(), 1.0)
+            opt.step()
+            last_kd = float(kd_loss.detach().cpu())
+
+        if val_ds is not None and len(val_ds) > 0:
+            student.eval()
+            v_sum, v_cnt = 0.0, 0
+            with torch.no_grad():
+                for s0 in range(0, len(val_ds), int(batch_size)):
+                    vidx = np.arange(s0, min(s0 + int(batch_size), len(val_ds)))
+                    vx_np, vy_np = val_ds.get_batch(vidx)
+                    vx_s = _to_dev(vx_np, slice_idx=s_enc_idx)
+                    vy_t = torch.from_numpy(np.asarray(vy_np, dtype=np.float32)).to(dev)
+                    s_v = student(vx_s)
+                    vl = tm.compute_point_loss(vy_t, s_v[tm.POINT_OUTPUT].float(), loss_type='huber')
+                    v_sum += float(vl.cpu()) * len(vidx)
+                    v_cnt += len(vidx)
+            vval = v_sum / max(v_cnt, 1)
+            if vval < best_val:
+                best_val = vval
+                best_state = {k: v.detach().cpu().clone() for k, v in student.state_dict().items()}
+
+    if best_state is not None:
+        student.load_state_dict(best_state)
+    student.eval()
+
+    stats: Dict[str, float] = {'kd_loss': last_kd}
+    if best_state is not None:
+        stats['best_val_loss'] = best_val
+
+    if val_student_ds is not None and len(val_student_ds) > 0 and quantiles and tm.has_band(student):
+        tm.calibrate_band(student, val_student_ds, None, quantiles, batch_size=max(int(batch_size), 256), device=dev)
+
+    # Measure Teacher (with SMAP) <-> Student (zero-auth) agreement on val (or train subset)
+    check_ds = val_ds if (val_ds is not None and len(val_ds) > 0) else train_ds
+    if len(check_ds) > 0:
+        n_chk = min(len(check_ds), 2048)
+        mae_sum, mae_cnt = 0.0, 0
+        with torch.no_grad():
+            for s0 in range(0, n_chk, int(batch_size)):
+                cidx = np.arange(s0, min(s0 + int(batch_size), n_chk))
+                cx_np, _ = check_ds.get_batch(cidx)
+                t_o = teacher(_to_dev(cx_np, slice_idx=None))[tm.POINT_OUTPUT].float()
+                s_o = student(_to_dev(cx_np, slice_idx=s_enc_idx))[tm.POINT_OUTPUT].float()
+                mae_sum += float(torch.mean(torch.abs(t_o - s_o)).cpu()) * len(cidx)
+                mae_cnt += len(cidx)
+        stats['teacher_student_daily_mae'] = mae_sum / max(mae_cnt, 1)
+
+    return student, stats

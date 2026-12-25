@@ -17,7 +17,7 @@ Other invariants this module is responsible for:
 
 import logging
 from dataclasses import dataclass, replace
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 import pandas as pd
@@ -559,6 +559,43 @@ _PRUNE_PROTECTED = {
 }
 
 # Mapping from OPENFLOW_DISABLE_<SOURCE> tokens to the columns owned by that source.
+# Privileged (training-only) encoder features stripped from zero-auth Students
+# during Asymmetric SMAP Distillation (see docs/ASYMMETRIC_SMAP_DISTILLATION.md).
+PRIVILEGED_TEACHER_FEATURES: Tuple[str, ...] = ('soil_moisture', 'sm_observed')
+
+
+def append_privileged_encoder_features(
+    encoder_features: Sequence[str],
+    privileged: Sequence[str] = PRIVILEGED_TEACHER_FEATURES,
+) -> List[str]:
+    """Return `encoder_features` with any missing privileged teacher features appended."""
+    out = list(encoder_features)
+    seen = set(out)
+    for col in privileged:
+        if col not in seen:
+            out.append(col)
+            seen.add(col)
+    return out
+
+
+def split_privileged_encoder_features(
+    encoder_features: Sequence[str],
+    privileged: Sequence[str] = PRIVILEGED_TEACHER_FEATURES,
+) -> Tuple[List[str], List[int]]:
+    """
+    Split `encoder_features` into zero-auth Student features and their index
+    positions in `encoder_features`, excluding `privileged` teacher-only columns.
+    """
+    priv_set = set(privileged)
+    student_features: List[str] = []
+    student_indices: List[int] = []
+    for idx, col in enumerate(encoder_features):
+        if col not in priv_set:
+            student_features.append(col)
+            student_indices.append(idx)
+    return student_features, student_indices
+
+
 _SOURCE_COLUMN_GROUPS = {
     'SMAP': ('soil_moisture', 'sm_observed'),
     'DROUGHT': ('drought_index',),

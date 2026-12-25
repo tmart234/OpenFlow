@@ -106,6 +106,7 @@ def build_mobile_bundle(
     scalers: Optional[dict] = None,
     static_scalers: Optional[dict] = None,
     encoder_features: Optional[list] = None,
+    teacher_encoder_features: Optional[list] = None,
     decoder_features: Optional[list] = None,
     seasonal_features: Optional[list] = None,
 ) -> Dict[str, object]:
@@ -189,6 +190,9 @@ def build_mobile_bundle(
             'inputs': {nm: list(t.shape) for nm, t in zip(in_names, ex_t)},
             'outputs': out_names,
             'encoder_features': encoder_features or list(windowing.DISTILLED_ENCODER_FEATURES),
+            'student_encoder_features': encoder_features or list(windowing.DISTILLED_ENCODER_FEATURES),
+            'teacher_encoder_features': teacher_encoder_features or encoder_features or list(windowing.DISTILLED_ENCODER_FEATURES),
+            'zero_auth': not any(c in (encoder_features or windowing.DISTILLED_ENCODER_FEATURES) for c in windowing.PRIVILEGED_TEACHER_FEATURES),
             'decoder_features': decoder_features or list(windowing.DISTILLED_DECODER_FEATURES),
             'seasonal_features': seasonal_features or list(windowing.DISTILLED_SEASONAL_FEATURES),
             'hourly_encoder_features': list(hourly_windowing.HOURLY_ENCODER_FEATURES),

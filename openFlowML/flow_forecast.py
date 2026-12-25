@@ -586,7 +586,7 @@ def run(site: str, days: int = DEFAULT_DAYS, calib_days: int = DEFAULT_CALIB_DAY
         out_dir: str = '.', make_chart: bool = True, registry=None,
         bias_tau_hours: float = DEFAULT_BIAS_TAU_HOURS, use_rain: bool = True,
         zones=None, rain_panel: bool = False, model_dir: Optional[str] = None,
-        model_artifacts: Optional[dict] = None) -> dict:
+        model_artifacts: Optional[dict] = None, use_teacher: bool = False) -> dict:
     """
     Forecast one station. The mode depends on what exists for it:
       routing    upstream gauges in the registry -> upstream routing (+ rain term)
@@ -769,7 +769,7 @@ def run(site: str, days: int = DEFAULT_DAYS, calib_days: int = DEFAULT_CALIB_DAY
     if model_dir or model_artifacts:
         try:
             import ml_inference
-            res = ml_inference.forecast(site_id, model_dir, art=model_artifacts)
+            res = ml_inference.forecast(site_id, model_dir, art=model_artifacts, use_teacher=use_teacher)
             ml_daily = res['daily']
             ml_daily = ml_daily[(ml_daily['Date'] >= pd.Timestamp(daily.index[0]))
                                 & (ml_daily['Date'] <= pd.Timestamp(daily.index[-1]))]
@@ -1017,6 +1017,8 @@ def main(argv=None) -> int:
                         help='Skip basin rain (gridMET + NWS QPF) and the local rain term')
     parser.add_argument('--model-dir', default=None,
                         help='Trained model directory / downloaded release: overlay the ML forecast')
+    parser.add_argument('--use-teacher', action='store_true',
+                        help='Use full SMAP Teacher checkpoint instead of zero-auth Student (requires NASA Earthdata auth/cache)')
     parser.add_argument('--rain-panel', action='store_true',
                         help='Add the daily basin-rain-by-zone panel under the hydrograph (off by default)')
     parser.add_argument('-q', '--quiet', action='store_true')
@@ -1027,7 +1029,8 @@ def main(argv=None) -> int:
         summary = run(args.site, days=args.days, calib_days=args.calib_days,
                       out_dir=args.out_dir, make_chart=not args.no_chart,
                       bias_tau_hours=args.bias_tau_hours, use_rain=not args.no_rain,
-                      rain_panel=args.rain_panel, model_dir=args.model_dir)
+                      rain_panel=args.rain_panel, model_dir=args.model_dir,
+                      use_teacher=args.use_teacher)
     except (ForecastError, KeyError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2

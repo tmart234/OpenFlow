@@ -91,7 +91,8 @@ class _TorchModelRunner:
 
 
 def load_artifacts(model_dir: str, with_model: bool = True,
-                   backend: Optional[str] = None) -> dict:
+                   backend: Optional[str] = None,
+                   use_teacher: bool = False) -> dict:
     """
     scalers / indices / config (+ ONNX, PyTorch, or Keras model) from a
     release or training dir.
@@ -121,15 +122,37 @@ def load_artifacts(model_dir: str, with_model: bool = True,
     if os.path.exists(quality):
         with open(quality) as f:
             art['quality'] = json.load(f)
+    student_onnx = os.path.join(model_dir, 'OpenFlowStudent.onnx')
+    student_pt = os.path.join(model_dir, 'OpenFlowStudent.pt')
+    teacher_pt = os.path.join(model_dir, 'OpenFlowTeacher.pt')
+    has_student_artifact = os.path.exists(student_onnx) or os.path.exists(student_pt)
+    if not use_teacher and has_student_artifact:
+        art['model_role'] = 'student'
+        if art['training_config'].get('student_encoder_features'):
+            art['training_config'] = dict(art['training_config'])
+            art['training_config']['encoder_features'] = list(art['training_config']['student_encoder_features'])
+    elif use_teacher:
+        art['model_role'] = 'teacher'
+        if art['training_config'].get('teacher_encoder_features'):
+            art['training_config'] = dict(art['training_config'])
+            art['training_config']['encoder_features'] = list(art['training_config']['teacher_encoder_features'])
+    else:
+        art['model_role'] = 'default'
+
     if with_model:
-        onnx_path = os.path.join(model_dir, 'lstm_model.onnx')
-        pt_path = os.path.join(model_dir, 'lstm_model.pt')
+        onnx_path = student_onnx if (not use_teacher and os.path.exists(student_onnx)) else os.path.join(model_dir, 'lstm_model.onnx')
+        if use_teacher and os.path.exists(teacher_pt):
+            pt_path = teacher_pt
+        elif not use_teacher and os.path.exists(student_pt):
+            pt_path = student_pt
+        else:
+            pt_path = os.path.join(model_dir, 'lstm_model.pt')
         h5_path = os.path.join(model_dir, 'lstm_model.h5')
         req = (backend or os.getenv('OPENFLOW_INFERENCE_BACKEND', '') or 'auto').strip().lower()
         prefer_torch_stack = (art['training_config'].get('backend') == 'torch') or not os.path.exists(h5_path)
 
         loaded = False
-        if req == 'onnx' or (req == 'auto' and prefer_torch_stack and os.path.exists(onnx_path)):
+        if (not use_teacher) and (req == 'onnx' or (req == 'auto' and prefer_torch_stack and os.path.exists(onnx_path))):
             try:
                 art['model'] = _OnnxModelRunner(onnx_path)
                 art['backend'] = 'onnx'
@@ -453,6 +476,8 @@ def _mirror_disabled_sources(cfg_tc: dict, scalers: Optional[dict] = None) -> No
             disabled.add('GROUNDWATER')
         if 'prior_flow' not in all_cols:
             disabled.add('PRIOR')
+        if 'soil_moisture' not in all_cols:
+            disabled.add('SMAP')
     for name in sorted(disabled):
         os.environ[f'OPENFLOW_DISABLE_{name}'] = '1'
 
@@ -1004,9 +1029,10 @@ def verified_skill(art: dict, site_id: str, leads=(1, 3, 7)) -> Optional[dict]:
             'rise_peak_ratio': (rep.get('rises') or {}).get('model', {}).get('peak_ratio')}
 
 
-def forecast(site_id: str, model_dir: str, today=None, art: Optional[dict] = None) -> dict:
+def forecast(site_id: str, model_dir: str, today=None, art: Optional[dict] = None,
+             use_teacher: bool = False) -> dict:
     """End to end: {'daily': DataFrame, 'info': {...}, 'version': str|None, 'verified': dict|None}."""
-    art = art or load_artifacts(model_dir)
+    art = art or load_artifacts(model_dir, use_teacher=use_teacher)
     prepared = prepare_inputs(site_id, art, today=today)
     daily = predict(art, prepared)
     return {'daily': daily, 'info': prepared['info'], 'version': art.get('version'),

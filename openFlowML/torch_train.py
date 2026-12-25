@@ -503,6 +503,7 @@ def _prepare_training_windows(
     use_seasonal_encoder: bool,
     steady_stride: int,
     caravan_dir: Optional[str] = None,
+    asymmetric_smap_distill: bool = False,
 ) -> dict:
     """Shared feature resolution, static schema scaling, windowing, and chronological split."""
     from data import build_station_attributes as bsa
@@ -521,6 +522,8 @@ def _prepare_training_windows(
         feature_set=feature_set,
         use_seasonal_encoder=use_seasonal_encoder,
     )
+    if asymmetric_smap_distill and 'SMAP' not in {str(s).upper() for s in disabled_sources}:
+        enc_feats = windowing.append_privileged_encoder_features(enc_feats)
     has_real_fc = bool(forecast_table is not None and not forecast_table.empty)
     pruned: List[str] = []
     if prune_dead_features:
@@ -564,9 +567,12 @@ def _prepare_training_windows(
     tr_keep = adaptive_event_indices(tr_ds_raw, steady_stride=steady_stride)
     tr_ds = tr_ds_raw.subset(tr_keep)
 
+    student_enc_feats, student_enc_idx = windowing.split_privileged_encoder_features(enc_feats)
     return {
         'schema_key': schema_key,
         'enc_feats': enc_feats,
+        'student_enc_feats': student_enc_feats,
+        'student_enc_idx': student_enc_idx,
         'dec_feats': dec_feats,
         'seas_feats': seas_feats,
         'has_real_fc': has_real_fc,
@@ -644,6 +650,9 @@ def train_pipeline(
     seed: int = DEFAULT_SEED,
     force_cpu: bool = False,
     export_artifacts: bool = False,
+    asymmetric_smap_distill: bool = False,
+    student_lstm_units: Optional[int] = None,
+    student_epochs: Optional[int] = None,
 ) -> dict:
     """
     End-to-end PyTorch 2.x training, held-out evaluation, conformal band
@@ -658,8 +667,11 @@ def train_pipeline(
         disabled_sources=disabled_sources, prune_dead_features=prune_dead_features,
         use_static_attributes=use_static_attributes,
         use_seasonal_encoder=use_seasonal_encoder, steady_stride=steady_stride,
+        asymmetric_smap_distill=asymmetric_smap_distill,
     )
     schema_key = prep['schema_key']
+    student_enc_feats = prep['student_enc_feats']
+    student_enc_idx = prep['student_enc_idx']
     enc_feats, dec_feats, seas_feats = prep['enc_feats'], prep['dec_feats'], prep['seas_feats']
     has_real_fc, pruned = prep['has_real_fc'], prep['pruned']
     static_feature_names, static_scalers = prep['static_feature_names'], prep['static_scalers']
@@ -753,6 +765,32 @@ def train_pipeline(
     pt_path = os.path.join(base_path, 'lstm_model.pt')
     torch_model.save_checkpoint(final_net, pt_path, extra_meta={'compute': cinfo})
 
+    did_asymmetric = bool(asymmetric_smap_distill and len(student_enc_idx) < len(enc_feats))
+    teacher_path = None
+    student_path = None
+    kd_stats: Dict[str, float] = {}
+    if did_asymmetric:
+        import distill
+        teacher_path = os.path.join(base_path, 'OpenFlowTeacher.pt')
+        torch_model.save_checkpoint(final_net, teacher_path, extra_meta={'compute': cinfo})
+        distill_ds = idx_all.subset(adaptive_event_indices(idx_all, steady_stride=steady_stride)) if final_refit else tr_ds
+        s_ep = int(student_epochs if student_epochs is not None else min(max(int(epochs), 1), 15))
+        student_net, kd_stats = distill.distill_dual_clock_teacher_to_student(
+            final_net, distill_ds,
+            val_ds=va_ds,
+            student_encoder_indices=student_enc_idx,
+            student_lstm_units=student_lstm_units,
+            epochs=s_ep,
+            batch_size=bs,
+            lr=min(float(learning_rate) * 1.5, 3e-3),
+            seed=int(seed) + 1001,
+            device=cinfo['device'],
+            bf16=bool(cinfo.get('bf16', False)),
+        )
+        student_path = os.path.join(base_path, 'OpenFlowStudent.pt')
+        torch_model.save_checkpoint(student_net, student_path, extra_meta={'compute': cinfo, 'kd_stats': kd_stats})
+        logger.info("Asymmetric SMAP Student distilled -> %s (stats=%s)", student_path, kd_stats)
+
     training_config = {
         'backend': 'torch',
         'torch_version': torch.__version__,
@@ -760,6 +798,11 @@ def train_pipeline(
         'encoder_days': ENCODER_DAYS,
         'decoder_days': DECODER_DAYS,
         'encoder_features': enc_feats,
+        'teacher_encoder_features': list(enc_feats),
+        'student_encoder_features': list(student_enc_feats) if did_asymmetric else list(enc_feats),
+        'privileged_teacher_features': [c for c in windowing.PRIVILEGED_TEACHER_FEATURES if c in enc_feats],
+        'asymmetric_smap_distill': did_asymmetric,
+        'kd_stats': kd_stats,
         'decoder_features': dec_feats,
         'window_built_decoder_features': [
             c for c in windowing.ALL_WINDOW_BUILT_DECODER_FEATURES if c in dec_feats
@@ -801,6 +844,9 @@ def train_pipeline(
 
     return {
         'model_path': pt_path,
+        'teacher_path': teacher_path,
+        'student_path': student_path,
+        'kd_stats': kd_stats,
         'training_config': training_config,
         'quality_report': quality_report,
         'compute': cinfo,
@@ -918,6 +964,7 @@ def train_triple_clock_pipeline(
     student_hourly_units: int = 64,
     use_hydro_moe: bool = True,
     distill_student: bool = True,
+    asymmetric_smap_distill: bool = False,
     quantiles: Optional[Sequence[float]] = torch_model.DEFAULT_QUANTILES,
     ensemble_size: int = 3,
     epochs: int = DEFAULT_EPOCHS,
@@ -958,8 +1005,11 @@ def train_triple_clock_pipeline(
         use_static_attributes=use_static_attributes,
         use_seasonal_encoder=use_seasonal_encoder, steady_stride=steady_stride,
         caravan_dir=caravan_dir,
+        asymmetric_smap_distill=asymmetric_smap_distill,
     )
     schema_key = prep['schema_key']
+    student_enc_feats = prep['student_enc_feats']
+    student_enc_idx = prep['student_enc_idx']
     enc_feats, dec_feats, seas_feats = prep['enc_feats'], prep['dec_feats'], prep['seas_feats']
     has_real_fc, pruned = prep['has_real_fc'], prep['pruned']
     static_feature_names, static_scalers = prep['static_feature_names'], prep['static_scalers']
@@ -1011,11 +1061,16 @@ def train_triple_clock_pipeline(
     teacher_path = os.path.join(base_path, 'OpenFlowTeacher.pt')
     tcm.save_triple_clock_checkpoint(teacher, teacher_path, extra_meta={'compute': cinfo})
 
+    did_asymmetric = bool(distill_student and asymmetric_smap_distill and len(student_enc_idx) < len(enc_feats))
+    s_enc_idx = student_enc_idx if did_asymmetric else None
+    s_enc_feats = list(student_enc_feats) if did_asymmetric else list(enc_feats)
+
     kd_stats: Dict[str, float] = {}
     if distill_student:
         student, kd_stats = distill.distill_teacher_to_student(
             teacher, tr_in, tr_tgt,
             val_inputs=va_in, val_targets=va_tgt,
+            student_encoder_indices=s_enc_idx,
             student_lstm_units=int(student_lstm_units),
             student_seasonal_units=int(student_seasonal_units),
             student_hourly_units=int(student_hourly_units),
@@ -1030,23 +1085,26 @@ def train_triple_clock_pipeline(
     student_path = os.path.join(base_path, 'OpenFlowStudent.pt')
     tcm.save_triple_clock_checkpoint(student, student_path, extra_meta={'kd_stats': kd_stats})
 
-    # Level-1C Tabular GBDT Specialist (uses daily windows)
+    tr_student_in = distill.slice_encoder_inputs(tr_in, s_enc_idx)
+    va_student_in = distill.slice_encoder_inputs(va_in, s_enc_idx)
+
+    # Level-1C Tabular GBDT Specialist (uses zero-auth student daily windows)
     gbdt = tabular_specialist.TabularGBDTSpecialist(random_state=int(seed))
     gbdt.fit(
-        tr_in['encoder_input'], tr_in['decoder_input'],
-        tr_in['persistence_input'], tr_tgt['daily_target'],
-        static_X=tr_in.get('static_input'),
-        enc_features=enc_feats, dec_features=dec_feats,
+        tr_student_in['encoder_input'], tr_student_in['decoder_input'],
+        tr_student_in['persistence_input'], tr_tgt['daily_target'],
+        static_X=tr_student_in.get('static_input'),
+        enc_features=s_enc_feats, dec_features=dec_feats,
     )
     gbdt_path = os.path.join(base_path, 'tabular_gbdt.pkl')
     gbdt.save(gbdt_path)
 
     # Level-2 Meta-Stacker trained + split-conformal calibrated on held-out val split
-    va_neural_out = _predict_triple_clock_numpy(student, va_in, batch_size=max(bs, 128), device=cinfo['device'])
+    va_neural_out = _predict_triple_clock_numpy(student, va_student_in, batch_size=max(bs, 128), device=cinfo['device'])
     va_q_neural = va_neural_out['daily_flow'].mean(axis=-1)
     va_q_gbdt = gbdt.predict(
-        va_in['encoder_input'], va_in['decoder_input'],
-        va_in['persistence_input'], static_X=va_in.get('static_input'),
+        va_student_in['encoder_input'], va_student_in['decoder_input'],
+        va_student_in['persistence_input'], static_X=va_student_in.get('static_input'),
     )
     n_va, n_dec = va_q_neural.shape
     l1_preds = np.zeros((n_va, n_dec, meta_stacker.NUM_SPECIALISTS), dtype='float32')
@@ -1078,7 +1136,8 @@ def train_triple_clock_pipeline(
     if len(te_ds) > 0:
         te_in, _ = _build_triple_clock_split_dicts(
             te_ds, hourly_by_site, encoder_hours=enc_h, decoder_hours=dec_h, tail_days=tail_d)
-        te_out = _predict_triple_clock_numpy(student, te_in, batch_size=max(bs, 128), device=cinfo['device'])
+        te_student_in = distill.slice_encoder_inputs(te_in, s_enc_idx)
+        te_out = _predict_triple_clock_numpy(student, te_student_in, batch_size=max(bs, 128), device=cinfo['device'])
         fc = evaluate.forecasts(
             te_ds.to_samples(),
             te_out['daily_flow'],
@@ -1101,7 +1160,11 @@ def train_triple_clock_pipeline(
         'hourly_encoder_hours': enc_h,
         'hourly_decoder_hours': dec_h,
         'tail_days': tail_d,
-        'encoder_features': enc_feats,
+        'encoder_features': s_enc_feats,
+        'teacher_encoder_features': list(enc_feats),
+        'student_encoder_features': s_enc_feats,
+        'privileged_teacher_features': [c for c in windowing.PRIVILEGED_TEACHER_FEATURES if c in enc_feats],
+        'asymmetric_smap_distill': did_asymmetric,
         'decoder_features': dec_feats,
         'window_built_decoder_features': [
             c for c in windowing.ALL_WINDOW_BUILT_DECODER_FEATURES if c in dec_feats
@@ -1147,7 +1210,8 @@ def train_triple_clock_pipeline(
             caravan_dir=caravan_dir,
             scalers=scalers,
             static_scalers=static_scalers if schema_key == 'global' else None,
-            encoder_features=enc_feats,
+            encoder_features=s_enc_feats,
+            teacher_encoder_features=list(enc_feats),
             decoder_features=dec_feats,
             seasonal_features=list(seas_feats) if seas_feats else None,
         )
@@ -1254,6 +1318,7 @@ def main(argv=None) -> int:
             student_hourly_units=_env_int('OPENFLOW_STUDENT_HOURLY_UNITS', 64),
             use_hydro_moe=_env_bool('OPENFLOW_HYDRO_MOE', True),
             distill_student=_env_bool('OPENFLOW_DISTILL_STUDENT', True),
+            asymmetric_smap_distill=_env_bool('OPENFLOW_ASYMMETRIC_SMAP_DISTILL', False),
             quantiles=quantiles,
             ensemble_size=_env_int('OPENFLOW_ENSEMBLE_SIZE', 5),
             epochs=args.epochs,
@@ -1289,6 +1354,7 @@ def main(argv=None) -> int:
             final_refit=_env_bool('OPENFLOW_FINAL_REFIT', True),
             force_cpu=args.cpu,
             export_artifacts=args.export,
+            asymmetric_smap_distill=_env_bool('OPENFLOW_ASYMMETRIC_SMAP_DISTILL', False),
         )
     logger.info("PyTorch training complete: %s", res['model_path'])
     return 0
