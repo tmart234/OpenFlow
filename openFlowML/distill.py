@@ -538,12 +538,31 @@ def distill_dual_clock_teacher_to_student(
                 out[k] = torch.from_numpy(arr.astype(np.float32, copy=False)).to(dev)
         return out
 
+    from torch.utils.data import DataLoader, Dataset
+    import os as _os
+
+    class _DistillBatchDS(Dataset):
+        def __init__(self, ds):
+            self.ds = ds
+        def __len__(self):
+            return len(self.ds)
+        def __getitem__(self, i):
+            return self.__getitems__([int(i)])
+        def __getitems__(self, indices):
+            return self.ds.get_batch(np.asarray(indices, dtype=np.int64))
+
+    nw = min(6, max(2, (_os.cpu_count() or 4) - 2)) if (dev.type == 'cuda' and n >= 4096) else 0
+    dl_extra = {'persistent_workers': True, 'prefetch_factor': 4} if nw > 0 else {}
+    g = torch.Generator()
+    g.manual_seed(int(seed))
+    tr_dl = DataLoader(
+        _DistillBatchDS(train_ds), batch_size=int(batch_size), shuffle=True,
+        collate_fn=lambda b: b, num_workers=nw, generator=g, **dl_extra,
+    )
+
     for ep in range(int(epochs)):
         student.train()
-        order = rng.permutation(n)
-        for s0 in range(0, n, int(batch_size)):
-            idx = order[s0:s0 + int(batch_size)]
-            bx_np, by_np = train_ds.get_batch(idx)
+        for bx_np, by_np in tr_dl:
             bx_t = _to_dev(bx_np, slice_idx=None)
             bx_s = _to_dev(bx_np, slice_idx=s_enc_idx)
             by_t = torch.from_numpy(np.asarray(by_np, dtype=np.float32)).to(dev)
@@ -590,6 +609,7 @@ def distill_dual_clock_teacher_to_student(
             if vval < best_val:
                 best_val = vval
                 best_state = {k: v.detach().cpu().clone() for k, v in student.state_dict().items()}
+            logger.info("Student Distill Epoch %d/%d kd_loss=%.5f val_loss=%.5f", ep + 1, int(epochs), last_kd, vval)
 
     if best_state is not None:
         student.load_state_dict(best_state)

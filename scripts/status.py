@@ -171,12 +171,40 @@ def parse_log(log_path: str) -> dict:
         stage_eta_min["fstore"] = float(g.group(5))
         details["fstore"] = f"{g.group(1)}/{g.group(2)} stations (eta {_fmt_min(float(g.group(5)))})"
 
-    # Stage 6: Training (5 ensemble members + 5 refit members = 10 training passes)
+    # Stage 6: Training (real per-epoch timing + member/refit/student tracking)
     if active_idx == 5:
-        n_epochs = len(re.findall(r"Epoch \d+/\d+", text))
-        # Rough estimate: ~10 passes x ~15 epochs avg = ~150 epochs total
-        pcts["train"] = min(98.0, 100.0 * n_epochs / 150.0) if n_epochs else 2.0
-        details["train"] = f"epochs={n_epochs} (RTX 6000 Ada active)"
+        from datetime import datetime as _dt
+        ep_matches = re.findall(
+            r"(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}),\d+ - INFO - (?:Student Distill )?Epoch (\d+)/(\d+)",
+            text,
+        )
+        n_epochs = len(ep_matches) or len(re.findall(r"Epoch \d+/\d+", text))
+        mem_matches = re.findall(r"Training member (\d+)/(\d+)", text)
+        n_members = int(mem_matches[-1][1]) if mem_matches else 3
+        cur_member = int(mem_matches[-1][0]) if mem_matches else 1
+        in_distill = bool(re.search(r"Student Distill Epoch", text))
+        in_refit = (not in_distill) and (len(mem_matches) > n_members or bool(re.search(r"Refit member", text)))
+        # Estimate total epochs: ~14/member + ~6/refit + ~15 student distill (for ada_torch)
+        has_distill = "rtx6000_ada_torch" in text or in_distill
+        est_total_ep = max(n_epochs + 2, n_members * 20 + (15 if has_distill else 0))
+        if in_distill:
+            d_m = re.findall(r"Student Distill Epoch (\d+)/(\d+)", text)
+            if d_m:
+                d_cur, d_tot = int(d_m[-1][0]), int(d_m[-1][1])
+                est_total_ep = max(n_epochs + (d_tot - d_cur), 1)
+        pcts["train"] = min(98.0, 100.0 * n_epochs / est_total_ep) if n_epochs else 2.0
+        phase = "student distill" if in_distill else (f"refit {cur_member}/{n_members}" if in_refit else f"member {cur_member}/{n_members}")
+        eta_str = ""
+        if len(ep_matches) >= 2:
+            ts = [_dt.strptime(m[0], "%Y-%m-%d %H:%M:%S").timestamp() for m in ep_matches]
+            deltas = [ts[i] - ts[i - 1] for i in range(1, len(ts)) if 1.0 <= (ts[i] - ts[i - 1]) <= 3600.0]
+            if deltas:
+                recent = deltas[-5:]
+                min_per_ep = (sum(recent) / len(recent)) / 60.0
+                rem_ep = max(1, est_total_ep - n_epochs)
+                stage_eta_min["train"] = rem_ep * min_per_ep
+                eta_str = f", {_fmt_min(min_per_ep)}/ep, eta {_fmt_min(stage_eta_min["train"])}"
+        details["train"] = f"{phase}, ep {n_epochs}/~{est_total_ep}{eta_str}"
 
     if done_all:
         for k, _, _, _ in STAGES:

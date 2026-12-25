@@ -241,6 +241,28 @@ class IndexedTorchDataset(Dataset):
             w = torch.ones((self.ds.decoder_days,), dtype=torch.float32)
         return item, y, w
 
+    def __getitems__(self, indices):
+        """Batch-level fetch: calls `ds.get_batch(indices)` once per batch (no per-sample collate overhead)."""
+        idxs = np.asarray(indices, dtype=np.int64)
+        x_np, y_np = self.ds.get_batch(idxs)
+        item = {}
+        for k, v in x_np.items():
+            if k in ('station_input', 'basin_input'):
+                item[k] = torch.from_numpy(np.asarray(v, dtype=np.int64))
+            else:
+                item[k] = torch.from_numpy(np.asarray(v, dtype=np.float32))
+        y = torch.from_numpy(np.asarray(y_np, dtype=np.float32))
+        if self.weights is not None:
+            w = torch.from_numpy(np.asarray(self.weights[idxs], dtype=np.float32))
+        else:
+            w = torch.ones((len(idxs), self.ds.decoder_days), dtype=torch.float32)
+        return item, y, w
+
+
+def _passthrough_collate(batch):
+    """When Dataset defines `__getitems__`, DataLoader passes the already-batched tuple straight here."""
+    return batch
+
 
 def _train_fit_mask(raw_df: pd.DataFrame, val_frac: float = 0.15, test_frac: float = 0.15) -> np.ndarray:
     """Boolean mask selecting strictly training-period rows for scaler fitting."""
@@ -334,7 +356,7 @@ def fit_member(
     huber_delta: float = DEFAULT_HUBER_DELTA,
     underpredict_weight: float = 1.5,
     compute_info: Optional[dict] = None,
-    num_workers: int = 0,
+    num_workers: Optional[int] = None,
     lr_schedule: Optional[List[float]] = None,
 ) -> Tuple[torch_model.FlowSeq2SeqModel, dict]:
     """Train one `FlowSeq2SeqModel` member with early stopping and LR scheduling."""
@@ -353,18 +375,33 @@ def fit_member(
             logger.warning("torch.compile unavailable (%s); continuing eager", e)
             run_net = net
 
+    if num_workers is None:
+        env_nw = os.getenv('OPENFLOW_DATALOADER_WORKERS', '').strip()
+        if env_nw:
+            nw = int(env_nw)
+        elif device.type == 'cuda' and len(train_ds) >= 4096:
+            nw = min(6, max(2, (os.cpu_count() or 4) - 2))
+        else:
+            nw = 0
+    else:
+        nw = int(num_workers)
+    nw = max(0, nw)
+    loader_extra = {'persistent_workers': True, 'prefetch_factor': 4} if nw > 0 else {}
+
     g = torch.Generator()
     g.manual_seed(int(seed))
     tr_loader = DataLoader(
         IndexedTorchDataset(train_ds, train_w),
         batch_size=int(batch_size), shuffle=True,
-        num_workers=int(num_workers), pin_memory=pin_mem, generator=g,
+        collate_fn=_passthrough_collate,
+        num_workers=nw, pin_memory=pin_mem, generator=g, **loader_extra,
     )
     va_loader = (
         DataLoader(
             IndexedTorchDataset(val_ds, val_w),
             batch_size=max(int(batch_size), 256), shuffle=False,
-            num_workers=int(num_workers), pin_memory=pin_mem,
+            collate_fn=_passthrough_collate,
+            num_workers=nw, pin_memory=pin_mem, **loader_extra,
         )
         if val_ds is not None and len(val_ds) > 0 else None
     )
@@ -447,7 +484,7 @@ def fit_members(
     huber_delta: float = DEFAULT_HUBER_DELTA,
     underpredict_weight: float = 1.5,
     compute_info: Optional[dict] = None,
-    num_workers: int = 0,
+    num_workers: Optional[int] = None,
     lr_schedules: Optional[List[List[float]]] = None,
 ) -> Tuple[List[torch_model.FlowSeq2SeqModel], List[dict]]:
     members = []
