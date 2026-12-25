@@ -28,7 +28,7 @@ STAGES = [
     ("nwm",    "3. NOAA NWM v3.0 S3 Priors",   r"Pre-extracting NOAA NWM v3\.0",       75.0),
     ("fstore", "4. Feature Store Sync (210)",  r"Syncing Feature Store",               80.0),
     ("refc",   "5. Archived Weather Forecasts", r"get_gefs_reforecast|\(issue_date",     5.0),
-    ("train",  "6. RTX 6000 Ada Training",     r"Compute configured:|PyTorch compute:|Training member|Epoch 1/", 20.0),
+    ("train",  "6. RTX 6000 Ada Training",     r"Compute configured:|PyTorch compute:|Training member|Epoch 1/", 180.0),
     ("export", "7. Quality Gate & Export",     r"Running held-out quality gate|Exporting CoreML|ONNX export verified|CoreML export complete", 5.0),
 ]
 
@@ -96,8 +96,12 @@ def parse_log(log_path: str) -> dict:
     details: Dict[str, str] = {k: "pending" for k, _, _, _ in STAGES}
     stage_eta_min: Dict[str, Optional[float]] = {k: None for k, _, _, _ in STAGES}
 
+    reused_combined = bool(re.search(r"Reusing existing combined_data_all_sites\.csv", text))
     for idx, (key, _, _, _) in enumerate(STAGES):
-        if key == "smap" and not smap_enabled:
+        if reused_combined and idx < 5:
+            pcts[key] = 100.0
+            details[key] = "cached"
+        elif key == "smap" and not smap_enabled:
             pcts[key] = 100.0
             details[key] = "skipped"
         elif key == "nwm" and not nwm_enabled and active_idx >= 3:
@@ -195,15 +199,23 @@ def parse_log(log_path: str) -> dict:
         pcts["train"] = min(98.0, 100.0 * n_epochs / est_total_ep) if n_epochs else 2.0
         phase = "student distill" if in_distill else (f"refit {cur_member}/{n_members}" if in_refit else f"member {cur_member}/{n_members}")
         eta_str = ""
+        deltas = []
         if len(ep_matches) >= 2:
             ts = [_dt.strptime(m[0], "%Y-%m-%d %H:%M:%S").timestamp() for m in ep_matches]
             deltas = [ts[i] - ts[i - 1] for i in range(1, len(ts)) if 1.0 <= (ts[i] - ts[i - 1]) <= 3600.0]
-            if deltas:
-                recent = deltas[-5:]
-                min_per_ep = (sum(recent) / len(recent)) / 60.0
-                rem_ep = max(1, est_total_ep - n_epochs)
-                stage_eta_min["train"] = rem_ep * min_per_ep
-                eta_str = f", {_fmt_min(min_per_ep)}/ep, eta {_fmt_min(stage_eta_min["train"])}"
+        elif len(ep_matches) == 1:
+            m_start = re.findall(r"(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}),\d+ - INFO - Training member 1/", text)
+            if m_start:
+                t0 = _dt.strptime(m_start[-1], "%Y-%m-%d %H:%M:%S").timestamp()
+                t1 = _dt.strptime(ep_matches[0][0], "%Y-%m-%d %H:%M:%S").timestamp()
+                if 5.0 <= (t1 - t0) <= 3600.0:
+                    deltas = [t1 - t0]
+        if deltas:
+            recent = deltas[-5:]
+            min_per_ep = (sum(recent) / len(recent)) / 60.0
+            rem_ep = max(1, est_total_ep - n_epochs)
+            stage_eta_min["train"] = rem_ep * min_per_ep
+            eta_str = f", {_fmt_min(min_per_ep)}/ep, eta {_fmt_min(stage_eta_min["train"])}"
         details["train"] = f"{phase}, ep {n_epochs}/~{est_total_ep}{eta_str}"
 
     if done_all:
@@ -218,7 +230,7 @@ def parse_log(log_path: str) -> dict:
     done_weight = 0.0
     total_eta_min = 0.0
     for key, _, _, w in STAGES:
-        if (key == "smap" and not smap_enabled) or (key == "nwm" and not nwm_enabled):
+        if (key == "smap" and not smap_enabled) or (key == "nwm" and not nwm_enabled) or details[key] in ("skipped", "cached"):
             continue
         # Dynamically replace default weight with measured total for active stage if known
         eff_w = w

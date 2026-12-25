@@ -7,7 +7,7 @@
 #
 # Examples:
 #   ./scripts/train_rtx6000.sh --setup                     # one-time venv + CUDA wheels
-#   ./scripts/train_rtx6000.sh                             # uses active_profile (or rtx6000_regional if active_profile is github_cpu)
+#   ./scripts/train_rtx6000.sh                             # uses active_profile (or rtx6000_ada_torch if active_profile is github_cpu)
 #   ./scripts/train_rtx6000.sh --profile rtx6000_core      # 19 core CO/WY/UT rivers (~2-4 min)
 #   ./scripts/train_rtx6000.sh --profile rtx6000_regional --sync-cache
 #   ./scripts/train_rtx6000.sh --profile rtx6000_regional --crossval leave-basin-out
@@ -76,7 +76,7 @@ PY_SYS="$(command -v python3.12 || command -v python3.11 || command -v python3.1
 if [[ -z "$PROFILE" ]]; then
   ACTIVE="$("$PY_SYS" -c "import json; print(json.load(open('$REPO_ROOT/openflow_config.json'))['active_profile'])")"
   if [[ "$ACTIVE" == "github_cpu" ]]; then
-    PROFILE="rtx6000_regional"
+    PROFILE="rtx6000_ada_torch"
   else
     PROFILE="$ACTIVE"
   fi
@@ -122,8 +122,28 @@ fi
 mkdir -p "$CACHE_DIR"
 
 if [[ "$BACKEND" == "torch" ]]; then
-  echo "==> Verifying PyTorch CUDA GPU visibility"
-  "$VENV/bin/python" -c "import torch; print('PyTorch', torch.__version__, 'CUDA:', torch.cuda.is_available(), torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'CPU'); assert torch.cuda.is_available(), 'No NVIDIA GPU detected by PyTorch -- check nvidia-smi and CUDA 12 driver'"
+  # Run one real compiled bf16 training step, so a broken CUDA setup fails here
+  # and not after hours of data preparation.
+  echo "==> Verifying PyTorch GPU training (one compiled LSTM step)"
+  "$VENV/bin/python" - <<'PY'
+import torch
+assert torch.cuda.is_available(), 'No NVIDIA GPU detected by PyTorch -- check nvidia-smi and CUDA 12 driver'
+print('PyTorch', torch.__version__, 'CUDA', torch.version.cuda, torch.cuda.get_device_name(0))
+class Net(torch.nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.rnn, self.out = torch.nn.LSTM(3, 8, batch_first=True), torch.nn.Linear(8, 1)
+    def forward(self, x):
+        return self.out(self.rnn(x)[0][:, -1])
+net = Net().cuda()
+opt = torch.optim.AdamW(net.parameters())
+with torch.amp.autocast('cuda', dtype=torch.bfloat16):
+    loss = torch.compile(net)(torch.randn(16, 4, 3, device='cuda')).pow(2).mean()
+loss.backward()
+opt.step()
+assert torch.isfinite(loss), 'GPU training step produced a non-finite loss'
+print('GPU training step OK')
+PY
 else
   # Wire pip-bundled NVIDIA CUDA 11.8 / cuDNN 8.6 libraries into LD_LIBRARY_PATH
   # and enable persistent PTX JIT caching (one-time compile on Ada / Blackwell).
@@ -131,11 +151,29 @@ else
   if [[ -n "$NV_LIBS" ]]; then
     export LD_LIBRARY_PATH="${NV_LIBS}${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
   fi
+  # XLA (used by the Keras optimizer on GPU) does not search LD_LIBRARY_PATH: it
+  # needs the folder holding nvvm/libdevice and bin/ptxas, or training dies with
+  # "libdevice not found at ./libdevice.10.bc".
+  XLA_CUDA_DIR="$("$VENV/bin/python" -c "import glob, os, site; hits = [h for sp in site.getsitepackages() for h in glob.glob(os.path.join(sp, 'nvidia', '*', 'nvvm', 'libdevice', 'libdevice.10.bc'))]; print(os.path.abspath(os.path.join(hits[0], '..', '..', '..')) if hits else '')")"
+  if [[ -n "$XLA_CUDA_DIR" && "${XLA_FLAGS:-}" != *--xla_gpu_cuda_data_dir=* ]]; then
+    export XLA_FLAGS="${XLA_FLAGS:+$XLA_FLAGS }--xla_gpu_cuda_data_dir=$XLA_CUDA_DIR"
+  fi
   export CUDA_CACHE_PATH="${CUDA_CACHE_PATH:-$HOME/.cache/openflow_cuda_jit}"
   export CUDA_CACHE_MAXSIZE="${CUDA_CACHE_MAXSIZE:-2147483648}"
   mkdir -p "$CUDA_CACHE_PATH"
-  echo "==> Verifying GPU visibility"
-  "$VENV/bin/python" -c "import tensorflow as tf; gpus = tf.config.list_physical_devices('GPU'); print('TensorFlow', tf.__version__, 'GPUs:', gpus); assert gpus, 'No NVIDIA GPU detected by TensorFlow -- check nvidia-smi and driver version'"
+  # One real training step, for the same reason as above. Memory growth leaves
+  # room for local models.
+  echo "==> Verifying GPU training (one LSTM + Adam step)"
+  TF_FORCE_GPU_ALLOW_GROWTH=true "$VENV/bin/python" - <<'PY'
+import tensorflow as tf
+gpus = tf.config.list_physical_devices('GPU')
+print('TensorFlow', tf.__version__, 'GPUs:', gpus)
+assert gpus, 'No NVIDIA GPU detected by TensorFlow -- check nvidia-smi and driver version'
+net = tf.keras.Sequential([tf.keras.layers.LSTM(8, input_shape=(4, 3)), tf.keras.layers.Dense(1)])
+net.compile(optimizer='adam', loss='mse')
+net.fit(tf.random.normal((16, 4, 3)), tf.random.normal((16, 1)), epochs=1, verbose=0)
+print('GPU training step OK')
+PY
 fi
 
 if [[ "$DO_SETUP" -eq 1 && -z "$CROSSVAL_MODE" && "$RUN_ABLATION" -eq 0 ]]; then
@@ -178,23 +216,27 @@ if [[ -n "$CROSSVAL_MODE" ]]; then
 fi
 
 export OPENFLOW_SMAP_SERIES_DIR="${OPENFLOW_SMAP_SERIES_DIR:-$HOME/.cache/openflow_smap_series}"
-if [[ "${OPENFLOW_DISABLE_SMAP:-}" != "1" ]]; then
-  echo "==> Pre-extracting NASA Earthdata SMAP L3 Enhanced (1-pass Western US HTTP-range)"
-  "$VENV/bin/python" openFlowML/data/prefetch_smap.py --series-dir "$OPENFLOW_SMAP_SERIES_DIR" --workers "${OPENFLOW_SMAP_WORKERS:-12}"
-fi
 export OPENFLOW_ERA5_SERIES_DIR="${OPENFLOW_ERA5_SERIES_DIR:-$HOME/.cache/openflow_era5_series}"
 export OPENFLOW_NWM_PRIOR_DIR="${OPENFLOW_NWM_PRIOR_DIR:-$HOME/.cache/openflow_nwm_prior}"
-if [[ "${OPENFLOW_DISABLE_HYDRO_FORCING:-}" != "1" || "${OPENFLOW_DISABLE_GRIDDED_SWE:-}" != "1" ]]; then
-  echo "==> Pre-extracting Open-Meteo S3 ERA5-Land + ERA5 daily series (zero API rate limits)"
-  "$VENV/bin/python" openFlowML/data/prefetch_era5_s3.py --series-dir "$OPENFLOW_ERA5_SERIES_DIR" --workers "${OPENFLOW_ERA5_WORKERS:-32}"
+if [[ "${OPENFLOW_REUSE_COMBINED:-0}" == "1" && -f "$REPO_ROOT/openFlowML/combined_data_all_sites.csv" ]]; then
+  echo "==> Reusing existing combined_data_all_sites.csv (skipping stages 1-5)"
+else
+  if [[ "${OPENFLOW_DISABLE_SMAP:-}" != "1" ]]; then
+    echo "==> Pre-extracting NASA Earthdata SMAP L3 Enhanced (1-pass Western US HTTP-range)"
+    "$VENV/bin/python" openFlowML/data/prefetch_smap.py --series-dir "$OPENFLOW_SMAP_SERIES_DIR" --workers "${OPENFLOW_SMAP_WORKERS:-12}"
+  fi
+  if [[ "${OPENFLOW_DISABLE_HYDRO_FORCING:-}" != "1" || "${OPENFLOW_DISABLE_GRIDDED_SWE:-}" != "1" ]]; then
+    echo "==> Pre-extracting Open-Meteo S3 ERA5-Land + ERA5 daily series (zero API rate limits)"
+    "$VENV/bin/python" openFlowML/data/prefetch_era5_s3.py --series-dir "$OPENFLOW_ERA5_SERIES_DIR" --workers "${OPENFLOW_ERA5_WORKERS:-32}"
+  fi
+  if [[ "${OPENFLOW_DISABLE_PRIOR:-}" != "1" ]]; then
+    echo "==> Pre-extracting NOAA NWM v3.0 retrospective streamflow (chunk-batched parallel S3)"
+    "$VENV/bin/python" openFlowML/data/prefetch_nwm.py --nwm-dir "$OPENFLOW_NWM_PRIOR_DIR" --workers "${OPENFLOW_NWM_WORKERS:-16}"
+  fi
+  echo "==> Syncing Feature Store & archived weather forecasts (start=$OPENFLOW_REFORECAST_START)"
+  "$VENV/bin/python" openFlowML/data/feature_store.py --cache-dir "$CACHE_DIR" --workers "${OPENFLOW_SYNC_WORKERS:-4}"
+  "$VENV/bin/python" openFlowML/data/get_gefs_reforecast.py --cache-dir "$CACHE_DIR" --start "$OPENFLOW_REFORECAST_START"
 fi
-if [[ "${OPENFLOW_DISABLE_PRIOR:-}" != "1" ]]; then
-  echo "==> Pre-extracting NOAA NWM v3.0 retrospective streamflow (chunk-batched parallel S3)"
-  "$VENV/bin/python" openFlowML/data/prefetch_nwm.py --nwm-dir "$OPENFLOW_NWM_PRIOR_DIR" --workers "${OPENFLOW_NWM_WORKERS:-16}"
-fi
-echo "==> Syncing Feature Store & archived weather forecasts (start=$OPENFLOW_REFORECAST_START)"
-"$VENV/bin/python" openFlowML/data/feature_store.py --cache-dir "$CACHE_DIR" --workers "${OPENFLOW_SYNC_WORKERS:-4}"
-"$VENV/bin/python" openFlowML/data/get_gefs_reforecast.py --cache-dir "$CACHE_DIR" --start "$OPENFLOW_REFORECAST_START"
 
 if [[ "$BACKEND" == "torch" ]]; then
   EXPORT_FLAG=""
