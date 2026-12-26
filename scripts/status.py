@@ -255,6 +255,7 @@ def parse_log(log_path: str) -> dict:
         "paused_before_train": bool(re.search(r"PAUSED BEFORE STAGE 6", text)) and not bool(re.search(r"resuming Stage 6", text)),
         "pcts": pcts,
         "details": details,
+        "stage_eta_min": stage_eta_min,
         "running": _tmux_running(),
         "gpu": _gpu_line(),
         "last_line": lines[-1] if lines else "",

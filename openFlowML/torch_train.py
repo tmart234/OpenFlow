@@ -17,6 +17,7 @@ Runs with ZERO TensorFlow dependency using:
 
 import argparse
 import copy
+import gc
 import json
 import logging
 import math
@@ -380,13 +381,15 @@ def fit_member(
         if env_nw:
             nw = int(env_nw)
         elif device.type == 'cuda' and len(train_ds) >= 4096:
-            nw = min(6, max(2, (os.cpu_count() or 4) - 2))
+            nw = min(3, max(2, (os.cpu_count() or 4) // 2))
         else:
             nw = 0
     else:
         nw = int(num_workers)
     nw = max(0, nw)
-    loader_extra = {'persistent_workers': True, 'prefetch_factor': 4} if nw > 0 else {}
+    tr_extra = {'persistent_workers': True, 'prefetch_factor': 2} if nw > 0 else {}
+    va_nw = min(2, nw)
+    va_extra = {'persistent_workers': False, 'prefetch_factor': 2} if va_nw > 0 else {}
 
     g = torch.Generator()
     g.manual_seed(int(seed))
@@ -394,14 +397,14 @@ def fit_member(
         IndexedTorchDataset(train_ds, train_w),
         batch_size=int(batch_size), shuffle=True,
         collate_fn=_passthrough_collate,
-        num_workers=nw, pin_memory=pin_mem, generator=g, **loader_extra,
+        num_workers=nw, pin_memory=pin_mem, generator=g, **tr_extra,
     )
     va_loader = (
         DataLoader(
             IndexedTorchDataset(val_ds, val_w),
             batch_size=max(int(batch_size), 256), shuffle=False,
             collate_fn=_passthrough_collate,
-            num_workers=nw, pin_memory=pin_mem, **loader_extra,
+            num_workers=va_nw, pin_memory=pin_mem, **va_extra,
         )
         if val_ds is not None and len(val_ds) > 0 else None
     )
@@ -463,6 +466,10 @@ def fit_member(
         hist['best_val_loss'] = best_val
     else:
         hist['best_epoch'] = n_epochs
+    del tr_loader, va_loader, optimizer, scheduler
+    gc.collect()
+    if device.type == 'cuda':
+        torch.cuda.empty_cache()
     net.eval()
     return net, hist
 
@@ -690,6 +697,9 @@ def train_pipeline(
     asymmetric_smap_distill: bool = False,
     student_lstm_units: Optional[int] = None,
     student_epochs: Optional[int] = None,
+    precomputed_prep: Optional[dict] = None,
+    num_stations_override: Optional[int] = None,
+    num_basins_override: Optional[int] = None,
 ) -> dict:
     """
     End-to-end PyTorch 2.x training, held-out evaluation, conformal band
@@ -697,7 +707,7 @@ def train_pipeline(
     """
     cinfo = configure_torch_compute(force_cpu=force_cpu)
     bs = int(batch_size or cinfo['batch_size'])
-    prep = _prepare_training_windows(
+    prep = precomputed_prep if precomputed_prep is not None else _prepare_training_windows(
         data, scalers,
         station_attrs=station_attrs, forecast_table=forecast_table,
         feature_set=feature_set, static_schema=static_schema,
@@ -720,8 +730,14 @@ def train_pipeline(
     va_w = compute_sample_weights(va_p, va_ds.station_indices(), va_y, loss_type=loss_type)
 
     up_idx = dec_feats.index('upstream_change') if 'upstream_change' in dec_feats else None
-    num_stations = max(len(station_index), int(data['station_idx'].max())) if 'station_idx' in data else len(station_index)
-    num_basins = max(len(basin_index), int(data['basin_idx'].max())) if 'basin_idx' in data else len(basin_index)
+    if num_stations_override is not None:
+        num_stations = int(num_stations_override)
+    else:
+        num_stations = max(len(station_index), int(data['station_idx'].max())) if (data is not None and 'station_idx' in data) else len(station_index)
+    if num_basins_override is not None:
+        num_basins = int(num_basins_override)
+    else:
+        num_basins = max(len(basin_index), int(data['basin_idx'].max())) if (data is not None and 'basin_idx' in data) else len(basin_index)
 
     model_kwargs = {
         'num_stations': num_stations,
@@ -765,6 +781,20 @@ def train_pipeline(
             encoder_features=enc_feats, decoder_features=dec_feats,
         )
         quality_report = evaluate.build_report(fc)
+        del pred, point, band, fc
+    del te_ds
+    os.makedirs(base_path, exist_ok=True)
+    # Early checkpoint before final refit & Student distillation so completed work is never lost
+    torch_model.save_checkpoint(eval_net, os.path.join(base_path, 'lstm_model.pt'), extra_meta={'compute': cinfo, 'stage': 'pre_refit'})
+    if quality_report is not None:
+        with open(os.path.join(base_path, 'quality_report.json'), 'w') as f:
+            json.dump(quality_report, f, indent=2)
+        with open(os.path.join(base_path, 'quality_report.md'), 'w') as f:
+            f.write(evaluate.to_markdown(quality_report))
+        logger.info("Saved pre-refit checkpoint & held-out quality report (gate_passed=%s)", quality_report.get('passed'))
+    gc.collect()
+    if cinfo['device'] == 'cuda':
+        torch.cuda.empty_cache()
 
     final_net = eval_net
     if final_refit:
@@ -1305,10 +1335,13 @@ def main(argv=None) -> int:
         if len(areas) == len(sites) and areas:
             station_areas_km2 = areas
 
+    fit_mask = _train_fit_mask(raw)
     data = normalize_data.normalize_data(
-        raw, artifacts_dir=base_path, fit_mask=_train_fit_mask(raw),
+        raw, artifacts_dir=base_path, fit_mask=fit_mask,
         station_areas_km2=station_areas_km2,
     )
+    del raw, fit_mask
+    gc.collect()
     with open(os.path.join(base_path, 'scalers.json')) as f:
         scalers = json.load(f)
     with open(os.path.join(base_path, 'station_index.json')) as f:
@@ -1365,18 +1398,35 @@ def main(argv=None) -> int:
             export_artifacts=args.export,
         )
     else:
+        asym_flag = _env_bool('OPENFLOW_ASYMMETRIC_SMAP_DISTILL', False)
+        prune_flag = _env_bool('OPENFLOW_PRUNE_DEAD_FEATURES', True)
+        static_flag = _env_bool('OPENFLOW_STATIC_ATTRIBUTES', True)
+        seas_flag = _env_bool('OPENFLOW_SEASONAL_ENCODER', False)
+        num_st = max(len(station_index), int(data['station_idx'].max())) if 'station_idx' in data else len(station_index)
+        num_ba = max(len(basin_index), int(data['basin_idx'].max())) if 'basin_idx' in data else len(basin_index)
+        prep = _prepare_training_windows(
+            data, scalers,
+            station_attrs=station_attrs, forecast_table=forecast_table,
+            feature_set=args.feature_set, static_schema=args.static_schema,
+            disabled_sources=disabled, prune_dead_features=prune_flag,
+            use_static_attributes=static_flag, use_seasonal_encoder=seas_flag,
+            steady_stride=args.steady_stride, asymmetric_smap_distill=asym_flag,
+        )
+        # Release multi-GB DataFrames BEFORE spawning forked DataLoader workers
+        del data, forecast_table
+        gc.collect()
         res = train_pipeline(
-            data, scalers, station_index, basin_index,
+            None, scalers, station_index, basin_index,
             base_path=base_path,
             station_attrs=station_attrs,
             station_areas_km2=station_areas_km2,
-            forecast_table=forecast_table,
+            forecast_table=None,
             feature_set=args.feature_set,
             static_schema=args.static_schema,
             disabled_sources=disabled,
-            prune_dead_features=_env_bool('OPENFLOW_PRUNE_DEAD_FEATURES', True),
-            use_static_attributes=_env_bool('OPENFLOW_STATIC_ATTRIBUTES', True),
-            use_seasonal_encoder=_env_bool('OPENFLOW_SEASONAL_ENCODER', False),
+            prune_dead_features=prune_flag,
+            use_static_attributes=static_flag,
+            use_seasonal_encoder=seas_flag,
             lstm_units=_env_int('OPENFLOW_LSTM_UNITS', 64),
             seasonal_units=_env_int('OPENFLOW_SEASONAL_UNITS', 32),
             station_dropout=_env_float('OPENFLOW_STATION_DROPOUT', 0.1),
@@ -1391,7 +1441,10 @@ def main(argv=None) -> int:
             final_refit=_env_bool('OPENFLOW_FINAL_REFIT', True),
             force_cpu=args.cpu,
             export_artifacts=args.export,
-            asymmetric_smap_distill=_env_bool('OPENFLOW_ASYMMETRIC_SMAP_DISTILL', False),
+            asymmetric_smap_distill=asym_flag,
+            precomputed_prep=prep,
+            num_stations_override=num_st,
+            num_basins_override=num_ba,
         )
     logger.info("PyTorch training complete: %s", res['model_path'])
     return 0

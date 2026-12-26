@@ -551,8 +551,8 @@ def distill_dual_clock_teacher_to_student(
         def __getitems__(self, indices):
             return self.ds.get_batch(np.asarray(indices, dtype=np.int64))
 
-    nw = min(6, max(2, (_os.cpu_count() or 4) - 2)) if (dev.type == 'cuda' and n >= 4096) else 0
-    dl_extra = {'persistent_workers': True, 'prefetch_factor': 4} if nw > 0 else {}
+    nw = min(3, max(2, (_os.cpu_count() or 4) // 2)) if (dev.type == 'cuda' and n >= 4096) else 0
+    dl_extra = {'persistent_workers': True, 'prefetch_factor': 2} if nw > 0 else {}
     g = torch.Generator()
     g.manual_seed(int(seed))
     tr_dl = DataLoader(
