@@ -307,7 +307,8 @@ def fetch_open_meteo_reforecast(site_id: str, lat: float, lon: float,
         )
     models_param = ','.join(MULTIMODEL_NWP_MODELS) if use_multi else 'gfs_seamless'
     parts = []
-    for cs, ce in data_utils.date_chunks(start.to_pydatetime(), end.to_pydatetime(), 180):
+    chunk_days = 60 if use_multi else 180
+    for cs, ce in data_utils.date_chunks(start.to_pydatetime(), end.to_pydatetime(), chunk_days):
         params = {
             'latitude': round(float(lat), 4),
             'longitude': round(float(lon), 4),
@@ -819,8 +820,16 @@ def sync_reforecasts(cache_dir: str, sites: Optional[Sequence[str]] = None,
                     parts.append(gefs_df)
 
             # 3. Incrementally fetch 2024+ Previous Runs (wins on any overlap!).
+            use_multi = os.getenv('OPENFLOW_MULTIMODEL_FORECAST', '0').strip().lower() in ('1', 'true', 'yes')
+            def _has_full_multi(df):
+                if df.empty or 'precip_spread_intermodel' not in df.columns:
+                    return False
+                d24 = df[pd.to_datetime(df['issue_date']) >= archive_cut]
+                return (not d24.empty) and (float(d24['precip_spread_intermodel'].notna().mean()) >= 0.80)
+
+            need_multi_upgrade = bool(use_multi and not _has_full_multi(existing))
             prev_start = max(req_start, archive_cut)
-            if not existing.empty:
+            if not existing.empty and not need_multi_upgrade:
                 last_issue = existing['issue_date'].max()
                 if last_issue >= end - pd.Timedelta(days=1) and not need_hist:
                     counts[site_id] = len(existing)
