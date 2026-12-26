@@ -188,7 +188,8 @@ def test_dual_clock_asymmetric_smap_distillation_and_zero_auth_routing(tmp_path,
     art_s = ml_inference.load_artifacts(str(tmp_path), with_model=True, use_teacher=False)
     assert art_s["model_role"] == "student"
     assert "soil_moisture" not in art_s["training_config"]["encoder_features"]
-    monkeypatch.delenv("OPENFLOW_DISABLE_SMAP", raising=False)
+    for src in ("SMAP", "ENERGY", "HYDRO_FORCING", "GRIDDED_SWE", "GROUNDWATER", "PRIOR"):
+        monkeypatch.setenv(f"OPENFLOW_DISABLE_{src}", "")
     ml_inference._mirror_disabled_sources(art_s["training_config"], art_s["scalers"])
     assert os.environ.get("OPENFLOW_DISABLE_SMAP") == "1"
 

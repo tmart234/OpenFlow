@@ -1,30 +1,21 @@
 """
-Leave-years-out cross-validation of the training recipe.
+Leave-water-years-out and leave-basin-out cross-validation for OpenFlow (PyTorch 2.x).
 
-The default held-out test split (train.py) is the newest ~2 years: about two
-snowmelt seasons, which cannot tell model changes apart once they differ by
-less than ~1% error. This scores the same recipe on every water year
-instead: the years are cut into --folds contiguous blocks
-(windowing.water_year_folds), each block is held out once, the networks are
-trained on the rest exactly as train.py trains its members (same weights,
-early stopping on the validation year, band calibration), and all held-out
-forecasts are pooled into one quality report (evaluate.py format) plus a
+Scores the `torch_train.py` recipe across every water year or held-out basin:
+each block is held out once, PyTorch ensembles are trained with identical loss,
+event/lead weights, early stopping, and split-conformal band calibration, and
+all held-out forecasts are pooled into one `evaluate.py` quality report plus a
 per-fold summary.
 
   python openFlowML/crossval.py --base-path <dir>            # writes cv_report.{json,md}
   python openFlowML/crossval.py --compare a.json b.json      # A vs B, pooled and by fold
-
-<dir> holds normalized_data.csv under openFlowML/ and scalers.json /
-station_index.json / basin_index.json, i.e. a training run directory or what
-combine_data.main() writes. --fetch runs combine_data first. Training
-switches (OPENFLOW_BAND, OPENFLOW_DISABLE_*, ...) apply as in train.py, so
-an A/B is two runs with different settings, then --compare.
 """
 
 import argparse
 import json
 import logging
 import os
+import tempfile
 from typing import List, Optional
 
 import numpy as np
@@ -59,32 +50,56 @@ def _concat_forecasts(parts: List[dict]) -> dict:
 def cross_validate(data: pd.DataFrame, scalers: dict, num_stations: int, num_basins: int,
                    folds: int = DEFAULT_FOLDS, members: int = 1,
                    raw_data: Optional[pd.DataFrame] = None,
-                   mode: str = 'water-year') -> dict:
+                   mode: str = 'water-year',
+                   epochs: Optional[int] = None,
+                   force_cpu: bool = False) -> dict:
     """
-    Train and score one ensemble of `members` per fold; pooled + per-fold report.
+    Train and score one PyTorch ensemble of `members` per fold; pooled + per-fold report.
 
     `mode='water-year'` (default): leave-water-years-out CV across all stations.
     `mode='leave-basin-out'`: holds out entire HUC8 basins / stations with
     `station_idx=0` at test time to measure zero-shot transfer accuracy.
     """
-    import tempfile
     import combine_data
-    import model as model_mod
     import normalize_data
-    import train
+    import torch_model
+    import torch_train
     from data import build_station_attributes as bsa
 
     if mode not in ('water-year', 'leave-basin-out'):
         raise ValueError(f"Unsupported CV mode {mode!r}; expected 'water-year' or 'leave-basin-out'")
 
-    train.configure_compute()
+    cinfo = torch_train.configure_torch_compute(force_cpu=force_cpu)
+    use_static_flag = torch_train._env_bool('OPENFLOW_STATIC_ATTRIBUTES', True)
+    specific_discharge = torch_train._env_bool('OPENFLOW_SPECIFIC_DISCHARGE', True)
+    train_real_fc = torch_train._env_bool('OPENFLOW_TRAIN_REAL_FORECASTS', True)
+    prune_dead = torch_train._env_bool('OPENFLOW_PRUNE_DEAD_FEATURES', True)
+    use_seasonal = torch_train._env_bool('OPENFLOW_SEASONAL_ENCODER', False)
+    feature_set = os.getenv('OPENFLOW_FEATURE_SET', 'distilled').strip() or 'distilled'
+    lstm_units = torch_train._env_int('OPENFLOW_LSTM_UNITS', 64)
+    seasonal_units = torch_train._env_int('OPENFLOW_SEASONAL_UNITS', 32)
+    station_dropout = torch_train._env_float('OPENFLOW_STATION_DROPOUT', 0.15)
+    forget_gate_bias = torch_train._env_float('OPENFLOW_FORGET_GATE_BIAS', 3.0)
+    loss_type = os.getenv('OPENFLOW_LOSS', 'asymmetric_huber').strip() or 'asymmetric_huber'
+    huber_delta = torch_train._env_float('OPENFLOW_HUBER_DELTA', torch_train.DEFAULT_HUBER_DELTA)
+    underpredict_weight = torch_train._env_float('OPENFLOW_UNDERPREDICT_WEIGHT', torch_train.DEFAULT_UNDERPREDICT_WEIGHT)
+    peak_loss_weight = torch_train._env_float('OPENFLOW_PEAK_LOSS_WEIGHT', torch_train.DEFAULT_PEAK_LOSS_WEIGHT)
+    event_weight = torch_train._env_float('OPENFLOW_EVENT_WEIGHT', torch_train.DEFAULT_EVENT_WEIGHT)
+    lead_power = torch_train._env_float('OPENFLOW_LEAD_WEIGHT_POWER', torch_train.DEFAULT_LEAD_WEIGHT_POWER)
+    steady_stride = torch_train._env_int('OPENFLOW_STEADY_STRIDE', 1)
+    n_epochs = int(epochs) if epochs is not None else torch_train._env_int('OPENFLOW_EPOCHS', torch_train.DEFAULT_EPOCHS)
+    patience = torch_train._env_int('OPENFLOW_PATIENCE', torch_train.DEFAULT_PATIENCE)
+    lr = torch_train._env_float('OPENFLOW_LEARNING_RATE', torch_train.DEFAULT_LR)
+    quantiles = torch_model.DEFAULT_QUANTILES if torch_train._env_bool('OPENFLOW_BAND', True) else ()
+    bs = int(cinfo['batch_size'])
+
     station_attrs = bsa.load_station_attributes()
-    use_static = bool(train.USE_STATIC_ATTRIBUTES and any(
+    use_static = bool(use_static_flag and any(
         isinstance(station_attrs.get(s), dict) for s in data['site_id'].unique()))
     static_feature_names = list(bsa.STATIC_FEATURE_NAMES) if use_static else None
 
     station_areas_km2 = None
-    if train.SPECIFIC_DISCHARGE:
+    if specific_discharge:
         all_sites = sorted(data['site_id'].dropna().unique())
         areas = bsa.station_areas_map(all_sites, station_attrs)
         if len(areas) == len(all_sites) and areas:
@@ -94,7 +109,7 @@ def cross_validate(data: pd.DataFrame, scalers: dict, num_stations: int, num_bas
             logger.warning("OPENFLOW_SPECIFIC_DISCHARGE=1 requested in CV but area_km2 missing; using cfs")
 
     forecast_table = None
-    if train.TRAIN_REAL_FORECASTS:
+    if train_real_fc:
         fc_dir = os.getenv('OPENFLOW_REFORECAST_DIR', '').strip() or combine_data._resolve_cache_dir()
         if fc_dir:
             try:
@@ -108,17 +123,17 @@ def cross_validate(data: pd.DataFrame, scalers: dict, num_stations: int, num_bas
     disabled_sources = sorted(
         name for name in ('SMAP', 'DROUGHT', 'RESERVOIR', 'UPSTREAM', 'BASIN_PRECIP',
                           'ENERGY', 'HYDRO_FORCING', 'GRIDDED_SWE', 'GROUNDWATER', 'PRIOR')
-        if os.getenv(f'OPENFLOW_DISABLE_{name}', '').strip() in ('1', 'true', 'True'))
-    active_enc_features = list(windowing.ENCODER_FEATURES)
-    active_dec_features = list(windowing.DECODER_FEATURES)
-    if train.PRUNE_DEAD_FEATURES:
+        if torch_train._env_bool(f'OPENFLOW_DISABLE_{name}', False))
+    active_enc_features, active_dec_features, seasonal_features = windowing.resolve_feature_set(
+        feature_set=feature_set, use_seasonal_encoder=use_seasonal,
+    )
+    if prune_dead:
         active_enc_features, active_dec_features, _ = windowing.prune_dead_features(
             active_enc_features, active_dec_features,
             scalers=scalers, disabled_sources=disabled_sources,
             real_forecast_training=bool(forecast_table is not None and not forecast_table.empty),
             forecast_table=forecast_table,
         )
-    seasonal_features = list(windowing.SEASONAL_FEATURES) if train.USE_SEASONAL_ENCODER else None
     n_seas_steps = windowing.SEASONAL_STEPS if seasonal_features else 0
     n_seas_feats = len(seasonal_features) if seasonal_features else 0
 
@@ -128,34 +143,19 @@ def cross_validate(data: pd.DataFrame, scalers: dict, num_stations: int, num_bas
         base_sc = bsa.fit_static_scalers(station_attrs, all_sites, static_feature_names)
         base_static = bsa.build_static_vectors(all_sites, station_attrs, base_sc, static_feature_names)
 
-    idx_env = os.getenv('OPENFLOW_INDEXED_LOADER', '').strip().lower()
-    use_indexed = (idx_env in ('1', 'true', 'yes')) or (
-        idx_env not in ('0', 'false', 'no') and len(data) >= 150_000
-    )
-
     seas_lookback = n_seas_steps * windowing.SEASONAL_BLOCK_DAYS if seasonal_features else 0
-    if use_indexed:
-        base_samples = windowing.build_indexed_windows(
-            data, windowing.ENCODER_DAYS, windowing.DECODER_DAYS,
-            scalers=scalers, forecast_table=forecast_table, static_vectors=base_static,
-            encoder_features=active_enc_features, decoder_features=active_dec_features,
-            seasonal_features=seasonal_features,
-            seasonal_steps=windowing.SEASONAL_STEPS,
-            seasonal_block_days=windowing.SEASONAL_BLOCK_DAYS)
-        if mode == 'leave-basin-out':
-            base_splits = base_samples.leave_basin_out_folds(n_folds=folds)
-        else:
-            base_splits = base_samples.water_year_folds(folds, seasonal_days=seas_lookback)
-    else:
-        base_samples = windowing.build_windows(
-            data, windowing.ENCODER_DAYS, windowing.DECODER_DAYS,
-            scalers=scalers, forecast_table=forecast_table, static_vectors=base_static,
-            encoder_features=active_enc_features, decoder_features=active_dec_features,
-            seasonal_features=seasonal_features)
-        if mode == 'leave-basin-out':
-            base_splits = windowing.leave_basin_out_folds(base_samples, n_folds=folds)
-        else:
-            base_splits = windowing.water_year_folds(base_samples, folds, seasonal_days=seas_lookback)
+    base_samples = windowing.build_indexed_windows(
+        data, windowing.ENCODER_DAYS, windowing.DECODER_DAYS,
+        scalers=scalers, forecast_table=forecast_table, static_vectors=base_static,
+        encoder_features=active_enc_features, decoder_features=active_dec_features,
+        seasonal_features=seasonal_features,
+        seasonal_steps=windowing.SEASONAL_STEPS,
+        seasonal_block_days=windowing.SEASONAL_BLOCK_DAYS)
+    base_splits = (
+        base_samples.leave_basin_out_folds(n_folds=folds)
+        if mode == 'leave-basin-out'
+        else base_samples.water_year_folds(folds, seasonal_days=seas_lookback)
+    )
 
     raw_wy = (pd.to_datetime(raw_data['Date']).map(windowing.water_year)
               if raw_data is not None and not raw_data.empty else None)
@@ -163,23 +163,37 @@ def cross_validate(data: pd.DataFrame, scalers: dict, num_stations: int, num_bas
     per_fold = []
     total_windows = 0
     n_static = len(static_feature_names) if static_feature_names else 0
+    up_idx = active_dec_features.index('upstream_change') if 'upstream_change' in active_dec_features else None
+
+    model_kwargs = {
+        'num_stations': int(num_stations),
+        'num_basins': int(num_basins),
+        'encoder_features': len(active_enc_features),
+        'decoder_features': len(active_dec_features),
+        'target_features': len(windowing.TARGET_FEATURES),
+        'encoder_days': windowing.ENCODER_DAYS,
+        'decoder_days': windowing.DECODER_DAYS,
+        'lstm_units': int(lstm_units),
+        'station_dropout': float(station_dropout),
+        'basin_dropout': float(station_dropout),
+        'upstream_change_index': up_idx,
+        'quantiles': tuple(quantiles),
+        'static_features': n_static,
+        'seasonal_steps': n_seas_steps,
+        'seasonal_features': n_seas_feats,
+        'seasonal_units': int(seasonal_units),
+        'forget_gate_bias': float(forget_gate_bias),
+    }
 
     for k, split in enumerate(base_splits):
         fold_scalers = scalers
         fold_split = split
-        if use_indexed:
-            _, va_base, te_base = split
-            test_sites = sorted(set(te_base.site_ids()))
-            te_issues = pd.DatetimeIndex(te_base.anchor_ns) + pd.Timedelta(days=windowing.ENCODER_DAYS - 1)
-            va_issues = pd.DatetimeIndex(va_base.anchor_ns) + pd.Timedelta(days=windowing.ENCODER_DAYS - 1)
-            test_years = sorted({int(y) for y in (te_issues.year + (te_issues.month >= 10).astype(int))})
-            val_years = sorted({int(y) for y in (va_issues.year + (va_issues.month >= 10).astype(int))})
-        else:
-            test_sites = sorted({s.site_id for s in split.test})
-            test_years = sorted({windowing.water_year(s.anchor_date + pd.Timedelta(days=windowing.ENCODER_DAYS - 1))
-                                 for s in split.test})
-            val_years = sorted({windowing.water_year(s.anchor_date + pd.Timedelta(days=windowing.ENCODER_DAYS - 1))
-                                for s in split.val})
+        _, va_base, te_base = split
+        test_sites = sorted(set(te_base.site_ids()))
+        te_issues = pd.DatetimeIndex(te_base.anchor_ns) + pd.Timedelta(days=windowing.ENCODER_DAYS - 1)
+        va_issues = pd.DatetimeIndex(va_base.anchor_ns) + pd.Timedelta(days=windowing.ENCODER_DAYS - 1)
+        test_years = sorted({int(y) for y in (te_issues.year + (te_issues.month >= 10).astype(int))})
+        val_years = sorted({int(y) for y in (va_issues.year + (va_issues.month >= 10).astype(int))})
 
         fold_static = base_static
         if use_static:
@@ -198,53 +212,32 @@ def cross_validate(data: pd.DataFrame, scalers: dict, num_stations: int, num_bas
                     station_areas_km2=station_areas_km2)
                 with open(os.path.join(td, 'scalers.json')) as f:
                     fold_scalers = json.load(f)
-            if use_indexed:
-                fold_samples = windowing.build_indexed_windows(
-                    fold_df, windowing.ENCODER_DAYS, windowing.DECODER_DAYS,
-                    scalers=fold_scalers, forecast_table=forecast_table,
-                    static_vectors=fold_static,
-                    encoder_features=active_enc_features, decoder_features=active_dec_features,
-                    seasonal_features=seasonal_features,
-                    seasonal_steps=windowing.SEASONAL_STEPS,
-                    seasonal_block_days=windowing.SEASONAL_BLOCK_DAYS)
-                fold_split = (fold_samples.leave_basin_out_folds(n_folds=folds)[k]
-                              if mode == 'leave-basin-out'
-                              else fold_samples.water_year_folds(folds, seasonal_days=seas_lookback)[k])
-            else:
-                fold_samples = windowing.build_windows(
-                    fold_df, windowing.ENCODER_DAYS, windowing.DECODER_DAYS,
-                    scalers=fold_scalers, forecast_table=forecast_table,
-                    static_vectors=fold_static,
-                    encoder_features=active_enc_features, decoder_features=active_dec_features,
-                    seasonal_features=seasonal_features)
-                fold_split = (windowing.leave_basin_out_folds(fold_samples, n_folds=folds)[k]
-                              if mode == 'leave-basin-out'
-                              else windowing.water_year_folds(fold_samples, folds, seasonal_days=seas_lookback)[k])
+            fold_samples = windowing.build_indexed_windows(
+                fold_df, windowing.ENCODER_DAYS, windowing.DECODER_DAYS,
+                scalers=fold_scalers, forecast_table=forecast_table,
+                static_vectors=fold_static,
+                encoder_features=active_enc_features, decoder_features=active_dec_features,
+                seasonal_features=seasonal_features,
+                seasonal_steps=windowing.SEASONAL_STEPS,
+                seasonal_block_days=windowing.SEASONAL_BLOCK_DAYS)
+            fold_split = (fold_samples.leave_basin_out_folds(n_folds=folds)[k]
+                          if mode == 'leave-basin-out'
+                          else fold_samples.water_year_folds(folds, seasonal_days=seas_lookback)[k])
         elif mode == 'leave-basin-out' and use_static and fold_static is not None:
-            if use_indexed:
-                fold_samples = windowing.build_indexed_windows(
-                    data, windowing.ENCODER_DAYS, windowing.DECODER_DAYS,
-                    scalers=fold_scalers, forecast_table=forecast_table,
-                    static_vectors=fold_static,
-                    encoder_features=active_enc_features, decoder_features=active_dec_features,
-                    seasonal_features=seasonal_features,
-                    seasonal_steps=windowing.SEASONAL_STEPS,
-                    seasonal_block_days=windowing.SEASONAL_BLOCK_DAYS)
-                fold_split = fold_samples.leave_basin_out_folds(n_folds=folds)[k]
-            else:
-                fold_samples = windowing.build_windows(
-                    data, windowing.ENCODER_DAYS, windowing.DECODER_DAYS,
-                    scalers=fold_scalers, forecast_table=forecast_table,
-                    static_vectors=fold_static,
-                    encoder_features=active_enc_features, decoder_features=active_dec_features,
-                    seasonal_features=seasonal_features)
-                fold_split = windowing.leave_basin_out_folds(fold_samples, n_folds=folds)[k]
+            fold_samples = windowing.build_indexed_windows(
+                data, windowing.ENCODER_DAYS, windowing.DECODER_DAYS,
+                scalers=fold_scalers, forecast_table=forecast_table,
+                static_vectors=fold_static,
+                encoder_features=active_enc_features, decoder_features=active_dec_features,
+                seasonal_features=seasonal_features,
+                seasonal_steps=windowing.SEASONAL_STEPS,
+                seasonal_block_days=windowing.SEASONAL_BLOCK_DAYS)
+            fold_split = fold_samples.leave_basin_out_folds(n_folds=folds)[k]
 
-        if use_indexed:
-            tr_ds, va_ds, te_ds = fold_split
-            n_tr, n_va, n_te = len(tr_ds), len(va_ds), len(te_ds)
-        else:
-            n_tr, n_va, n_te = len(fold_split.train), len(fold_split.val), len(fold_split.test)
+        tr_ds_raw, va_ds, te_ds = fold_split
+        tr_keep = torch_train.adaptive_event_indices(tr_ds_raw, steady_stride=steady_stride)
+        tr_ds = tr_ds_raw.subset(tr_keep)
+        n_tr, n_va, n_te = len(tr_ds), len(va_ds), len(te_ds)
 
         if mode == 'leave-basin-out':
             logger.info("Fold %d/%d (LBO): test sites %s; train %d, val %d, test %d windows",
@@ -253,47 +246,32 @@ def cross_validate(data: pd.DataFrame, scalers: dict, num_stations: int, num_bas
             logger.info("Fold %d/%d: test water years %s; train %d, val %d, test %d windows",
                         k + 1, len(base_splits), test_years, n_tr, n_va, n_te)
 
-        if use_indexed:
-            tr_y, tr_p = tr_ds.targets_and_persistence()
-            va_y, va_p = va_ds.targets_and_persistence()
-            tr_w = train.sample_weights(
-                {'persistence_input': tr_p, 'station_input': tr_ds.station_indices()}, tr_y)
-            va_w = train.sample_weights(
-                {'persistence_input': va_p, 'station_input': va_ds.station_indices()}, va_y)
-            nets, _ = train.fit_members(
-                num_stations, num_basins,
-                (tr_ds, None, tr_w),
-                (va_ds, None, va_w),
-                size=members, seed=train.SEED + 100 * k,
-                static_features=n_static,
-                encoder_features=active_enc_features, decoder_features=active_dec_features,
-                seasonal_steps=n_seas_steps, seasonal_features=n_seas_feats)
-            net = model_mod.average_ensemble(nets)
-            if model_mod.has_band(net):
-                model_mod.calibrate_band(net, va_ds, va_y, train.QUANTILES)
-            pred = net.predict(te_ds.to_tf_dataset(batch_size=512, include_targets=False), verbose=0)
-            te_samples = te_ds.to_samples()
-        else:
-            tr_x, tr_y = windowing.stack(fold_split.train)
-            va_x, va_y = windowing.stack(fold_split.val)
-            te_x, _ = windowing.stack(fold_split.test)
-            nets, _ = train.fit_members(
-                num_stations, num_basins,
-                (tr_x, tr_y, train.sample_weights(tr_x, tr_y)),
-                (va_x, va_y, train.sample_weights(va_x, va_y)),
-                size=members, seed=train.SEED + 100 * k,
-                static_features=n_static,
-                encoder_features=active_enc_features, decoder_features=active_dec_features,
-                seasonal_steps=n_seas_steps, seasonal_features=n_seas_feats)
-            net = model_mod.average_ensemble(nets)
-            if model_mod.has_band(net):
-                model_mod.calibrate_band(net, va_x, va_y, train.QUANTILES)
-            pred = net.predict(te_x, verbose=0, batch_size=512)
-            te_samples = fold_split.test
-
-        point, band = model_mod.point_forecast(pred), model_mod.band_forecast(pred)
+        tr_y, tr_p = tr_ds.targets_and_persistence()
+        va_y, va_p = va_ds.targets_and_persistence()
+        tr_w = torch_train.compute_sample_weights(
+            tr_p, tr_ds.station_indices(), tr_y,
+            event_weight=event_weight, lead_power=lead_power, loss_type=loss_type,
+        )
+        va_w = torch_train.compute_sample_weights(
+            va_p, va_ds.station_indices(), va_y,
+            event_weight=event_weight, lead_power=lead_power, loss_type=loss_type,
+        )
+        nets, _ = torch_train.fit_members(
+            model_kwargs, tr_ds, tr_w, va_ds, va_w,
+            size=members, seed=torch_train.DEFAULT_SEED + 100 * k,
+            epochs=n_epochs, patience=patience, batch_size=bs, learning_rate=lr,
+            loss_type=loss_type, huber_delta=huber_delta,
+            underpredict_weight=underpredict_weight, peak_loss_weight=peak_loss_weight,
+            compute_info=cinfo,
+        )
+        net = torch_model.TorchEnsemble(nets) if len(nets) > 1 else nets[0]
+        if quantiles and torch_model.has_band(net):
+            torch_model.calibrate_band(net, va_ds, va_y, quantiles, device=cinfo['device'])
+        pred = torch_model.predict_numpy(net, te_ds, batch_size=max(bs, 256), device=cinfo['device'])
+        point = pred[torch_model.POINT_OUTPUT] if isinstance(pred, dict) else pred
+        band = pred.get(torch_model.QUANTILE_OUTPUT) if isinstance(pred, dict) else None
         fc = evaluate.forecasts(
-            te_samples, point, fold_scalers, band=band, quantiles=train.QUANTILES,
+            te_ds.to_samples(), point, fold_scalers, band=band, quantiles=quantiles,
             station_areas_km2=station_areas_km2,
             encoder_features=active_enc_features,
             decoder_features=active_dec_features)
@@ -314,8 +292,10 @@ def cross_validate(data: pd.DataFrame, scalers: dict, num_stations: int, num_bas
                     per_fold[-1]['mean_error_pct'], np.mean(fold_report['all']['error_pct']['persistence']))
         fold_fcs.append(fc)
         total_windows += n_te
+
     pooled = evaluate.build_report(_concat_forecasts(fold_fcs))
-    return {'mode': mode, 'folds': per_fold, 'pooled': pooled, 'mean_error_pct': _mean_error(pooled),
+    return {'mode': mode, 'backend': 'torch', 'folds': per_fold, 'pooled': pooled,
+            'mean_error_pct': _mean_error(pooled),
             'n_folds': len(base_splits), 'members_per_fold': members, 'windows': total_windows,
             'flow_units': 'mm_day' if station_areas_km2 else 'cfs',
             'static_attributes': use_static,
@@ -383,7 +363,9 @@ def main(argv=None) -> int:
     parser.add_argument('--mode', choices=('water-year', 'leave-basin-out'), default='water-year',
                         help='CV split strategy (water-year or leave-basin-out zero-shot transfer)')
     parser.add_argument('--folds', type=int, default=DEFAULT_FOLDS)
-    parser.add_argument('--members', type=int, default=1, help='networks per fold (train.py ships 3)')
+    parser.add_argument('--members', type=int, default=1, help='networks per fold (torch_train.py ships 3)')
+    parser.add_argument('--epochs', type=int, default=None, help='override max epochs per fold')
+    parser.add_argument('--cpu', action='store_true', help='force CPU execution')
     parser.add_argument('--fetch', action='store_true', help='run combine_data first (needs network)')
     parser.add_argument('--compare', nargs=2, metavar=('A', 'B'), help='compare two cv_report.json files')
     args = parser.parse_args(argv)
@@ -407,7 +389,7 @@ def main(argv=None) -> int:
     raw_data = pd.read_csv(raw_path, parse_dates=['Date']) if os.path.exists(raw_path) else None
     report = cross_validate(
         data, scalers, num_stations, num_basins, args.folds, args.members,
-        raw_data=raw_data, mode=args.mode)
+        raw_data=raw_data, mode=args.mode, epochs=args.epochs, force_cpu=args.cpu)
     names = {}
     try:
         from data import get_upstream
@@ -428,11 +410,9 @@ if __name__ == '__main__':
     logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
     try:
         import config as openflow_config
-        import train as train_mod
         _prof = openflow_config.apply_profile_defaults()
         if _prof:
             logger.info("Loaded OpenFlow config profile '%s' (openflow_config.json)", _prof.get('profile'))
-        train_mod._reload_env_settings()
     except Exception as _e:
         logger.debug("Config profile defaults skipped in crossval: %s", _e)
     raise SystemExit(main())

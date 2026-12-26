@@ -75,7 +75,7 @@ jobs:
     - name: Download the run's model artifacts
       uses: actions/download-artifact@v4
       with:
-        name: lstm_model_keras_release
+        name: openflow_model_release
         path: model_release
         run-id: ${{ steps.run.outputs.id }}
         github-token: ${{ github.token }}
@@ -110,7 +110,6 @@ jobs:
         prerelease: ${{ github.event_name == 'workflow_dispatch' && inputs.prerelease }}
         make_latest: ${{ (github.event_name == 'workflow_dispatch' && inputs.prerelease) && 'false' || 'true' }}
         # Everything inference needs; manifest.json carries the sha256s.
-        # lstm_model_int8.tflite / lstm_model.mlpackage.zip ship only when the
-        # export produced them.
+        # Ships zero-auth OpenFlowStudent.onnx + CoreML iOS18 NPU .mlpackage.zip.
         files: model_release/*
         fail_on_unmatched_files: false

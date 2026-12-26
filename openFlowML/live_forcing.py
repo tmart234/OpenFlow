@@ -293,7 +293,7 @@ def to_markdown(result: dict, names: Optional[dict] = None) -> str:
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
-    parser.add_argument('--model-dir', required=True, help='trained-model directory (lstm_model.h5 + JSONs)')
+    parser.add_argument('--model-dir', required=True, help='trained-model directory (OpenFlowStudent.onnx / lstm_model.pt + JSONs)')
     parser.add_argument('--data-dir', required=True, help='directory with openFlowML/normalized_data.csv')
     parser.add_argument('--start', default=None, help='first issue date to score (default: the test split)')
     parser.add_argument('--cache', default=None, help='directory for cached archive answers')

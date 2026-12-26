@@ -458,8 +458,8 @@ def compute_point_loss(
     y_pred: torch.Tensor,
     sample_weights: Optional[torch.Tensor] = None,
     loss_type: str = 'huber',
-    huber_delta: float = 0.5,
-    underpredict_weight: float = 1.6,
+    huber_delta: float = 0.25,
+    underpredict_weight: float = 1.15,
     nse_per_station_weighted: bool = False,
     nse_eps: float = 0.1,
 ) -> torch.Tensor:

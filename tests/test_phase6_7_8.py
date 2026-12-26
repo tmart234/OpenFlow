@@ -426,42 +426,38 @@ def test_dual_clock_seasonal_blocks_strictly_causal_and_stacks():
 
 
 def test_phase8_model_dual_clock_forget_bias_losses_and_roundtrip(tmp_path):
-    tf = pytest.importorskip('tensorflow')
-    import model as model_mod
+    torch = pytest.importorskip('torch')
+    import torch_model
 
-    # 1. ForgetGateBiasInitializer sets [units:2*units] to forget_bias=3.0
-    init = model_mod.ForgetGateBiasInitializer(3.0)
-    b = init((32,), dtype=tf.float32).numpy()
-    np.testing.assert_array_equal(b[:8], np.zeros(8))
-    np.testing.assert_array_equal(b[8:16], np.full(8, 3.0))
-    np.testing.assert_array_equal(b[16:], np.zeros(16))
-
-    # 2. AsymmetricHuberLoss penalizes flood underprediction > overprediction
-    aloss = model_mod.AsymmetricHuberLoss(delta=0.05, underpredict_weight=2.0)
-    l_under = float(aloss(tf.constant([[[1.0, 1.0]]]), tf.constant([[[0.5, 0.5]]])).numpy())
-    l_over = float(aloss(tf.constant([[[0.5, 0.5]]]), tf.constant([[[1.0, 1.0]]])).numpy())
+    # 1. Asymmetric Huber penalizes flood underprediction > overprediction
+    l_under = float(torch_model.compute_point_loss(
+        torch.tensor([[[1.0, 1.0]]]), torch.tensor([[[0.5, 0.5]]]),
+        loss_type='asymmetric_huber', huber_delta=0.5, underpredict_weight=2.0,
+    ).item())
+    l_over = float(torch_model.compute_point_loss(
+        torch.tensor([[[0.5, 0.5]]]), torch.tensor([[[1.0, 1.0]]]),
+        loss_type='asymmetric_huber', huber_delta=0.5, underpredict_weight=2.0,
+    ).item())
     assert l_under == pytest.approx(2.0 * l_over, rel=1e-5)
 
-    # 3. BasinNormalizedNSELoss returns finite positive scalar
-    nseloss = model_mod.BasinNormalizedNSELoss(eps=0.1)
-    y_t = tf.constant(np.linspace(0.0, 2.0, 28).reshape(2, 7, 2), dtype=tf.float32)
-    y_p = y_t + 0.1
-    assert float(nseloss(y_t, y_p).numpy()) > 0.0
+    # 2. NSE loss returns finite positive scalar
+    y_t = torch.tensor(np.linspace(0.0, 2.0, 28).reshape(2, 7, 2), dtype=torch.float32)
+    assert float(torch_model.compute_point_loss(y_t, y_t + 0.1, loss_type='nse').item()) > 0.0
 
-    # 4. Build, fit, save, reload 7-input Dual-Clock + static + QuantileBand model
+    # 3. Build, forward, checkpoint save & reload 7-input Dual-Clock + static + QuantileBand model
     n_static = len(bsa.STATIC_FEATURE_NAMES)
     n_seas = len(windowing.SEASONAL_FEATURES)
-    net = model_mod.build_encoder_decoder(
+    net = torch_model.FlowSeq2SeqModel(
         num_stations=3, num_basins=2,
         encoder_features=len(windowing.ENCODER_FEATURES),
         decoder_features=len(windowing.DECODER_FEATURES),
         target_features=2, encoder_days=60, decoder_days=14,
         lstm_units=8, seasonal_steps=36, seasonal_features=n_seas, seasonal_units=8,
         static_features=n_static, forget_gate_bias=3.0,
-        loss_type='asymmetric_huber', quantiles=model_mod.DEFAULT_QUANTILES,
+        quantiles=torch_model.DEFAULT_QUANTILES,
         upstream_change_index=windowing.DECODER_FEATURES.index('upstream_change'),
     )
-    assert model_mod.has_static_input(net) and model_mod.has_seasonal_input(net) and model_mod.has_band(net)
+    assert net.has_static and net.has_seasonal and net.has_band
     rng = np.random.default_rng(7)
     x = {
         'encoder_input': rng.standard_normal((4, 60, len(windowing.ENCODER_FEATURES))).astype('float32'),
@@ -472,21 +468,17 @@ def test_phase8_model_dual_clock_forget_bias_losses_and_roundtrip(tmp_path):
         'static_input': rng.standard_normal((4, n_static)).astype('float32'),
         'seasonal_input': rng.standard_normal((4, 36, n_seas)).astype('float32'),
     }
-    y = rng.standard_normal((4, 14, 2)).astype('float32')
-    yt, _ = model_mod.fit_targets(net, y)
-    net.fit(x, yt, epochs=1, batch_size=2, verbose=0)
-    pred1 = net.predict(x, verbose=0)
-
-    h5 = str(tmp_path / 'dual_clock.h5')
-    net.save(h5)
-    reloaded = tf.keras.models.load_model(h5, custom_objects=model_mod.CUSTOM_OBJECTS)
-    pred2 = reloaded.predict(x, verbose=0)
-    np.testing.assert_allclose(pred1[model_mod.POINT_OUTPUT], pred2[model_mod.POINT_OUTPUT], atol=1e-5)
+    pred1 = torch_model.predict_numpy(net, x, device='cpu')
+    pt_path = str(tmp_path / 'dual_clock.pt')
+    torch_model.save_checkpoint(net, pt_path)
+    reloaded = torch_model.load_checkpoint(pt_path, map_location='cpu')
+    pred2 = torch_model.predict_numpy(reloaded, x, device='cpu')
+    np.testing.assert_allclose(pred1[torch_model.POINT_OUTPUT], pred2[torch_model.POINT_OUTPUT], atol=1e-5)
 
 
 def test_dual_clock_inference_and_feature_feed_roundtrip(monkeypatch):
-    tf = pytest.importorskip('tensorflow')
-    import model as model_mod
+    pytest.importorskip('torch')
+    import torch_model
 
     today = pd.Timestamp('2026-11-02')
     days = pd.date_range(today - pd.Timedelta(days=400), today)
@@ -523,17 +515,22 @@ def test_dual_clock_inference_and_feature_feed_roundtrip(monkeypatch):
     static_feats = list(bsa.STATIC_FEATURE_NAMES)
     scalers = {c: {'mean': 1.0, 'scale': 2.0, 'transform': 'log1p' if c in ('Min Flow', 'Max Flow', 'precipitation', 'baseflow_q') else 'identity'}
                for c in ('Min Flow', 'Max Flow', 'TMIN', 'TMAX', 'precipitation', 'SWE', 'baseflow_q', 'gw_storage_index')}
-    net = model_mod.build_encoder_decoder(
+    net = torch_model.FlowSeq2SeqModel(
         num_stations=2, num_basins=2,
         encoder_features=len(enc_feats), decoder_features=len(dec_feats),
         target_features=2, encoder_days=60, decoder_days=14,
         lstm_units=8, static_features=len(static_feats),
         seasonal_steps=36, seasonal_features=len(seas_feats), seasonal_units=8,
-        station_dropout=0.0, dropout=0.0,
+        station_dropout=0.0, dropout=0.0, quantiles=(),
     )
+
+    class _Runner:
+        def predict(self, inputs, verbose=0):
+            return torch_model.predict_numpy(net, inputs, device='cpu')
+
     attrs = bsa.load_station_attributes()
     art = {
-        'model': net,
+        'model': _Runner(),
         'scalers': scalers,
         'station_index': {'DWR:CLAFTCCO': 1},
         'basin_index': {'10190007': 1},
@@ -541,6 +538,7 @@ def test_dual_clock_inference_and_feature_feed_roundtrip(monkeypatch):
         'registry': get_upstream.load_registry(),
         'version': 'test-phase8',
         'training_config': {
+            'backend': 'torch',
             'encoder_days': 60, 'decoder_days': 14,
             'encoder_features': enc_feats, 'decoder_features': dec_feats,
             'target_features': ['Min Flow', 'Max Flow'],
@@ -565,36 +563,20 @@ def test_dual_clock_inference_and_feature_feed_roundtrip(monkeypatch):
     np.testing.assert_allclose(df_direct['max_cfs'].to_numpy(), df_feed['max_cfs'].to_numpy(), rtol=1e-4)
 
 
-def test_train_compute_config_batch_sizing_and_tf_dataset(monkeypatch):
-    pytest.importorskip('tensorflow')
-    import train
-
-    monkeypatch.delenv('OPENFLOW_BATCH_SIZE', raising=False)
-    assert train.effective_batch_size(has_gpu=False) == 64
-    assert train.effective_batch_size(has_gpu=True) == 256
-
-    monkeypatch.setenv('OPENFLOW_BATCH_SIZE', 'auto')
-    assert train.effective_batch_size(has_gpu=False) == 64
-    assert train.effective_batch_size(has_gpu=True) == 256
-
-    monkeypatch.setenv('OPENFLOW_BATCH_SIZE', '512')
-    assert train.effective_batch_size(has_gpu=False) == 512
-    assert train.effective_batch_size(has_gpu=True) == 512
+def test_train_compute_config_batch_sizing(monkeypatch):
+    pytest.importorskip('torch')
+    import torch_train
 
     monkeypatch.setenv('OPENFLOW_USE_GPU', '0')
     monkeypatch.setenv('OPENFLOW_BATCH_SIZE', 'auto')
-    info = train.configure_compute()
+    info = torch_train.configure_torch_compute(force_cpu=True)
+    assert info['backend'] == 'torch'
     assert info['device'] == 'cpu'
     assert info['batch_size'] == 64
-    assert info['gpus'] == []
 
-    x = {'encoder_input': np.zeros((10, 4, 2), dtype='float32')}
-    y = np.zeros((10, 2, 2), dtype='float32')
-    w = np.ones((10, 2), dtype='float32')
-    ds = train._make_fit_dataset(x, y, w, batch_size=4, shuffle=True, seed=7)
-    batches = list(ds)
-    assert len(batches) == 3
-    assert batches[0][0]['encoder_input'].shape == (4, 4, 2)
+    monkeypatch.setenv('OPENFLOW_BATCH_SIZE', '512')
+    info2 = torch_train.configure_torch_compute(force_cpu=True)
+    assert info2['batch_size'] == 512
 
 
 def test_workflows_preserve_4h_cpu_limit_and_support_rtx6000_runner():
@@ -607,19 +589,15 @@ def test_workflows_preserve_4h_cpu_limit_and_support_rtx6000_runner():
             doc = yaml.safe_load(f)
         on_cfg = doc.get(True) or doc.get('on')
         inputs = on_cfg['workflow_dispatch']['inputs']
-        # GitHub Actions enforces <= 25 workflow_dispatch inputs per workflow.
         assert len(inputs) <= 25, f"{fname} has {len(inputs)} workflow_dispatch inputs (>25)"
         assert inputs['profile']['default'] == 'active_config'
-        assert {'active_config', 'github_cpu', 'rtx6000_core', 'rtx6000_regional'} <= set(inputs['profile']['options'])
+        assert {'active_config', 'github_cpu', 'rtx6000_core', 'rtx6000_ada_torch'} <= set(inputs['profile']['options'])
         assert 'resolve-config' in doc['jobs']
         main_job_name = [k for k in doc['jobs'] if k != 'resolve-config'][0]
         job = doc['jobs'][main_job_name]
         assert job['needs'] == 'resolve-config'
         assert int(job['timeout-minutes']) <= 240
         assert 'needs.resolve-config.outputs.runs_on_json' in str(job['runs-on'])
-        if fname == 'ml_training.yml':
-            export_steps = [s for s in job['steps'] if 'Export mobile artifacts' in s.get('name', '')]
-            assert export_steps and export_steps[0]['env'].get('CUDA_VISIBLE_DEVICES') == ''
 
 
 def test_openflow_config_one_line_profile_switch_and_cpu_budget(tmp_path, monkeypatch):
@@ -658,10 +636,11 @@ def test_openflow_config_one_line_profile_switch_and_cpu_budget(tmp_path, monkey
     assert gpu_core['use_seasonal_encoder'] is True
     assert gpu_core['hydro_multicoord'] is True
 
-    gpu_reg = openflow_config.resolve_profile('rtx6000_regional')
+    gpu_reg = openflow_config.resolve_profile('rtx6000_ada_torch')
     assert gpu_reg['site_ids_file'] == '.github/site_ids_regional.txt'
     assert gpu_reg['lstm_units'] == 256
     assert gpu_reg['batch_size'] == 512
+    assert gpu_reg['backend'] == 'torch'
 
     # Blank / profile_default overrides leave profile values untouched; explicit overrides win.
     overridden = openflow_config.resolve_profile(

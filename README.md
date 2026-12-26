@@ -47,7 +47,7 @@ The default model trains on 25 years of data across **19 core Colorado, Green Ri
 - [x] **Multi-source forcing & real archived forecasts (Phase 6):** USGS IV/DV and CO DWR flows; 4-km gridMET weather & energy; basin travel-time zone rain & snow (gridMET + NWS Stage IV + NWS gridpoint QPF); ERA5-Land (or optional NLDAS-2) sub-daily convective rain intensity; elevation-band gridded SWE; USDM HUC8 drought; NWS RFC + NOAA NWM v3 operational streamflow priors (with Zarr retrospective enabled in CI); stitched 2018+ Open-Meteo Historical Forecast + 2024+ Previous Runs (+ optional GEFS v12 2000–2019) real-forecast decoder training (`get_gefs_reforecast.py`) and dead-channel pruning (`windowing.prune_dead_features`).
 - [x] **Regional Scaling & Dual-Clock Architecture (Phases 5 & 8):** 150 vetted Mountain West gauges heavily representing CO, WY, and UT (`curate_regional_sites.py`, up to 150,000 km²); 28-feature `static_input` MLP + attribute-gated upstream skip + area-normalized specific discharge (`mm/day`) enabled by default; optional Phase 8 **Dual-Clock Seasonal Encoder** (`seasonal_input`, 36 × 10-day causal blocks = 1 water year seeding `encoder_lstm`), NeuralHydrology forget-gate bias initialization (`ForgetGateBiasInitializer`), asymmetric flood-aware Huber & Kratzert NSE* losses (`AsymmetricHuberLoss`, `BasinNormalizedNSELoss`), and leave-basin-out cross-validation (`crossval.py --mode leave-basin-out`).
 - [x] **Probabilistic 14-day forecasts & Routing–ML Fusion:** 3-member seed ensemble outputting calibrated 5/25/50/75/95% non-crossing `flow_quantiles` (split-conformal per-lead, per-station, and rising-limb calibration), blended with hourly kinematic upstream routing via `fusion.py` — see [docs/MODEL_DESIGN.md](docs/MODEL_DESIGN.md).
-- [x] **Quality-gated Mobile Model Releases & Daily Feature Feed:** every passing `Weekly ML Training` run on `dev`/`main` exports CoreML (`.mlpackage.zip` for iOS 15+), float32 TFLite, and parity-gated int8 TFLite (`TFLITE_BUILTINS`, zero Flex ops, supporting 5-, 6-, and 7-input Dual-Clock schemas) with SHA-256 `manifest.json`, and `feature_feed.py` publishes schema-verified daily input tensors to `forecast-archive` — see [docs/INFERENCE.md](docs/INFERENCE.md).
+- [x] **Quality-gated Zero-Auth Mobile Model Releases & Daily Feature Feed:** every passing `Weekly ML Training` run on `dev`/`main` trains on PyTorch 2.x (RTX 6000 Ada `bf16` + Asymmetric SMAP Distillation), exports a compact zero-auth CoreML 8+ FP16 model (`OpenFlowStudent.mlpackage.zip`, iOS 18+ Apple Neural Engine rolled `mil.lstm`) and ONNX Runtime model (`OpenFlowStudent.onnx`, $0 / zero credentials at inference) with SHA-256 `manifest.json`, and `feature_feed.py` publishes schema-verified daily input tensors to `forecast-archive` — see [docs/INFERENCE.md](docs/INFERENCE.md).
 - [x] **Continuous verification:** held-out `quality_report` + real-forecast scoring (`live_forcing.py`), leave-water-years-out & leave-basin-out CV (`crossval.py`), hourly `Routing Crest Backtest` on 2015–present floods (`crest_backtest.py`), and daily live archive scoring (`score_archive.py`) — see [docs/VERIFICATION.md](docs/VERIFICATION.md).
 
 ## Quick Start
@@ -55,12 +55,13 @@ The default model trains on 25 years of data across **19 core Colorado, Green Ri
 ### Run a live river forecast locally
 
 ```bash
-# Hourly routing / NWS forecast only (no trained model or TensorFlow needed)
-pip install -r openFlowML/requirements-data.txt matplotlib scipy h5py
+# Install PyTorch / ONNX Runtime zero-auth inference stack
+pip install -r openFlowML/requirements.txt
+
+# Hourly routing / NWS forecast only
 python openFlowML/flow_forecast.py --site taos-box --days 7 --out-dir forecast_out
 
-# Overlay the latest published ML release + Routing–ML fused curve (requires TensorFlow)
-pip install -r openFlowML/requirements.txt scipy h5py -c openFlowML/constraints-train.txt
+# Overlay the latest published zero-auth ONNX ML release + Routing–ML fused curve
 gh release download --pattern '*' --dir model_release   # downloads latest model-* release
 python openFlowML/flow_forecast.py --site westwater --model-dir model_release --out-dir forecast_out
 ```
@@ -77,12 +78,12 @@ python -m pytest -v -m "not network"
 | Workflow | File | Schedule / Trigger | Purpose |
 |---|---|---|---|
 | **Sync Dataset Cache** | `.github/workflows/sync_dataset.yml` | Sundays 22:00 UTC + manual | Incrementally refreshes 25-year feature store + archived weather forecasts → `dataset-cache` release |
-| **Weekly ML Training** | `.github/workflows/ml_training.yml` | Mondays 00:00 UTC, `train/**` push, manual | Trains 3-member ensemble (4h hosted CPU default, or `runner: self-hosted-gpu` on RTX 6000), runs quality gate (`evaluate.py`), exports CoreML + TFLite + `manifest.json` |
+| **Weekly ML Training** | `.github/workflows/ml_training.yml` | Mondays 00:00 UTC, `train/**` push, manual | Trains PyTorch 2.x ensemble (hosted CPU default, or `rtx6000_ada_torch` on RTX 6000 Ada), runs quality gate (`evaluate.py`), exports ONNX + CoreML iOS18 NPU + `manifest.json` |
 | **Release Model** | `.github/workflows/release_model.yml` | After passing training on `dev`/`main` + manual (`run_id`) | Verifies checksums & gate (`release_check.py`) and publishes `model-YYYY.MM.DD` GitHub Release |
 | **Flow Forecast** | `.github/workflows/flow_forecast.yml` | Daily 13:17 UTC + manual | Generates daily forecasts/charts, publishes Mobile Feature Feed (`feed/`), archives & scores on `forecast-archive` |
 | **Cross-validate Model** | `.github/workflows/crossval.yml` | Manual | Runs `water-year` or `leave-basin-out` CV (`crossval.py`) on hosted CPU (≤4h) or `self-hosted-gpu` |
 | **Routing Crest Backtest** | `.github/workflows/routing_backtest.yml` | Routing PRs, monthly (2nd), manual | Backtests hourly routing crest timing & height since 2015 (`crest_backtest.py`) |
-| **Mobile Export Parity** | `.github/workflows/export.yml` | Model/export PRs + manual | Verifies Keras ↔ CoreML ↔ TFLite numerical parity (`tests/test_export_parity.py`) |
+| **Mobile Export Parity** | `.github/workflows/export.yml` | Model/export PRs + manual | Verifies PyTorch ↔ ONNX ↔ CoreML iOS18 NPU parity & Asymmetric SMAP distillation |
 | **Tests** | `.github/workflows/tests.yml` | Push (`dev`/`main`), PRs, manual | Runs offline unit suite + TensorFlow model-smoke suite |
 
 ## Documentation

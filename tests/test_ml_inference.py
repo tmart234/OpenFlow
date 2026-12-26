@@ -123,14 +123,20 @@ def test_load_artifacts_rejects_non_model_dir(tmp_path):
 
 
 def test_predict_end_to_end_with_tiny_model(fake_sources):
-    pytest.importorskip('tensorflow')
-    import model as model_mod
+    pytest.importorskip('torch')
+    import torch_model
     art = _artifacts()
-    art['model'] = model_mod.build_encoder_decoder(
+    net = torch_model.FlowSeq2SeqModel(
         num_stations=1, num_basins=1, encoder_features=len(windowing.ENCODER_FEATURES),
         decoder_features=len(windowing.DECODER_FEATURES),
         target_features=len(windowing.TARGET_FEATURES), encoder_days=60, decoder_days=14,
-        lstm_units=4, embedding_dim=2, dropout=0.0, recurrent_dropout=0.0, station_dropout=0.0)
+        lstm_units=4, embedding_dim=2, dropout=0.0, station_dropout=0.0, quantiles=())
+
+    class _Runner:
+        def predict(self, inputs, verbose=0):
+            return torch_model.predict_numpy(net, inputs, device='cpu')
+
+    art['model'] = _Runner()
     prep = ml_inference.prepare_inputs(SITE, art, today=TODAY)
     daily = ml_inference.predict(art, prep)
     assert list(daily.columns) == ['Date', 'min_cfs', 'max_cfs']
@@ -139,19 +145,25 @@ def test_predict_end_to_end_with_tiny_model(fake_sources):
 
 
 def test_predict_adds_the_forecast_range_for_a_band_model(fake_sources):
-    pytest.importorskip('tensorflow')
-    import model as model_mod
+    pytest.importorskip('torch')
+    import torch_model
     art = _artifacts()
-    art['training_config'] = dict(art.get('training_config') or {}, quantiles=list(model_mod.DEFAULT_QUANTILES))
-    art['model'] = model_mod.build_encoder_decoder(
+    art['training_config'] = dict(art.get('training_config') or {}, quantiles=list(torch_model.DEFAULT_QUANTILES))
+    net = torch_model.FlowSeq2SeqModel(
         num_stations=1, num_basins=1, encoder_features=len(windowing.ENCODER_FEATURES),
         decoder_features=len(windowing.DECODER_FEATURES),
         target_features=len(windowing.TARGET_FEATURES), encoder_days=60, decoder_days=14,
-        lstm_units=4, embedding_dim=2, dropout=0.0, recurrent_dropout=0.0, station_dropout=0.0,
-        quantiles=model_mod.DEFAULT_QUANTILES)
+        lstm_units=4, embedding_dim=2, dropout=0.0, station_dropout=0.0,
+        quantiles=torch_model.DEFAULT_QUANTILES)
+
+    class _Runner:
+        def predict(self, inputs, verbose=0):
+            return torch_model.predict_numpy(net, inputs, device='cpu')
+
+    art['model'] = _Runner()
     prep = ml_inference.prepare_inputs(SITE, art, today=TODAY)
     daily = ml_inference.predict(art, prep)
-    cols = ml_inference.band_columns(model_mod.DEFAULT_QUANTILES)
+    cols = ml_inference.band_columns(torch_model.DEFAULT_QUANTILES)
     assert cols == ['min_q05_cfs', 'min_q25_cfs', 'min_q75_cfs', 'min_q95_cfs',
                     'max_q05_cfs', 'max_q25_cfs', 'max_q75_cfs', 'max_q95_cfs']
     assert list(daily.columns) == ['Date', 'min_cfs', 'max_cfs'] + cols

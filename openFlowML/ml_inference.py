@@ -147,12 +147,10 @@ def load_artifacts(model_dir: str, with_model: bool = True,
             pt_path = student_pt
         else:
             pt_path = os.path.join(model_dir, 'lstm_model.pt')
-        h5_path = os.path.join(model_dir, 'lstm_model.h5')
         req = (backend or os.getenv('OPENFLOW_INFERENCE_BACKEND', '') or 'auto').strip().lower()
-        prefer_torch_stack = (art['training_config'].get('backend') == 'torch') or not os.path.exists(h5_path)
 
         loaded = False
-        if (not use_teacher) and (req == 'onnx' or (req == 'auto' and prefer_torch_stack and os.path.exists(onnx_path))):
+        if (not use_teacher) and (req == 'onnx' or (req == 'auto' and os.path.exists(onnx_path))):
             try:
                 art['model'] = _OnnxModelRunner(onnx_path)
                 art['backend'] = 'onnx'
@@ -161,18 +159,12 @@ def load_artifacts(model_dir: str, with_model: bool = True,
                 if req == 'onnx':
                     raise
                 logger.info("onnxruntime unavailable; falling back from %s", onnx_path)
-        if not loaded and (req == 'torch' or (req == 'auto' and prefer_torch_stack and os.path.exists(pt_path))):
+        if not loaded and (req in ('torch', 'auto') and os.path.exists(pt_path)):
             art['model'] = _TorchModelRunner(pt_path)
             art['backend'] = 'torch'
             loaded = True
         if not loaded:
-            if not os.path.exists(h5_path):
-                raise InferenceError(f"No model artifact found in {model_dir} (checked onnx, pt, h5)")
-            import tensorflow as tf
-            import model as model_mod
-            art['model'] = tf.keras.models.load_model(
-                h5_path, custom_objects=model_mod.CUSTOM_OBJECTS, compile=False)
-            art['backend'] = 'tensorflow'
+            raise InferenceError(f"No PyTorch or ONNX model artifact found in {model_dir} (checked {onnx_path}, {pt_path})")
     return art
 
 

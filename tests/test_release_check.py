@@ -16,15 +16,15 @@ def _write(d, name, data):
 def _model_dir(tmp_path, gate_passed=True):
     d = str(tmp_path)
     files = {name: '{}' for name in release_check.REQUIRED if name not in ('manifest.json', 'quality_report.json')}
-    files['lstm_model.h5'] = 'weights'
-    files['lstm_model.tflite'] = 'tflite'
-    files['training_config.json'] = json.dumps({'num_stations': 7, 'training_years': 15, 'ensemble_size': 3,
-                                                 'final_refit': True, 'disabled_sources': ['SMAP']})
+    files['OpenFlowStudent.onnx'] = 'onnx-weights'
+    files['OpenFlowStudent.mlpackage.zip'] = 'coreml-fp16-zip'
+    files['training_config.json'] = json.dumps({'backend': 'torch', 'num_stations': 192, 'training_years': 25,
+                                                 'ensemble_size': 3, 'final_refit': True, 'disabled_sources': ['PRIOR']})
     for name, data in files.items():
         _write(d, name, data)
-    manifest = {'model_version': 'model-212', 'tflite_mode': 'builtins',
-                'files': [{'name': n, 'bytes': len(v), 'sha256': hashlib.sha256(v.encode()).hexdigest()}
-                          for n, v in files.items()]}
+    manifest = {'model_version': 'model-212', 'backend': 'torch', 'zero_auth': True,
+                'files': {n: {'bytes': len(v), 'sha256': hashlib.sha256(v.encode()).hexdigest()}
+                          for n, v in files.items()}}
     _write(d, 'manifest.json', json.dumps(manifest))
     _write(d, 'quality_report.json', json.dumps({'gate': {'passed': gate_passed, 'checks': [
         {'check': 'day 1 close to persistence', 'passed': gate_passed, 'detail': 'model 2.9% vs 3.8%'}]}}))
@@ -40,19 +40,19 @@ def test_complete_passing_model_releases_with_notes(tmp_path):
                                '--commit', 'abcdef1234567890', '--branch', 'dev']) == 0
     text = open(notes).read()
     assert 'https://x/runs/1' in text and '`abcdef123456`' in text and '`dev`' in text
-    assert '| Training years | 15 |' in text and 'Quality gate: PASSED' in text
-    assert 'lstm_model.tflite' in text and 'SMAP' in text
+    assert '| Training years | 25 |' in text and 'Quality gate: PASSED' in text
+    assert 'OpenFlowStudent.mlpackage.zip' in text and 'PRIOR' in text
 
 
 def test_failed_gate_tampered_file_or_missing_mobile_model_blocks_release(tmp_path, capsys):
     d = _model_dir(tmp_path, gate_passed=False)
     assert any('quality gate failed' in p and 'day 1' in p for p in release_check.problems(d))
-    _write(d, 'lstm_model.h5', 'tampered')
-    assert 'sha256 mismatch for lstm_model.h5' in release_check.problems(d)
-    os.remove(os.path.join(d, 'lstm_model.tflite'))
+    _write(d, 'OpenFlowStudent.onnx', 'tampered')
+    assert 'sha256 mismatch for OpenFlowStudent.onnx' in release_check.problems(d)
+    os.remove(os.path.join(d, 'OpenFlowStudent.mlpackage.zip'))
     issues = release_check.problems(d)
     assert any(i.startswith('no mobile model') for i in issues)
-    assert 'manifest lists lstm_model.tflite but it is missing' in issues
+    assert 'manifest lists OpenFlowStudent.mlpackage.zip but it is missing' in issues
     assert release_check.main(['--dir', d]) == 1
     assert 'Not releasing' in capsys.readouterr().out
 

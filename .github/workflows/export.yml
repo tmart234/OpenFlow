@@ -1,47 +1,20 @@
 name: Mobile Export Parity
 
-# Heavy: installs tensorflow + coremltools. NOT in the default tests.yml
-# selection because (a) coremltools is a big install and (b) the parity
-# checks only matter when the export module or the model graph itself
-# changes. Runs on:
-#   - workflow_dispatch (manual sanity check before merging an export change)
-#   - PRs that touch export_mobile.py or model.py (catches regressions in
-#     the conversion paths or the embedding/LSTM graph that breaks them)
-
+# Verifies PyTorch 2.x -> ONNX Runtime + CoreML 8+ (iOS 18+ Apple NPU FP16)
+# export parity and Asymmetric SMAP Distillation zero-auth routing.
 on:
   workflow_dispatch:
   pull_request:
     paths:
-      - 'openFlowML/export_mobile.py'
       - 'openFlowML/export_torch.py'
       - 'openFlowML/export_mobile_bundle.py'
-      - 'openFlowML/model.py'
       - 'openFlowML/torch_model.py'
       - 'openFlowML/distill.py'
-      - 'tests/test_export_parity.py'
       - 'tests/test_asymmetric_smap_distillation.py'
       - 'tests/test_phase_b_pytorch_and_distillation.py'
+      - 'tests/test_spike_and_decoder_fixes.py'
 
 jobs:
-  parity:
-    runs-on: ubuntu-latest
-
-    steps:
-    - uses: actions/checkout@v4
-
-    - uses: actions/setup-python@v5
-      with:
-        python-version: '3.11'
-
-    - name: Install dependencies
-      run: |
-        python -m pip install --upgrade pip
-        pip install -r openFlowML/requirements.txt
-        pip install pytest
-
-    - name: Run mobile export parity tests
-      run: python -m pytest -v tests/test_export_parity.py
-
   torch-parity:
     runs-on: ubuntu-latest
 
@@ -58,5 +31,5 @@ jobs:
         pip install --index-url https://download.pytorch.org/whl/cpu "torch>=2.4"
         pip install -r openFlowML/requirements-torch.txt pytest
 
-    - name: Run PyTorch ONNX / CoreML / Asymmetric SMAP distillation tests
-      run: python -m pytest -v tests/test_asymmetric_smap_distillation.py tests/test_phase_b_pytorch_and_distillation.py tests/test_spike_and_decoder_fixes.py
+    - name: Run PyTorch ONNX / CoreML iOS18 NPU / Asymmetric SMAP distillation tests
+      run: python -m pytest -v tests/test_asymmetric_smap_distillation.py tests/test_phase_b_pytorch_and_distillation.py tests/test_phase_d_triple_clock_stacker_distill.py tests/test_phase_e_mobile_bundle_and_parity.py tests/test_spike_and_decoder_fixes.py

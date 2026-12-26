@@ -1,15 +1,13 @@
 name: Cross-validate Model
 
-# Leave-water-years-out or leave-basin-out cross-validation (openFlowML/crossval.py).
-# Reads defaults (runner, site roster, training years, LSTM width, batch size,
-# Dual-Clock, loss) from `openflow_config.json` (`active_profile`).
+# Leave-water-years-out or leave-basin-out cross-validation (openFlowML/crossval.py, PyTorch 2.x).
 on:
   workflow_dispatch:
     inputs:
       profile:
         description: 'Config profile from openflow_config.json (active_config uses active_profile)'
         type: choice
-        options: ['active_config', 'github_cpu', 'rtx6000_core', 'rtx6000_regional']
+        options: ['active_config', 'github_cpu', 'rtx6000_core', 'rtx6000_ada_torch', 'rtx6000_global_triple_clock']
         default: 'active_config'
       runner:
         description: 'Optional runner override (profile_default inherits openflow_config.json)'
@@ -25,7 +23,7 @@ on:
         description: 'Number of water-year or basin blocks'
         default: '5'
       members:
-        description: 'Networks per fold (train.py ships 3)'
+        description: 'Networks per fold (torch_train.py ships 3)'
         default: '1'
       site_ids_file:
         description: 'Optional site list override (blank = profile default in openflow_config.json)'
@@ -55,7 +53,7 @@ on:
       loss_type:
         description: 'Optional point loss override'
         type: choice
-        options: ['profile_default', 'huber', 'asymmetric_huber', 'nse']
+        options: ['profile_default', 'asymmetric_huber', 'huber', 'nse']
         default: 'profile_default'
       forget_gate_bias:
         description: 'Optional forget-gate bias override (blank = profile default)'
@@ -68,10 +66,6 @@ on:
         default: 'profile_default'
       disable_band:
         description: 'Point forecast only (OPENFLOW_BAND=0)'
-        type: boolean
-        default: false
-      disable_river_skip:
-        description: 'Shared upstream skip only (OPENFLOW_RIVER_SKIP=0)'
         type: boolean
         default: false
       enable_smap:
@@ -123,6 +117,7 @@ jobs:
       contents: read
     outputs:
       profile: ${{ steps.cfg.outputs.profile }}
+      feature_set: ${{ steps.cfg.outputs.feature_set }}
       runner: ${{ steps.cfg.outputs.runner }}
       runs_on_json: ${{ steps.cfg.outputs.runs_on_json }}
       site_ids_file: ${{ steps.cfg.outputs.site_ids_file }}
@@ -131,14 +126,21 @@ jobs:
       hydro_multicoord: ${{ steps.cfg.outputs.hydro_multicoord }}
       seasonal_snow_density: ${{ steps.cfg.outputs.seasonal_snow_density }}
       lstm_units: ${{ steps.cfg.outputs.lstm_units }}
+      seasonal_units: ${{ steps.cfg.outputs.seasonal_units }}
       batch_size: ${{ steps.cfg.outputs.batch_size }}
       station_dropout: ${{ steps.cfg.outputs.station_dropout }}
+      steady_stride: ${{ steps.cfg.outputs.steady_stride }}
       use_static_attributes: ${{ steps.cfg.outputs.use_static_attributes }}
       specific_discharge: ${{ steps.cfg.outputs.specific_discharge }}
       prune_dead_features: ${{ steps.cfg.outputs.prune_dead_features }}
       use_seasonal_encoder: ${{ steps.cfg.outputs.use_seasonal_encoder }}
       train_real_forecasts: ${{ steps.cfg.outputs.train_real_forecasts }}
       loss_type: ${{ steps.cfg.outputs.loss_type }}
+      huber_delta: ${{ steps.cfg.outputs.huber_delta }}
+      underpredict_weight: ${{ steps.cfg.outputs.underpredict_weight }}
+      peak_loss_weight: ${{ steps.cfg.outputs.peak_loss_weight }}
+      event_weight: ${{ steps.cfg.outputs.event_weight }}
+      lead_weight_power: ${{ steps.cfg.outputs.lead_weight_power }}
       forget_gate_bias: ${{ steps.cfg.outputs.forget_gate_bias }}
       disable_groundwater: ${{ steps.cfg.outputs.disable_groundwater }}
       disable_prior: ${{ steps.cfg.outputs.disable_prior }}
@@ -186,7 +188,7 @@ jobs:
         RIVER_YEARS=$((SITE_COUNT * TRAINING_YEARS))
         echo "Hosted CPU CV profile=$PROFILE: $SITE_COUNT sites x $TRAINING_YEARS yrs = $RIVER_YEARS river-years, lstm_units=$LSTM_UNITS (4-hour cap)"
         if [ "$RIVER_YEARS" -gt 400 ] || { [ "$SITE_COUNT" -gt 40 ] && [ "$LSTM_UNITS" -ge 128 ]; }; then
-          echo "::error::$SITE_COUNT sites x $TRAINING_YEARS yrs ($RIVER_YEARS river-years, $LSTM_UNITS units) exceeds GitHub Actions' 4-hour CPU limit. Switch active_profile in openflow_config.json to 'rtx6000_core' or 'rtx6000_regional' (or run ./scripts/train_rtx6000.sh --crossval)."
+          echo "::error::$SITE_COUNT sites x $TRAINING_YEARS yrs ($RIVER_YEARS river-years, $LSTM_UNITS units) exceeds GitHub Actions' 4-hour CPU limit. Use 'rtx6000_ada_torch' on the self-hosted GPU runner."
           exit 1
         fi
 
@@ -194,37 +196,31 @@ jobs:
       if: needs.resolve-config.outputs.runner != 'self-hosted-gpu'
       uses: actions/setup-python@v5
       with:
-        python-version: '3.11'
+        python-version: '3.12'
 
-    - name: Install dependencies (hosted CPU)
+    - name: Install PyTorch CPU dependencies (hosted CPU)
       if: needs.resolve-config.outputs.runner != 'self-hosted-gpu'
       run: |
         python -m pip install --upgrade pip
-        pip install -r openFlowML/requirements.txt -c openFlowML/constraints-train.txt
-        pip install earthaccess h5py shapely pyarrow xarray "zarr<3" s3fs fsspec -c openFlowML/constraints-train.txt
+        pip install --index-url https://download.pytorch.org/whl/cpu "torch>=2.4"
+        pip install -r openFlowML/requirements-torch.txt
 
-    - name: Configure Python + CUDA environment (self-hosted RTX 6000 GPU)
+    - name: Configure PyTorch + CUDA environment (self-hosted RTX 6000 Ada)
       if: needs.resolve-config.outputs.runner == 'self-hosted-gpu'
       run: |
-        VENV="${OPENFLOW_GPU_VENV:-$HOME/.venv_openflow_gpu}"
-        REQ_HASH=$(sha256sum openFlowML/requirements-gpu.txt openFlowML/constraints-train.txt | sha256sum | awk '{print $1}')
+        VENV="${OPENFLOW_TORCH_VENV:-$HOME/.venv_openflow_torch_gpu}"
+        REQ_HASH=$(sha256sum openFlowML/requirements-torch.txt | awk '{print $1}')
         if [ ! -x "$VENV/bin/python" ]; then
-          PY_BIN=$(command -v python3.11 || command -v python3.10 || command -v python3)
+          PY_BIN=$(command -v python3.12 || command -v python3.11 || command -v python3)
           "$PY_BIN" -m venv "$VENV"
           "$VENV/bin/pip" install --upgrade pip
         fi
         if [ ! -f "$VENV/.requirements.sha256" ] || [ "$(cat "$VENV/.requirements.sha256")" != "$REQ_HASH" ]; then
-          echo "Syncing GPU virtualenv dependencies ($REQ_HASH)"
-          "$VENV/bin/pip" install -r openFlowML/requirements-gpu.txt -c openFlowML/constraints-train.txt
+          "$VENV/bin/pip" install --index-url https://download.pytorch.org/whl/cu124 "torch>=2.4"
+          "$VENV/bin/pip" install -r openFlowML/requirements-torch.txt
           echo "$REQ_HASH" > "$VENV/.requirements.sha256"
         fi
         echo "$VENV/bin" >> "$GITHUB_PATH"
-        NV_LIBS=$("$VENV/bin/python" -c "import glob, os, site; dirs = []; [dirs.extend(glob.glob(os.path.join(sp, 'nvidia', '*', 'lib'))) for sp in site.getsitepackages()]; print(':'.join(sorted(set(d for d in dirs if os.path.isdir(d)))))")
-        if [ -n "$NV_LIBS" ]; then
-          echo "LD_LIBRARY_PATH=$NV_LIBS${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" >> "$GITHUB_ENV"
-        fi
-        echo "CUDA_CACHE_PATH=${HOME}/.cache/openflow_cuda_jit" >> "$GITHUB_ENV"
-        echo "CUDA_CACHE_MAXSIZE=2147483648" >> "$GITHUB_ENV"
 
     - name: Restore feature store cache (if available)
       env:
@@ -246,6 +242,7 @@ jobs:
         EARTHDATA_USERNAME: ${{ secrets.EARTHDATA_USERNAME }}
         EARTHDATA_PASSWORD: ${{ secrets.EARTHDATA_PASSWORD }}
         OPENFLOW_PROFILE: ${{ needs.resolve-config.outputs.profile }}
+        OPENFLOW_FEATURE_SET: ${{ needs.resolve-config.outputs.feature_set || 'distilled' }}
         OPENFLOW_DISABLE_SMAP: ${{ (!inputs.enable_smap || secrets.EARTHDATA_USERNAME == '') && '1' || '' }}
         OPENFLOW_DISABLE_UPSTREAM: ${{ inputs.disable_upstream && '1' || '' }}
         OPENFLOW_DISABLE_BASIN_PRECIP: ${{ inputs.disable_basin_precip && '1' || '' }}
@@ -260,15 +257,21 @@ jobs:
         OPENFLOW_TRAIN_REAL_FORECASTS: ${{ (inputs.disable_real_forecasts || needs.resolve-config.outputs.train_real_forecasts != 'true') && '0' || '1' }}
         OPENFLOW_TRAINING_YEARS: ${{ needs.resolve-config.outputs.training_years }}
         OPENFLOW_BAND: ${{ inputs.disable_band && '0' || '1' }}
-        OPENFLOW_RIVER_SKIP: ${{ inputs.disable_river_skip && '0' || '1' }}
         OPENFLOW_STATIC_ATTRIBUTES: ${{ needs.resolve-config.outputs.use_static_attributes == 'true' && '1' || '0' }}
         OPENFLOW_SPECIFIC_DISCHARGE: ${{ needs.resolve-config.outputs.specific_discharge == 'true' && '1' || '0' }}
         OPENFLOW_PRUNE_DEAD_FEATURES: ${{ needs.resolve-config.outputs.prune_dead_features == 'true' && '1' || '0' }}
         OPENFLOW_SEASONAL_ENCODER: ${{ needs.resolve-config.outputs.use_seasonal_encoder == 'true' && '1' || '0' }}
         OPENFLOW_LOSS: ${{ needs.resolve-config.outputs.loss_type }}
+        OPENFLOW_HUBER_DELTA: ${{ needs.resolve-config.outputs.huber_delta || '0.5' }}
+        OPENFLOW_UNDERPREDICT_WEIGHT: ${{ needs.resolve-config.outputs.underpredict_weight || '1.6' }}
+        OPENFLOW_PEAK_LOSS_WEIGHT: ${{ needs.resolve-config.outputs.peak_loss_weight || '0.4' }}
+        OPENFLOW_EVENT_WEIGHT: ${{ needs.resolve-config.outputs.event_weight || '2.0' }}
+        OPENFLOW_LEAD_WEIGHT_POWER: ${{ needs.resolve-config.outputs.lead_weight_power || '1.25' }}
         OPENFLOW_FORGET_GATE_BIAS: ${{ needs.resolve-config.outputs.forget_gate_bias }}
         OPENFLOW_LSTM_UNITS: ${{ needs.resolve-config.outputs.lstm_units }}
+        OPENFLOW_SEASONAL_UNITS: ${{ needs.resolve-config.outputs.seasonal_units || '32' }}
         OPENFLOW_STATION_DROPOUT: ${{ needs.resolve-config.outputs.station_dropout }}
+        OPENFLOW_STEADY_STRIDE: ${{ needs.resolve-config.outputs.steady_stride || '1' }}
         OPENFLOW_BATCH_SIZE: ${{ needs.resolve-config.outputs.batch_size }}
         OPENFLOW_SITE_IDS_FILE: ${{ needs.resolve-config.outputs.site_ids_file }}
         OPENFLOW_CACHE_DIR: ${{ runner.temp }}/openflow_dataset_cache

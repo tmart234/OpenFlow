@@ -50,18 +50,16 @@ logger = logging.getLogger(__name__)
 if not logging.getLogger().hasHandlers():
     logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
 
-openflow_config.apply_profile_defaults()
-
 ENCODER_DAYS = windowing.ENCODER_DAYS
 DECODER_DAYS = windowing.DECODER_DAYS
 DEFAULT_EPOCHS = 50
 DEFAULT_PATIENCE = 8
 DEFAULT_LR = 1e-3
-DEFAULT_HUBER_DELTA = 0.5
-DEFAULT_UNDERPREDICT_WEIGHT = 1.6
-DEFAULT_PEAK_LOSS_WEIGHT = 0.4
-DEFAULT_EVENT_WEIGHT = 2.0
-DEFAULT_LEAD_WEIGHT_POWER = 1.25
+DEFAULT_HUBER_DELTA = 0.25
+DEFAULT_UNDERPREDICT_WEIGHT = 1.15
+DEFAULT_PEAK_LOSS_WEIGHT = 0.15
+DEFAULT_EVENT_WEIGHT = 1.5
+DEFAULT_LEAD_WEIGHT_POWER = 1.5
 DEFAULT_SEED = 20261103
 
 
@@ -317,7 +315,7 @@ def _run_epoch(
                         persistence=bx.get('persistence_input'),
                         sample_weights=bw,
                         huber_delta=huber_delta,
-                        underpredict_weight=max(float(underpredict_weight), 1.5),
+                        underpredict_weight=float(underpredict_weight),
                     )
                     p_loss = p_loss + float(peak_loss_weight) * pk_loss
                 if isinstance(out, dict):
@@ -874,6 +872,7 @@ def train_pipeline(
             huber_delta=huber_delta,
             underpredict_weight=underpredict_weight,
             peak_loss_weight=peak_loss_weight,
+            lead_weight_power=lead_weight_power,
         )
         student_path = os.path.join(base_path, 'OpenFlowStudent.pt')
         torch_model.save_checkpoint(student_net, student_path, extra_meta={'compute': cinfo, 'kd_stats': kd_stats})
@@ -1354,6 +1353,7 @@ def train_triple_clock_pipeline(
 
 
 def main(argv=None) -> int:
+    openflow_config.apply_profile_defaults()
     parser = argparse.ArgumentParser(description='Train OpenFlow Seq2Seq / Triple-Clock model with PyTorch 2.x (RTX 6000 Ada)')
     parser.add_argument('--base-path', default=combine_data.get_base_path())
     parser.add_argument('--feature-set', default=os.getenv('OPENFLOW_FEATURE_SET', 'full'))

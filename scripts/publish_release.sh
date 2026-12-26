@@ -9,10 +9,8 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-VENV="${OPENFLOW_GPU_VENV:-$HOME/.venv_openflow_gpu}"
 TORCH_VENV="${OPENFLOW_TORCH_VENV:-$HOME/.venv_openflow_torch_gpu}"
 PY="${TORCH_VENV}/bin/python"
-[[ -x "$PY" ]] || PY="${VENV}/bin/python"
 [[ -x "$PY" ]] || PY="$(command -v python3)"
 CACHE_DIR="${OPENFLOW_CACHE_DIR:-$HOME/.cache/openflow_dataset_cache}"
 
@@ -58,12 +56,10 @@ done
 
 ASSETS=()
 for f in \
-  lstm_model.h5 \
   lstm_model.pt \
   lstm_model.onnx \
   lstm_model.mlpackage.zip \
-  lstm_model.tflite \
-  lstm_model_int8.tflite \
+  OpenFlowStudent.pt \
   OpenFlowStudent.mlpackage.zip \
   OpenFlowStudent.onnx \
   OpenFlowMeta.mlpackage.zip \

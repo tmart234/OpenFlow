@@ -486,10 +486,11 @@ def distill_dual_clock_teacher_to_student(
     seed: int = 101,
     device: str = 'cpu',
     bf16: bool = False,
-    loss_type: str = 'asymmetric_huber',
-    huber_delta: float = 0.5,
-    underpredict_weight: float = 1.6,
-    peak_loss_weight: float = 0.4,
+    loss_type: str = 'huber',
+    huber_delta: float = 0.25,
+    underpredict_weight: float = 1.15,
+    peak_loss_weight: float = 0.15,
+    lead_weight_power: float = 1.5,
 ) -> Tuple[nn.Module, Dict[str, float]]:
     """
     Asymmetric SMAP Knowledge Distillation for Dual-Clock `FlowSeq2SeqModel`
@@ -521,11 +522,26 @@ def distill_dual_clock_teacher_to_student(
     student = student.to(dev)
 
     opt = torch.optim.AdamW(student.parameters(), lr=float(lr), weight_decay=1e-4)
+    sched = torch.optim.lr_scheduler.CosineAnnealingLR(
+        opt, T_max=max(int(epochs), 1), eta_min=min(float(lr) * 0.1, 1e-4)
+    )
     quantiles = list(student.config.get('quantiles') or ())
     n = len(train_ds)
     rng = np.random.default_rng(int(seed))
     kd_weight = float(np.clip(1.0 - alpha_gt, 0.0, 1.0))
     gt_weight = float(np.clip(alpha_gt, 0.0, 1.0))
+
+    # Compute per-lead weights (matching Teacher training) so Student preserves sharp Day-1 precision
+    lw_t: Optional[torch.Tensor] = None
+    if lead_weight_power and float(lead_weight_power) > 0.0 and hasattr(train_ds, 'targets_and_persistence'):
+        try:
+            import training_utils
+            tr_y_np, tr_p_np = train_ds.targets_and_persistence()
+            if len(tr_y_np) > 0:
+                lw_np = training_utils.lead_weights_arrays(tr_p_np, tr_y_np, power=float(lead_weight_power))
+                lw_t = torch.from_numpy(lw_np).to(dev).unsqueeze(0)  # (1, H)
+        except Exception:
+            lw_t = None
 
     val_student_ds = SlicedEncoderDataset(val_ds, s_enc_idx) if val_ds is not None else None
     best_val = float('inf')
@@ -581,8 +597,10 @@ def distill_dual_clock_teacher_to_student(
                 s_pt = s_out[tm.POINT_OUTPUT].float()
                 t_pt = t_out[tm.POINT_OUTPUT].float()
                 pers_t = bx_s.get('persistence_input')
+                sw_b = lw_t.expand(s_pt.shape[0], -1) if lw_t is not None else None
                 kd_loss = tm.compute_point_loss(
                     t_pt, s_pt,
+                    sample_weights=sw_b,
                     loss_type=loss_type,
                     huber_delta=huber_delta,
                     underpredict_weight=underpredict_weight,
@@ -592,7 +610,7 @@ def distill_dual_clock_teacher_to_student(
                         t_pt, s_pt,
                         persistence=pers_t,
                         huber_delta=huber_delta,
-                        underpredict_weight=max(float(underpredict_weight), 1.5),
+                        underpredict_weight=float(underpredict_weight),
                     )
                 if tm.QUANTILE_OUTPUT in s_out and tm.QUANTILE_OUTPUT in t_out:
                     kd_loss = kd_loss + 0.5 * F.huber_loss(
@@ -604,6 +622,7 @@ def distill_dual_clock_teacher_to_student(
                 if gt_weight > 0.0:
                     gt_l = tm.compute_point_loss(
                         by_t, s_pt,
+                        sample_weights=sw_b,
                         loss_type=loss_type,
                         huber_delta=huber_delta,
                         underpredict_weight=underpredict_weight,
@@ -613,11 +632,11 @@ def distill_dual_clock_teacher_to_student(
                             by_t, s_pt,
                             persistence=pers_t,
                             huber_delta=huber_delta,
-                            underpredict_weight=max(float(underpredict_weight), 1.5),
+                            underpredict_weight=float(underpredict_weight),
                         )
                     if quantiles and tm.QUANTILE_OUTPUT in s_out:
                         gt_l = gt_l + 0.5 * tm.compute_pinball_loss(
-                            by_t, s_out[tm.QUANTILE_OUTPUT].float(), quantiles
+                            by_t, s_out[tm.QUANTILE_OUTPUT].float(), quantiles, sample_weights=sw_b
                         )
                     loss = loss + gt_weight * gt_l
 
@@ -626,6 +645,7 @@ def distill_dual_clock_teacher_to_student(
             torch.nn.utils.clip_grad_norm_(student.parameters(), 1.0)
             opt.step()
             last_kd = float(kd_loss.detach().cpu())
+        sched.step()
 
         if val_ds is not None and len(val_ds) > 0:
             student.eval()
@@ -638,8 +658,10 @@ def distill_dual_clock_teacher_to_student(
                     vy_t = torch.from_numpy(np.asarray(vy_np, dtype=np.float32)).to(dev)
                     s_v = student(vx_s)
                     sv_pt = s_v[tm.POINT_OUTPUT].float()
+                    v_sw = lw_t.expand(sv_pt.shape[0], -1) if lw_t is not None else None
                     vl = tm.compute_point_loss(
                         vy_t, sv_pt,
+                        sample_weights=v_sw,
                         loss_type=loss_type,
                         huber_delta=huber_delta,
                         underpredict_weight=underpredict_weight,
@@ -649,7 +671,7 @@ def distill_dual_clock_teacher_to_student(
                             vy_t, sv_pt,
                             persistence=vx_s.get('persistence_input'),
                             huber_delta=huber_delta,
-                            underpredict_weight=max(float(underpredict_weight), 1.5),
+                            underpredict_weight=float(underpredict_weight),
                         )
                     v_sum += float(vl.cpu()) * len(vidx)
                     v_cnt += len(vidx)

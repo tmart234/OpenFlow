@@ -23,11 +23,11 @@ import os
 import sys
 from typing import List, Optional
 
-REQUIRED = ['lstm_model.h5', 'scalers.json', 'station_index.json', 'basin_index.json',
+REQUIRED = ['scalers.json', 'station_index.json', 'basin_index.json',
             'training_config.json', 'upstream_gauges.json', 'basin_zones.json',
             'manifest.json', 'quality_report.json']
-MODEL_FILES = ['lstm_model.h5', 'lstm_model.pt', 'lstm_model.onnx', 'OpenFlowStudent.onnx']
-MOBILE = ['lstm_model.tflite', 'lstm_model.mlpackage.zip', 'OpenFlowStudent.mlpackage.zip']
+MODEL_FILES = ['OpenFlowStudent.onnx', 'lstm_model.onnx', 'OpenFlowStudent.pt', 'lstm_model.pt']
+MOBILE = ['OpenFlowStudent.mlpackage.zip', 'lstm_model.mlpackage.zip']
 
 
 def _sha256(path: str) -> str:
@@ -70,10 +70,10 @@ def problems(model_dir: str) -> List[str]:
             out.append(f"missing model file ({' or '.join(MODEL_FILES)})")
     else:
         for name in REQUIRED:
-            if name == 'lstm_model.h5' and has_any_model:
-                continue
             if not os.path.exists(os.path.join(model_dir, name)):
                 out.append(f"missing {name}")
+        if not has_any_model:
+            out.append(f"missing model file ({' or '.join(MODEL_FILES)})")
     if not any(os.path.exists(os.path.join(model_dir, m)) for m in MOBILE):
         out.append(f"no mobile model ({' or '.join(MOBILE)}): the export step failed")
     if manifest:
@@ -114,8 +114,8 @@ def release_notes(model_dir: str, run_url: Optional[str] = None, commit: Optiona
         'Training years': config.get('training_years'),
         'Ensemble members': config.get('ensemble_size'),
         'Refit on all data': config.get('final_refit'),
+        'Zero-auth Student': manifest.get('zero_auth'),
         'Disabled sources': ', '.join(config.get('disabled_sources') or []) or 'none',
-        'TFLite mode': manifest.get('tflite_mode'),
     }
     lines += ['', '| Setting | Value |', '|---|---|']
     lines += [f"| {k} | {v} |" for k, v in setup.items() if v is not None]

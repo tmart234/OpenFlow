@@ -57,11 +57,11 @@ def test_compute_peak_loss_asymmetry_steady_gating_and_timing_gradient():
 
 
 def test_point_loss_default_delta_not_l1_saturated():
-    # At err = 0.25 (inside delta=0.5 quadratic zone), doubling error from 0.2 to 0.4
-    # should increase loss by ~4x (quadratic), not ~2x (L1 saturation at old delta=0.05).
+    # At err = 0.10..0.20 (inside delta=0.25 quadratic zone), doubling error
+    # increases loss by 4x (quadratic), not 2x (L1 saturation at old delta=0.05).
     y0 = torch.zeros((1, 1, 1))
-    l_small = torch_model.compute_point_loss(y0 + 0.2, y0, loss_type="huber")
-    l_big = torch_model.compute_point_loss(y0 + 0.4, y0, loss_type="huber")
+    l_small = torch_model.compute_point_loss(y0 + 0.10, y0, loss_type="huber")
+    l_big = torch_model.compute_point_loss(y0 + 0.20, y0, loss_type="huber")
     assert l_big.item() / l_small.item() == pytest.approx(4.0, rel=1e-4)
 
     # Asymmetric Huber penalizes under-prediction strictly more than over-prediction
@@ -139,12 +139,12 @@ def test_prune_dead_features_checks_forecast_table_coverage_and_nan_fallback():
 def test_rtx6000_ada_profile_spike_loss_and_curate_dry_filter():
     prof = of_config.resolve_profile("rtx6000_ada_torch")
     env = of_config.profile_to_env(prof)
-    assert env["OPENFLOW_LOSS"] == "asymmetric_huber"
-    assert float(env["OPENFLOW_HUBER_DELTA"]) == pytest.approx(0.5)
-    assert float(env["OPENFLOW_UNDERPREDICT_WEIGHT"]) == pytest.approx(1.6)
-    assert float(env["OPENFLOW_PEAK_LOSS_WEIGHT"]) == pytest.approx(0.4)
-    assert float(env["OPENFLOW_EVENT_WEIGHT"]) == pytest.approx(2.0)
-    assert float(env["OPENFLOW_LEAD_WEIGHT_POWER"]) == pytest.approx(1.25)
+    assert env["OPENFLOW_LOSS"] == "huber"
+    assert float(env["OPENFLOW_HUBER_DELTA"]) == pytest.approx(0.25)
+    assert float(env["OPENFLOW_UNDERPREDICT_WEIGHT"]) == pytest.approx(1.15)
+    assert float(env["OPENFLOW_PEAK_LOSS_WEIGHT"]) == pytest.approx(0.15)
+    assert float(env["OPENFLOW_EVENT_WEIGHT"]) == pytest.approx(1.5)
+    assert float(env["OPENFLOW_LEAD_WEIGHT_POWER"]) == pytest.approx(1.5)
     assert float(env["OPENFLOW_STATION_DROPOUT"]) == pytest.approx(0.15)
     assert int(env["OPENFLOW_STEADY_STRIDE"]) == 1
 

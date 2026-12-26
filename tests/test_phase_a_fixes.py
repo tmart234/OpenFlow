@@ -639,25 +639,21 @@ def test_b5_indexed_window_dataset_matches_build_windows_bit_for_bit(tmp_path):
     assert len(cat_ds) == len(tr_ds) + len(va_ds) + len(te_ds)
 
 
-def test_b5_b10_b11_b18_tf_indexed_loader_basin_dropout_nse_and_refit_scaling(tmp_path, monkeypatch):
-    pytest.importorskip('tensorflow')
-    import model as model_mod
-    import train
+def test_b5_b10_b11_b18_torch_indexed_loader_basin_dropout_nse_and_refit(tmp_path):
+    pytest.importorskip('torch')
+    import torch_model
+    import torch_train
     import windowing
 
-    # B10: basin_dropout is wired onto basin_input with StationDropout.
-    net = model_mod.build_encoder_decoder(
+    # B10: basin_dropout is wired onto FlowSeq2SeqModel.basin_drop with StationDropout.
+    net = torch_model.FlowSeq2SeqModel(
         num_stations=4, num_basins=3, encoder_features=6, decoder_features=5,
         target_features=2, encoder_days=14, decoder_days=4, lstm_units=8,
         station_dropout=0.25, basin_dropout=0.25,
-        quantiles=[0.1, 0.5, 0.9], loss_type='nse', nse_per_station_weighted=True,
+        quantiles=(0.1, 0.5, 0.9),
     )
-    layer_names = {ly.name for ly in net.layers}
-    assert 'station_dropout' in layer_names
-    assert 'basin_dropout' in layer_names
-    bdrop = net.get_layer('basin_dropout')
-    assert isinstance(bdrop, model_mod.StationDropout)
-    assert bdrop.rate == pytest.approx(0.25)
+    assert isinstance(net.basin_drop, torch_model.StationDropout)
+    assert net.basin_drop.rate == pytest.approx(0.25)
 
     # B11: station_nse_weights gives higher weight to low-variance stations than high-variance ones.
     st_ids = np.array([1, 1, 1, 1, 2, 2, 2, 2], dtype='int32')
@@ -665,25 +661,11 @@ def test_b5_b10_b11_b18_tf_indexed_loader_basin_dropout_nse_and_refit_scaling(tm
         np.array([[[0.0, 0.0]], [[0.05, 0.05]], [[-0.05, -0.05]], [[0.0, 0.0]]]),
         np.array([[[-2.0, -2.0]], [[2.0, 2.0]], [[-2.0, -2.0]], [[2.0, 2.0]]]),
     ], axis=0).astype('float32')
-    w_nse = train.station_nse_weights(st_ids, y_var, eps=0.1)
+    w_nse = torch_train.station_nse_weights(st_ids, y_var, eps=0.1)
     assert w_nse[0] > w_nse[4] * 10.0
     assert w_nse.mean() == pytest.approx(1.0, abs=1e-5)
 
-    # B11: openflow_config.json RTX 6000 profiles use unbiased 'huber' (not asymmetric_huber).
-    with open(os.path.join(REPO_ROOT, 'openflow_config.json')) as f:
-        cfg_json = json.load(f)
-    assert cfg_json['profiles']['rtx6000_core']['loss_type'] == 'huber'
-    assert cfg_json['profiles']['rtx6000_regional']['loss_type'] == 'huber'
-
-    # B18: _scale_lr_schedule scales epoch count by step_ratio (70% -> 100% refit).
-    lrs = [1e-3] * 10 + [5e-4] * 10
-    scaled = train._scale_lr_schedule(lrs, step_ratio=0.7)
-    assert len(scaled) == 14
-    assert scaled[0] == pytest.approx(1e-3)
-    assert scaled[-1] == pytest.approx(5e-4)
-
-    # B5: _make_fit_dataset generator path (forced via tiny threshold) & IndexedWindowDataset
-    #     both fit, predict, and calibrate_band cleanly under TensorFlow 2.13!
+    # B5: IndexedWindowDataset fits, calibrates band, and predicts cleanly under PyTorch 2.x.
     raw, normalize_data = _synthetic_normalized_df(n_days=120)
     norm = normalize_data.normalize_data(raw, artifacts_dir=str(tmp_path))
     with open(tmp_path / 'scalers.json') as f:
@@ -697,44 +679,24 @@ def test_b5_b10_b11_b18_tf_indexed_loader_basin_dropout_nse_and_refit_scaling(tm
     tr_ds, va_ds, te_ds = idx_ds.chronological_split(val_frac=0.2, test_frac=0.2, embargo_days=4)
     tr_y, tr_p = tr_ds.targets_and_persistence()
     va_y, va_p = va_ds.targets_and_persistence()
-    tr_w = train.sample_weights({'persistence_input': tr_p, 'station_input': tr_ds.station_indices()}, tr_y)
-    va_w = train.sample_weights({'persistence_input': va_p, 'station_input': va_ds.station_indices()}, va_y)
+    tr_w = torch_train.compute_sample_weights(tr_p, tr_ds.station_indices(), tr_y)
+    va_w = torch_train.compute_sample_weights(va_p, va_ds.station_indices(), va_y)
 
-    monkeypatch.setattr(train, 'ENCODER_DAYS', 14)
-    monkeypatch.setattr(train, 'DECODER_DAYS', 4)
-    monkeypatch.setattr(train, 'LSTM_UNITS', 8)
-    monkeypatch.setattr(train, 'EPOCHS', 2)
-    monkeypatch.setattr(train, 'ENSEMBLE_SIZE', 1)
-    monkeypatch.setattr(train, 'BATCH_SIZE', 16)
-    members, schedules = train.fit_members(
-        3, 3, (tr_ds, None, tr_w), (va_ds, None, va_w),
-        encoder_features=enc_f, decoder_features=dec_f,
+    mk = dict(
+        num_stations=3, num_basins=3, encoder_features=len(enc_f), decoder_features=len(dec_f),
+        target_features=2, encoder_days=14, decoder_days=4, lstm_units=8,
+        quantiles=torch_model.DEFAULT_QUANTILES,
     )
-    ens = model_mod.average_ensemble(members)
-    scale = model_mod.calibrate_band(ens, va_ds, va_y, train.QUANTILES)
+    cinfo = torch_train.configure_torch_compute(force_cpu=True)
+    members, _ = torch_train.fit_members(
+        mk, tr_ds, tr_w, va_ds, va_w,
+        size=1, epochs=2, batch_size=16, compute_info=cinfo, num_workers=0,
+    )
+    ens = members[0]
+    scale = torch_model.calibrate_band(ens, va_ds, va_y, torch_model.DEFAULT_QUANTILES, device='cpu')
     assert scale.shape == (4, 2, 2)
-    pred_te = ens.predict(te_ds.to_tf_dataset(batch_size=16, include_targets=False), verbose=0)
-    assert model_mod.point_forecast(pred_te).shape == (len(te_ds), 4, 2)
-
-    all_ds = windowing.IndexedWindowDataset.concat([tr_ds, va_ds, te_ds])
-    all_y, all_p = all_ds.targets_and_persistence()
-    all_w = train.sample_weights({'persistence_input': all_p, 'station_input': all_ds.station_indices()}, all_y)
-    refit_m = train.refit_members(
-        3, 3, (all_ds, None, all_w), schedules,
-        encoder_features=enc_f, decoder_features=dec_f,
-        step_ratio=len(tr_ds) / max(len(all_ds), 1),
-    )
-    refit_ens = model_mod.average_ensemble(refit_m)
-    pred_refit = refit_ens.predict(te_ds.to_tf_dataset(batch_size=16, include_targets=False), verbose=0)
-    assert model_mod.point_forecast(pred_refit).shape == (len(te_ds), 4, 2)
-
-    # Also test _make_fit_dataset generator fallback above _PROTO_SAFE_MAX_BYTES.
-    monkeypatch.setattr(train, '_PROTO_SAFE_MAX_BYTES', 1)
-    bx, by = tr_ds.get_batch(np.arange(min(20, len(tr_ds))))
-    y_fit, w_fit = model_mod.fit_targets(ens, by, tr_w[:len(by)])
-    gen_ds = train._make_fit_dataset(bx, y_fit, w_fit, batch_size=8, shuffle=True, seed=42)
-    batches = list(gen_ds)
-    assert sum(int(b[0]['encoder_input'].shape[0]) for b in batches) == len(by)
+    pred_te = torch_model.predict_numpy(ens, te_ds, batch_size=16, device='cpu')
+    assert pred_te[torch_model.POINT_OUTPUT].shape == (len(te_ds), 4, 2)
 
 
 # ---------------------------------------------------------------------------
@@ -970,7 +932,7 @@ def test_b18_gpu_workflows_and_script_sync_venv_on_requirements_hash():
         with open(p) as f:
             txt = f.read()
         assert '.requirements.sha256' in txt, f"{p} missing .requirements.sha256 dependency sync guard"
-        assert 'requirements-gpu.txt' in txt and 'constraints-train.txt' in txt
+        assert 'requirements-torch.txt' in txt
 
 
 # ---------------------------------------------------------------------------
@@ -993,6 +955,7 @@ def test_audit_b3_b6_feature_store_incremental_long_gw_baseline_and_mean_only_fl
 
     # --- B3b: incremental short-window fetch with baselines_path fits 10y causal baseline ---
     #     and does NOT pollute _BASELINE_REGISTRY when short window runs without ref fetch.
+    monkeypatch.delenv('OPENFLOW_DISABLE_GROUNDWATER', raising=False)
     monkeypatch.setattr(get_groundwater, '_BASELINE_REGISTRY', {})
     monkeypatch.setattr(get_groundwater, 'find_basin_wells', lambda *a, **k: ['W1'])
 
@@ -1028,6 +991,7 @@ def test_audit_b3_b6_feature_store_incremental_long_gw_baseline_and_mean_only_fl
     assert float(out['gw_storage_index'].mean()) < -1.0
 
     # Short window without baselines_path and without fetch_long_baseline must not cache short fit.
+    monkeypatch.delenv('OPENFLOW_DISABLE_GROUNDWATER', raising=False)
     monkeypatch.setattr(get_groundwater, '_BASELINE_REGISTRY', {})
     _ = get_groundwater.get_groundwater_anomaly(
         '10190001', '2025-01-01', '2025-01-31', lat=39.5, lon=-106.0,
@@ -1315,7 +1279,7 @@ def test_audit_b13_nwm_only_live_prior_gauge_alignment_and_config_default(monkey
 
     with open(os.path.join(REPO_ROOT, 'openflow_config.json')) as f:
         cfg = json.load(f)
-    for prof_name in ('github_cpu', 'rtx6000_core', 'rtx6000_regional'):
+    for prof_name in ('github_cpu', 'rtx6000_core', 'rtx6000_ada_torch'):
         assert cfg['profiles'][prof_name]['disable_prior'] is True
 
     # RFC absent; NWM reads 2x gauge on overlap days (Nov 1-2) and 600 cfs on forecast days (Nov 3-4).
@@ -1394,9 +1358,8 @@ def test_audit_b5_indexed_cv_folds_match_build_windows_and_crossval_indexed_path
 
 
 def test_audit_b5_crossval_indexed_loader_end_to_end(tmp_path, monkeypatch):
-    pytest.importorskip('tensorflow')
+    pytest.importorskip('torch')
     import crossval
-    import train
 
     raw, normalize_data = _synthetic_normalized_df(
         n_days=1500, sites=('USGS:00000001', 'USGS:00000002', 'USGS:00000003'), seed=11)
@@ -1404,17 +1367,16 @@ def test_audit_b5_crossval_indexed_loader_end_to_end(tmp_path, monkeypatch):
     with open(tmp_path / 'scalers.json') as f:
         scalers = json.load(f)
 
-    monkeypatch.setenv('OPENFLOW_INDEXED_LOADER', '1')
-    monkeypatch.setattr(train, 'EPOCHS', 1)
-    monkeypatch.setattr(train, 'LSTM_UNITS', 8)
-    monkeypatch.setattr(train, 'QUANTILES', ())
-    monkeypatch.setattr(train, 'USE_STATIC_ATTRIBUTES', False)
-    monkeypatch.setattr(train, 'USE_SEASONAL_ENCODER', False)
-    monkeypatch.setattr(train, 'TRAIN_REAL_FORECASTS', False)
-    monkeypatch.setattr(train, 'PRUNE_DEAD_FEATURES', False)
+    monkeypatch.setenv('OPENFLOW_LSTM_UNITS', '8')
+    monkeypatch.setenv('OPENFLOW_BAND', '0')
+    monkeypatch.setenv('OPENFLOW_STATIC_ATTRIBUTES', '0')
+    monkeypatch.setenv('OPENFLOW_SEASONAL_ENCODER', '0')
+    monkeypatch.setenv('OPENFLOW_TRAIN_REAL_FORECASTS', '0')
+    monkeypatch.setenv('OPENFLOW_PRUNE_DEAD_FEATURES', '0')
 
     rep_wy = crossval.cross_validate(
-        norm, scalers, num_stations=4, num_basins=4, folds=2, members=1, mode='water-year')
+        norm, scalers, num_stations=4, num_basins=4, folds=2, members=1,
+        mode='water-year', epochs=1, force_cpu=True)
     assert rep_wy['n_folds'] == 2 and rep_wy['windows'] > 0
     assert np.isfinite(rep_wy['mean_error_pct'])
 

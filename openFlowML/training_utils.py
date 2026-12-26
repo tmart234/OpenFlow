@@ -1,10 +1,9 @@
 """
 Zero-framework shared training, calibration, and release utilities for OpenFlow.
 
-Used by both the PyTorch 2.x pipeline (`torch_train.py`, `torch_model.py`,
-`export_torch.py`) and the legacy TensorFlow pipeline (`train.py`, `model.py`,
-`export_mobile.py`) so sample weighting, conformal band calibration, and
-artifact checksums share one single source of truth with zero ML framework
+Shared across `torch_train.py`, `torch_model.py`, `export_torch.py`, and
+lightweight release tools so sample weighting, conformal band calibration, and
+artifact checksums have one single source of truth with zero ML framework
 import overhead.
 """
 
