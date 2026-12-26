@@ -59,7 +59,8 @@ def test_gridded_swe_merges_and_normalizes_with_linear_melt_rate():
     assert np.isfinite(norm[get_gridded_swe.SWE_COLUMNS].to_numpy()).all()
 
 
-def test_get_gridded_swe_batches_coordinates_using_era5_seamless_snow_depth(monkeypatch):
+def test_get_gridded_swe_batches_coordinates_using_era5_seamless_snow_depth(monkeypatch, tmp_path):
+    monkeypatch.setenv('OPENFLOW_ERA5_SERIES_DIR', str(tmp_path / 'no_era5_cache'))
     seen_params = []
     times = [f'2024-05-01T{h:02d}:00' for h in range(24)] + [f'2024-05-02T{h:02d}:00' for h in range(24)]
 

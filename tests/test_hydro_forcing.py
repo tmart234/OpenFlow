@@ -163,7 +163,8 @@ def test_open_meteo_extended_and_ensemble_parsers(monkeypatch):
     assert ens.loc[1, 'precip_ens_std'] == pytest.approx(0.0)
 
 
-def test_fetch_era5_daily_uses_era5_seamless_model(monkeypatch):
+def test_fetch_era5_daily_uses_era5_seamless_model(monkeypatch, tmp_path):
+    monkeypatch.setenv('OPENFLOW_ERA5_SERIES_DIR', str(tmp_path / 'no_era5_cache'))
     seen_params = []
 
     class FakeResp:
