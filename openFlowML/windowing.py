@@ -25,6 +25,7 @@ import pandas as pd
 from data.hydro_state import (
     HYDRO_STATE_FEATURES,
     PHYSICS_DISTILLED_FEATURES,
+    RESERVOIR_PHYSICS_FEATURES,
 )
 
 logger = logging.getLogger(__name__)
@@ -73,9 +74,18 @@ SEASONAL_FEATURES = [
     'SWE', 'sm_rootzone', 'sm_deep', 'baseflow_q', 'wb_90d',
 ]
 
+DISTILLED_RESERVOIR_FEATURES = [
+    'reservoir_fill_frac', 'reservoir_fill_change_7d',
+    'reservoir_spill_risk', 'reservoir_release_mm',
+]
+RESERVOIR_DECODER_FEATURES = ['reservoir_release_fc', 'reservoir_release_known']
+RESERVOIR_KNOWN_DAYS_COLUMN = 'reservoir_known_days'
+DEFAULT_RESERVOIR_KNOWN_DAYS = 5
+
 # Phase B Distilled Global Core Feature Set (~50% fewer channels, zero US-only
 # SNOTEL / SMAP / USDM / MTBS / USGS-72019 / NWM-prior lock-ins, adding
-# explicit multiplicative melt_potential_idx & rain_on_snow_idx physics terms).
+# explicit multiplicative melt_potential_idx & rain_on_snow_idx physics terms
+# plus scale-invariant reservoir fill/spill/planned-release channels).
 DISTILLED_ENCODER_FEATURES = [
     'Min Flow', 'Max Flow', 'baseflow_q', 'quickflow_frac', 'recession_7d', 'recession_30d',
     'rain_near', 'rain_far', 'snow_basin', 'precip_max3h', 'precip_wet_hours',
@@ -83,6 +93,7 @@ DISTILLED_ENCODER_FEATURES = [
     'swe_basin', 'swe_high', 'delta_swe_mid', 'delta_swe_high',
     'melt_potential_idx', 'rain_on_snow_idx',
     'sm_effective_sat', 'sm_deep_anom', 'soil_frozen_frac', 'wb_90d', 'wb_365d',
+    *DISTILLED_RESERVOIR_FEATURES,
     'upstream_flow', 'upstream_observed',
     'doy_sin', 'doy_cos',
 ]
@@ -90,6 +101,7 @@ DISTILLED_DECODER_FEATURES = [
     'temp_mean', 'temp_range', 'rain_near', 'rain_far', 'snow_basin',
     'pet', 'srad', 'precip_max3h', 'precip_wet_hours',
     'upstream_flow', 'upstream_known', 'upstream_change',
+    *RESERVOIR_DECODER_FEATURES,
     'precip_spread_intermodel', 'temp_spread_intermodel',
     'forcing_is_forecast', 'lead_day_norm',
     'doy_sin', 'doy_cos',
@@ -103,6 +115,7 @@ ENCODER_FEATURES = ['Min Flow', 'Max Flow', 'TMIN', 'TMAX', 'precipitation',
                     'SWE', 'soil_moisture', 'sm_observed',
                     'drought_index',
                     'reservoir_storage', 'reservoir_release', 'reservoir_observed',
+                    *RESERVOIR_PHYSICS_FEATURES,
                     'upstream_flow', 'upstream_observed',
                     *BASIN_PRECIP_FEATURES, 'basin_precip_observed',
                     *ENERGY_FEATURES, 'energy_observed',
@@ -146,6 +159,7 @@ ENCODER_FEATURES = ['Min Flow', 'Max Flow', 'TMIN', 'TMAX', 'precipitation',
 #     prior capturing dam releases and physical snowmelt/routing guidance
 DECODER_FEATURES = ['TMIN', 'TMAX', 'precipitation',
                     'upstream_flow', 'upstream_known', 'upstream_change',
+                    *RESERVOIR_DECODER_FEATURES,
                     *BASIN_PRECIP_FEATURES, 'basin_precip_known',
                     *ENERGY_FEATURES, 'energy_known',
                     *INTENSITY_FEATURES, 'precip_intensity_known',
@@ -155,7 +169,8 @@ DECODER_FEATURES = ['TMIN', 'TMAX', 'precipitation',
                     'doy_sin', 'doy_cos']
 # Decoder features built per window rather than read from a dataset column.
 WINDOW_BUILT_DECODER_FEATURES = [
-    'upstream_known', 'upstream_change', 'basin_precip_known',
+    'upstream_known', 'upstream_change', *RESERVOIR_DECODER_FEATURES,
+    'basin_precip_known',
     'energy_known', 'precip_intensity_known',
     *ENSEMBLE_SPREAD_FEATURES, 'ens_spread_known',
     'forcing_is_forecast', 'lead_day_norm',
@@ -170,6 +185,7 @@ ALL_WINDOW_BUILT_DECODER_FEATURES = [
 # from legacy datasets or minimal synthetic fixtures (Phase 0 columns remain
 # strictly required).
 OPTIONAL_DATASET_FEATURES = [
+    *RESERVOIR_PHYSICS_FEATURES,
     *ENERGY_FEATURES, 'energy_observed',
     *INTENSITY_FEATURES, 'precip_intensity_observed',
     *INTERMODEL_SPREAD_FEATURES,
@@ -355,6 +371,29 @@ def basin_precip_decoder_window(values: np.ndarray, observed: np.ndarray,
     implementation shared by training and inference (docs/INFERENCE.md).
     """
     return masked_decoder_window(values, observed, known_days)
+
+
+def reservoir_release_decoder_window(
+    future_release: np.ndarray,
+    future_observed: np.ndarray,
+    known_days: int,
+    last_release: float,
+    last_observed: float = 0.0,
+) -> Tuple[np.ndarray, np.ndarray]:
+    """
+    Decoder-window planned/held reservoir release inputs (`reservoir_release_fc`,
+    `reservoir_release_known`).
+
+    - Unregulated basin (`last_observed == 0` and `known_days == 0`): zeros.
+    - Regulated basin without an NWS RFC outflow schedule (`known_days == 0`,
+      `last_observed == 1`): strictly causal held current set-point release
+      `last_release` across all decoder days with `known = 0`.
+    - Regulated basin with an NWS RFC outflow schedule (`known_days > 0`):
+      carries planned release for `d < known_days` (`known = 1`) and holds the
+      final planned release thereafter (`known = 0`).
+    """
+    return upstream_decoder_window(
+        future_release, future_observed, int(known_days), last_release, last_observed)
 
 
 def prior_decoder_window(future_values: np.ndarray,
@@ -604,7 +643,8 @@ def split_privileged_encoder_features(
 _SOURCE_COLUMN_GROUPS = {
     'SMAP': ('soil_moisture', 'sm_observed'),
     'DROUGHT': ('drought_index',),
-    'RESERVOIR': ('reservoir_storage', 'reservoir_release', 'reservoir_observed'),
+    'RESERVOIR': ('reservoir_storage', 'reservoir_release', 'reservoir_observed',
+                  *RESERVOIR_PHYSICS_FEATURES, *RESERVOIR_DECODER_FEATURES),
     'UPSTREAM': ('upstream_flow', 'upstream_observed', 'upstream_known', 'upstream_change'),
     'BASIN_PRECIP': (*BASIN_PRECIP_FEATURES, 'basin_precip_observed', 'basin_precip_known'),
     'ENERGY': (*ENERGY_FEATURES, 'energy_observed', 'energy_known'),
@@ -619,7 +659,9 @@ _SOURCE_COLUMN_GROUPS = {
 # Paired indicators/window flags dropped whenever ALL numeric columns in a group are dead.
 _NUMERIC_GROUP_AUX = (
     (('soil_moisture',), ('sm_observed',)),
-    (('reservoir_storage', 'reservoir_release'), ('reservoir_observed',)),
+    (('reservoir_storage', 'reservoir_release', *RESERVOIR_PHYSICS_FEATURES),
+     ('reservoir_observed', *RESERVOIR_DECODER_FEATURES)),
+    (('reservoir_release_mm', 'reservoir_release'), tuple(RESERVOIR_DECODER_FEATURES)),
     (('upstream_flow',), ('upstream_observed', 'upstream_known', 'upstream_change')),
     (tuple(BASIN_PRECIP_FEATURES), ('basin_precip_observed', 'basin_precip_known')),
     (tuple(ENERGY_FEATURES), ('energy_observed', 'energy_known')),
@@ -711,7 +753,8 @@ def prune_dead_features(encoder_features: List[str],
                 drop.add(col)
 
         for num_cols, aux_cols in _NUMERIC_GROUP_AUX:
-            if all(c in drop for c in num_cols):
+            present_num = [c for c in num_cols if c in scalers or c in encoder_features or c in decoder_features]
+            if present_num and all(c in drop or _dead(c) for c in present_num):
                 drop.update(aux_cols)
 
     drop -= _PRUNE_PROTECTED
@@ -842,6 +885,23 @@ def _build_windows_for_station(station_df: pd.DataFrame,
         dec_known_col = dec_features.index('upstream_known')
         dec_change_col = dec_features.index('upstream_change') if 'upstream_change' in dec_features else None
 
+    has_res = all(c in dec_features for c in RESERVOIR_DECODER_FEATURES)
+    if has_res:
+        res_src_col = (
+            'reservoir_release_mm'
+            if ('reservoir_release_mm' in df.columns
+                and ((scalers and 'reservoir_release_mm' in scalers)
+                     or (df['reservoir_release_mm'].abs() > 0).any()))
+            else ('reservoir_release' if 'reservoir_release' in df.columns else None)
+        )
+        res_values = df[res_src_col].to_numpy(dtype=float) if res_src_col else np.zeros(len(df), dtype=float)
+        res_observed = (df['reservoir_observed'].to_numpy(dtype=float)
+                        if 'reservoir_observed' in df.columns else np.zeros(len(df), dtype=float))
+        res_known_days = (int(df[RESERVOIR_KNOWN_DAYS_COLUMN].iloc[0])
+                          if RESERVOIR_KNOWN_DAYS_COLUMN in df.columns else 0)
+        dec_res_col = dec_features.index('reservoir_release_fc')
+        dec_res_known_col = dec_features.index('reservoir_release_known')
+
     has_bp = (all(c in dec_features for c in BASIN_PRECIP_FEATURES)
               and 'basin_precip_known' in dec_features)
     if has_bp:
@@ -905,6 +965,11 @@ def _build_windows_for_station(station_df: pd.DataFrame,
                     dec[:, dec_up_col], dec[:, dec_known_col], up_values[last], up_observed[last],
                     hold_beyond_known=hold_upstream_beyond_known,
                     scalers=scalers, anchor_flow_scaled=persistence_anchor)
+        if has_res:
+            dec[:, dec_res_col], dec[:, dec_res_known_col] = reservoir_release_decoder_window(
+                res_values[start + encoder_days:start + total],
+                res_observed[start + encoder_days:start + total],
+                res_known_days, res_values[last], res_observed[last])
         if has_bp:
             dec[:, bp_cols], dec[:, bp_known_col] = basin_precip_decoder_window(
                 dec[:, bp_cols], bp_observed[start + encoder_days:start + total])
@@ -1271,6 +1336,11 @@ class _StationBlock:
     dec_up_col: Optional[int] = None
     dec_known_col: Optional[int] = None
     dec_change_col: Optional[int] = None
+    res_values: Optional[np.ndarray] = None
+    res_observed: Optional[np.ndarray] = None
+    res_known_days: int = 0
+    dec_res_col: Optional[int] = None
+    dec_res_known_col: Optional[int] = None
     bp_cols: Optional[List[int]] = None
     bp_known_col: Optional[int] = None
     bp_observed: Optional[np.ndarray] = None
@@ -1439,6 +1509,11 @@ class IndexedWindowDataset:
                     st.up_values[last], st.up_observed[last],
                     hold_beyond_known=self.hold_upstream_beyond_known,
                     scalers=self.scalers, anchor_flow_scaled=pers)
+        if st.dec_res_col is not None:
+            dec[:, st.dec_res_col], dec[:, st.dec_res_known_col] = reservoir_release_decoder_window(
+                st.res_values[start + enc_days:start + total],
+                st.res_observed[start + enc_days:start + total],
+                st.res_known_days, st.res_values[last], st.res_observed[last])
         if st.bp_cols is not None:
             dec[:, st.bp_cols], dec[:, st.bp_known_col] = basin_precip_decoder_window(
                 dec[:, st.bp_cols], st.bp_observed[start + enc_days:start + total])
@@ -1752,6 +1827,16 @@ def build_indexed_windows(
                 svec = np.asarray(svec, dtype='float32')
 
         has_up = ('upstream_flow' in dec_features and 'upstream_known' in dec_features)
+        has_res = all(c in dec_features for c in RESERVOIR_DECODER_FEATURES)
+        res_src_col = None
+        if has_res:
+            res_src_col = (
+                'reservoir_release_mm'
+                if ('reservoir_release_mm' in sdf.columns
+                    and ((scalers and 'reservoir_release_mm' in scalers)
+                         or (sdf['reservoir_release_mm'].abs() > 0).any()))
+                else ('reservoir_release' if 'reservoir_release' in sdf.columns else None)
+            )
         has_bp = (all(c in dec_features for c in BASIN_PRECIP_FEATURES)
                   and 'basin_precip_known' in dec_features)
         has_en = (all(c in dec_features for c in ENERGY_FEATURES)
@@ -1782,6 +1867,15 @@ def build_indexed_windows(
             dec_known_col=dec_features.index('upstream_known') if has_up else None,
             dec_change_col=(dec_features.index('upstream_change')
                             if (has_up and 'upstream_change' in dec_features) else None),
+            res_values=(sdf[res_src_col].to_numpy(dtype=float) if (has_res and res_src_col)
+                        else (np.zeros(len(sdf), dtype=float) if has_res else None)),
+            res_observed=(sdf['reservoir_observed'].to_numpy(dtype=float)
+                          if (has_res and 'reservoir_observed' in sdf.columns)
+                          else (np.zeros(len(sdf), dtype=float) if has_res else None)),
+            res_known_days=(int(sdf[RESERVOIR_KNOWN_DAYS_COLUMN].iloc[0])
+                            if (has_res and RESERVOIR_KNOWN_DAYS_COLUMN in sdf.columns) else 0),
+            dec_res_col=dec_features.index('reservoir_release_fc') if has_res else None,
+            dec_res_known_col=dec_features.index('reservoir_release_known') if has_res else None,
             bp_cols=[dec_features.index(c) for c in BASIN_PRECIP_FEATURES] if has_bp else None,
             bp_known_col=dec_features.index('basin_precip_known') if has_bp else None,
             bp_observed=sdf['basin_precip_observed'].to_numpy(dtype=float) if has_bp else None,

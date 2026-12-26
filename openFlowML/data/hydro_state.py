@@ -616,3 +616,154 @@ def compute_spei_proxy(
     return np.where(valid, np.clip((wb - means) / np.where(stds > 1e-6, stds, 1.0), -4.0, 4.0), 0.0)
 
 
+# ---------------------------------------------------------------------------
+# Smart Zero-Auth Reservoir Operations Physics
+# ---------------------------------------------------------------------------
+
+RESERVOIR_PHYSICS_FEATURES = [
+    'reservoir_fill_frac',
+    'reservoir_headroom_mm',
+    'reservoir_fill_change_7d',
+    'reservoir_spill_risk',
+    'reservoir_release_mm',
+]
+
+# 1 acre-foot = 1233.48183754752 m^3 -> divided by (area_km2 * 1e6 m^2) * 1000 mm/m
+AF_TO_MM_PER_KM2 = 1.23348183754752
+CFS_TO_MM_DAY_PER_KM2 = 2.446575545
+
+
+def compute_reservoir_physics(
+    df: pd.DataFrame,
+    site_id: Optional[str] = None,
+    *,
+    capacity_af: Optional[float] = None,
+    area_km2: Optional[float] = None,
+    attrs: Optional[dict] = None,
+    mapping_path: Optional[str] = None,
+) -> pd.DataFrame:
+    """
+    Strictly causal, scale-invariant reservoir operational state features
+    (100% zero-auth, strictly `0.0` on all unregulated basins):
+
+      - `reservoir_fill_frac`      : storage_af / capacity_af in [0, 1.2]
+                                     (uses configured capacity from `.github/reservoir_mapping.txt`,
+                                     falling back to strictly causal expanding max storage)
+      - `reservoir_headroom_mm`    : empty flood pool `max(capacity - storage, 0)` in watershed
+                                     runoff depth (mm) — directly comparable to SWE & rain
+      - `reservoir_fill_change_7d` : causal 7-day fill slope `d(fill_frac)/dt` (filling vs drawdown)
+      - `reservoir_spill_risk`     : `clip(fill_frac - 0.70, 0, 0.5) * (melt_potential_idx + 2 * rain)`
+                                     — physics trigger for flood-control spill releases
+      - `reservoir_release_mm`     : dam release converted to basin specific discharge (mm/day),
+                                     putting releases in exact 1:1 physical units with target streamflow.
+    """
+    out = pd.DataFrame(index=df.index)
+    n = len(df)
+    if n == 0:
+        for c in RESERVOIR_PHYSICS_FEATURES:
+            out[c] = np.zeros(0, dtype='float64')
+        return out
+
+    obs = (
+        pd.to_numeric(df['reservoir_observed'], errors='coerce').fillna(0.0).to_numpy(dtype='float64') > 0.5
+        if 'reservoir_observed' in df.columns else np.zeros(n, dtype=bool)
+    )
+    has_storage_col = 'reservoir_storage' in df.columns
+    has_release_col = 'reservoir_release' in df.columns
+    if not obs.any() or (not has_storage_col and not has_release_col):
+        for c in RESERVOIR_PHYSICS_FEATURES:
+            out[c] = np.zeros(n, dtype='float64')
+        return out
+
+    storage = (
+        np.maximum(pd.to_numeric(df['reservoir_storage'], errors='coerce').to_numpy(dtype='float64'), 0.0)
+        if has_storage_col else np.full(n, np.nan, dtype='float64')
+    )
+    release = (
+        np.maximum(pd.to_numeric(df['reservoir_release'], errors='coerce').to_numpy(dtype='float64'), 0.0)
+        if has_release_col else np.full(n, np.nan, dtype='float64')
+    )
+
+    cap = capacity_af
+    if cap is None and site_id:
+        try:
+            from data import get_reservoir
+            cap = get_reservoir.site_capacity_af(site_id, mapping_path=mapping_path)
+        except Exception:
+            cap = None
+
+    area = area_km2
+    if area is None and site_id:
+        try:
+            a_map = attrs if attrs is not None else bsa.load_station_attributes()
+            area = bsa.station_area_km2(site_id, a_map)
+        except Exception:
+            area = None
+
+    # Resolve capacity vector (fixed configured capacity, or strictly causal expanding max)
+    s_obs_only = np.where(obs & np.isfinite(storage) & (storage > 0.0), storage, np.nan)
+    if cap is not None and np.isfinite(cap) and float(cap) > 0.0:
+        cap_vec = np.full(n, float(cap), dtype='float64')
+    else:
+        exp_max = pd.Series(s_obs_only, dtype='float64').expanding(min_periods=1).max().to_numpy(dtype='float64')
+        cap_vec = np.where(np.isfinite(exp_max) & (exp_max > 0.0), exp_max, np.nan)
+
+    s_valid = obs & np.isfinite(storage) & np.isfinite(cap_vec) & (cap_vec > 0.0)
+    fill_frac = np.where(s_valid, np.clip(storage / np.where(s_valid, cap_vec, 1.0), 0.0, 1.2), 0.0)
+
+    headroom_af = np.where(s_valid, np.maximum(cap_vec - storage, 0.0), 0.0)
+    if area is not None and np.isfinite(area) and float(area) > 0.0:
+        headroom_mm = headroom_af * (AF_TO_MM_PER_KM2 / float(area))
+    else:
+        headroom_mm = np.where(s_valid, np.maximum(1.0 - np.minimum(fill_frac, 1.0), 0.0) * 100.0, 0.0)
+
+    # Strictly causal 7-day fill fraction slope (1/day) on observed reservoir days
+    fill_chg = np.zeros(n, dtype='float64')
+    for t in range(1, n):
+        if not s_valid[t]:
+            continue
+        k = min(t, 7)
+        if s_valid[t - k]:
+            fill_chg[t] = (fill_frac[t] - fill_frac[t - k]) / float(k)
+        else:
+            lo = max(0, t - 7)
+            prev = np.flatnonzero(s_valid[lo:t])
+            if len(prev):
+                j = lo + int(prev[0])
+                fill_chg[t] = (fill_frac[t] - fill_frac[j]) / float(t - j)
+    fill_chg = np.clip(fill_chg, -0.25, 0.25)
+
+    # Spill risk: full reservoir (>70%) interacting with active snowmelt or rain
+    if 'melt_potential_idx' in df.columns:
+        melt = np.maximum(pd.to_numeric(df['melt_potential_idx'], errors='coerce').fillna(0.0).to_numpy(dtype='float64'), 0.0)
+    elif 'TMAX' in df.columns:
+        melt = np.maximum(pd.to_numeric(df['TMAX'], errors='coerce').fillna(0.0).to_numpy(dtype='float64') / 10.0, 0.0)
+    else:
+        melt = np.zeros(n, dtype='float64')
+    if 'rain_near' in df.columns:
+        rain = np.maximum(pd.to_numeric(df['rain_near'], errors='coerce').fillna(0.0).to_numpy(dtype='float64'), 0.0)
+    elif 'precipitation' in df.columns:
+        rain = np.maximum(pd.to_numeric(df['precipitation'], errors='coerce').fillna(0.0).to_numpy(dtype='float64'), 0.0)
+    else:
+        rain = np.zeros(n, dtype='float64')
+    spill_risk = np.where(s_valid, np.clip(fill_frac - 0.70, 0.0, 0.50) * (melt + 2.0 * rain), 0.0)
+
+    # Scale-invariant specific release (mm/day when area known, else dimensionless Q ratio)
+    r_valid = obs & np.isfinite(release)
+    if area is not None and np.isfinite(area) and float(area) > 0.0:
+        rel_mm = np.where(r_valid, release * (CFS_TO_MM_DAY_PER_KM2 / float(area)), 0.0)
+    else:
+        q_ref = np.ones(n, dtype='float64')
+        if 'Max Flow' in df.columns:
+            qm = pd.to_numeric(df['Max Flow'], errors='coerce').fillna(1.0).to_numpy(dtype='float64')
+            q_ref = np.maximum(qm, 1.0)
+        rel_mm = np.where(r_valid, np.clip(release / q_ref, 0.0, 5.0), 0.0)
+
+    out['reservoir_fill_frac'] = fill_frac
+    out['reservoir_headroom_mm'] = headroom_mm
+    out['reservoir_fill_change_7d'] = fill_chg
+    out['reservoir_spill_risk'] = spill_risk
+    out['reservoir_release_mm'] = rel_mm
+    return out
+
+

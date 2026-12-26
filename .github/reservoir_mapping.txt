@@ -1,48 +1,59 @@
-# Station -> USBR RISE catalog-item-id mapping for reservoir features.
+# Station -> USBR RISE + NWS NWPS/CBRFC operational reservoir mapping.
 #
-# Format (comma-separated, one record per line):
-#   <site_id>, <reservoir_name>, <storage_itemId>, <release_itemId>
+# Format (comma-separated, 4 to 6 columns, one record per line):
+#   <site_id>, <reservoir_name>, <storage_itemId>, <release_itemId>[, <capacity_af>[, <outflow_nws_lid>]]
 #
 # Where:
-#   - site_id matches an entry in .github/site_ids.txt (e.g. USGS:09163500)
-#   - reservoir_name is human-readable, used only for logging
-#   - storage_itemId is a USBR RISE catalog-item id for a storage timeseries
-#     (acre-feet, ideally daily)
-#   - release_itemId is a USBR RISE catalog-item id for an outflow / release
-#     timeseries (cfs, ideally daily). Use an empty trailing comma if the
-#     reservoir has no release series available.
+#   - site_id         matches an entry in .github/site_ids.txt / site_ids_regional.txt
+#   - reservoir_name  human-readable label (logging only)
+#   - storage_itemId  USBR RISE catalog-item id for daily storage (acre-feet)
+#   - release_itemId  USBR RISE catalog-item id for daily total release (cfs);
+#                     leave blank for upstream tandem reservoirs whose outflow
+#                     is already captured by a downstream tailwater dam (e.g.
+#                     Blue Mesa -> Crystal) to prevent double-counting.
+#   - capacity_af     usable storage capacity in acre-feet for scale-invariant
+#                     `reservoir_fill_frac`, `reservoir_headroom_mm`,
+#                     `reservoir_fill_change_7d`, and `reservoir_spill_risk`
+#   - outflow_nws_lid optional zero-auth NWS NWPS / CBRFC gauge LID publishing
+#                     operator-coordinated dam-release forecasts for the
+#                     decoder `reservoir_release_fc` channel (known_days = 5).
+#                     When omitted, the decoder strictly holds the anchor day's
+#                     current release (known_days = 0, zero future leakage).
 #
-# A station with no entries here is treated as unregulated -- both reservoir
-# features default to 0 and the reservoir_observed indicator stays at 0,
-# which is the correct semantic for an unregulated headwater gauge.
+# Unmapped stations are treated as unregulated: all reservoir encoder and
+# decoder channels remain exact 0.0 (`reservoir_observed = 0`), causing zero
+# interference on unregulated basins.
 #
-# To find catalog-item ids, browse https://data.usbr.gov/rise/ or query
-#   https://data.usbr.gov/rise/api/catalog-item?query=<reservoir name>
-# and look for the daily storage / release records you want.
-#
-# Multiple reservoirs may map to one station; storage values are summed
-# (total water held back) and release values are summed (total outflow) at
-# read time.
-#
-# Lines beginning with # are comments and ignored. Empty lines are ignored.
-#
-# Example (commented out until you've verified the right itemIds for your
-# stations -- the IDs below are illustrative placeholders):
-#
-# USGS:09163500, Lake Powell,        6126,  6127
-# USGS:09114500, Blue Mesa Reservoir, 6135,  6136
+# Verified live against USBR RISE (`data.usbr.gov/rise/api`) and NOAA NWPS
+# (`api.water.noaa.gov/nwps/v1/gauges/<lid>/stageflow`).
 
-# Candidate entries (USBR RISE daily storage / total-release item ids), found
-# and tested 2026-11-05. Enabled together they made held-out forecasts WORSE
-# (mean error 8.80% vs 8.60%, two seeds; Conejos day 7 15.7% vs 14.9%): the
-# model gains nothing from past reservoir states, and what would matter --
-# the planned release schedule -- is not in RISE. Kept commented out for
-# reference; see docs/MODEL_DESIGN.md.
-# DWR:CONMOGCO, Platoro Reservoir, 6120, 6121
-# USGS:09180000, McPhee Reservoir, 569, 4342
-# USGS:09163500, Crystal Reservoir, 274, 4312
-# USGS:09163500, Blue Mesa Reservoir, 76,
-# USGS:09163500, Ruedi Reservoir, 711, 716
-# USGS:09114500, Taylor Park Reservoir, 793, 4309
-# DWR:ARKCANCO, Twin Lakes Reservoir, 818, 823
-# DWR:ARKCANCO, Turquoise Lake, 814, 817
+# Green River (Flaming Gorge Dam: 3,788,700 AF; live 7-day CBRFC outflow GRZU1)
+USGS:09234500, Flaming Gorge Reservoir, 337,  4314, 3788700, GRZU1
+USGS:09261000, Flaming Gorge Reservoir, 337,  4314, 3788700, GRZU1
+USGS:09315000, Flaming Gorge Reservoir, 337,  4314, 3788700, GRZU1
+
+# San Juan River (Navajo Dam: 1,708,600 AF; live 5-day CBRFC outflow ARCN5)
+USGS:09379500, Navajo Reservoir,        613,  4316, 1708600, ARCN5
+
+# Gunnison River (Taylor Park: 106,200 AF; live 7-day CBRFC outflow ALTC2)
+USGS:09114500, Taylor Park Reservoir,   793,  4309,  106200, ALTC2
+
+# Colorado River at State Line / Westwater & Cisco / Moab
+# (Blue Mesa storage only -> Crystal tailwater captures total Aspinall release;
+#  Ruedi adds Fryingpan storage + live 7-day CBRFC outflow RUDC2)
+USGS:09163500, Blue Mesa Reservoir,      76,      ,  940800
+USGS:09163500, Crystal Reservoir,       274,  4312,   25200
+USGS:09163500, Ruedi Reservoir,         711,   716,  102373, RUDC2
+USGS:09180500, Blue Mesa Reservoir,      76,      ,  940800
+USGS:09180500, Crystal Reservoir,       274,  4312,   25200
+USGS:09180500, Ruedi Reservoir,         711,   716,  102373, RUDC2
+
+# Dolores River (McPhee Dam: 381,100 AF; causal held set-point release)
+USGS:09180000, McPhee Reservoir,        569,  4342,  381100
+
+# Conejos River (Platoro Dam: 59,570 AF; causal held set-point release)
+DWR:CONMOGCO,  Platoro Reservoir,      6120,  6121,   59570
+
+# Arkansas River / Royal Gorge (Twin Lakes + Turquoise; causal held set-point)
+DWR:ARKCANCO,  Twin Lakes Reservoir,    818,   823,  141000
+DWR:ARKCANCO,  Turquoise Lake,          814,   817,  129432

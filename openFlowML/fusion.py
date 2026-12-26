@@ -75,6 +75,37 @@ def _ml_hourly_on_grid(ml_daily: pd.DataFrame, grid: pd.DatetimeIndex,
     return out_mid, np.minimum(out_lo, out_mid), np.maximum(out_hi, out_mid)
 
 
+def _overlay_native_hourly(ml_mid: np.ndarray, ml_lo: np.ndarray, ml_hi: np.ndarray,
+                           ml_hourly: Optional[pd.DataFrame],
+                           fc_grid: pd.DatetimeIndex, obs_now: float):
+    """Replace daily-interpolated ML values on hours covered by native Clock 3 hourly output."""
+    if ml_hourly is None or ml_hourly.empty or 'time_utc' not in ml_hourly.columns:
+        return ml_mid, ml_lo, ml_hi
+    hdf = ml_hourly.copy()
+    hdf['time_utc'] = pd.to_datetime(hdf['time_utc'], utc=True, errors='coerce')
+    hdf = hdf.dropna(subset=['time_utc', 'flow_cfs']).sort_values('time_utc').set_index('time_utc')
+    if hdf.empty:
+        return ml_mid, ml_lo, ml_hi
+    s_mid = hdf['flow_cfs'].groupby(level=0).mean().reindex(fc_grid)
+    ok = s_mid.notna().to_numpy()
+    if not ok.any():
+        return ml_mid, ml_lo, ml_hi
+    out_mid = np.where(ok, np.maximum(s_mid.to_numpy(dtype=float), 0.0), ml_mid)
+    out_mid[0] = obs_now
+    if 'q05_cfs' in hdf.columns and 'q95_cfs' in hdf.columns:
+        s_lo = hdf['q05_cfs'].groupby(level=0).mean().reindex(fc_grid).to_numpy(dtype=float)
+        s_hi = hdf['q95_cfs'].groupby(level=0).mean().reindex(fc_grid).to_numpy(dtype=float)
+        ok_q = ok & np.isfinite(s_lo) & np.isfinite(s_hi)
+        out_lo = np.where(ok_q, np.maximum(s_lo, 0.0), ml_lo)
+        out_hi = np.where(ok_q, np.maximum(s_hi, out_mid), ml_hi)
+    else:
+        ratio_lo = np.where(ml_mid > 1e-6, ml_lo / np.maximum(ml_mid, 1e-6), 0.85)
+        ratio_hi = np.where(ml_mid > 1e-6, ml_hi / np.maximum(ml_mid, 1e-6), 1.15)
+        out_lo = np.where(ok, out_mid * np.clip(ratio_lo, 0.0, 1.0), ml_lo)
+        out_hi = np.where(ok, out_mid * np.maximum(ratio_hi, 1.0), ml_hi)
+    return out_mid, np.minimum(out_lo, out_mid), np.maximum(out_hi, out_mid)
+
+
 def blend_forecasts(grid: pd.DatetimeIndex,
                     inow: int,
                     routing_ef: routing.EnsembleForecast,
@@ -86,17 +117,23 @@ def blend_forecasts(grid: pd.DatetimeIndex,
                     has_rfc: bool = False,
                     tau_hours: Optional[float] = None,
                     has_routing_band: bool = True,
+                    ml_hourly: Optional[pd.DataFrame] = None,
                     meta_stacker=None,
                     gbdt_hourly: Optional[np.ndarray] = None,
                     prior_hourly: Optional[np.ndarray] = None,
-                    dor: float = 0.0) -> Optional[dict]:
+                    dor: float = 0.0,
+                    meta_flow_scaler: Optional[dict] = None,
+                    meta_area_km2: Optional[float] = None,
+                    meta_flow_units: str = 'cfs') -> Optional[dict]:
     """
-    Blend hourly `routing_ef` and daily `ml_daily` on `grid[inow:]`.
+    Blend hourly `routing_ef` and daily/hourly ML (`ml_daily`, optional
+    Triple-Clock `ml_hourly`) on `grid[inow:]`.
 
-    When `meta_stacker` (a trained Phase D `MetaStackerNet`) is supplied, uses
-    learned regime- and lead-aware convex weights + split-conformal bands over
-    all available Level-1 specialists `[neural, routing, gbdt, prior]`.
-    Otherwise uses the classic exponential e-folding blend `w(h) = exp(-h/tau)`.
+    When `meta_stacker` (a trained Phase D `MetaStackerNet` or ONNX runner) is
+    supplied, uses learned regime- and lead-aware convex weights +
+    split-conformal bands over all available Level-1 specialists
+    `[neural, routing, gbdt, prior]`. Otherwise uses the classic exponential
+    e-folding blend `w(h) = exp(-h/tau)`.
 
     Returns None when `ml_daily` is empty; otherwise returns:
       {
@@ -105,6 +142,7 @@ def blend_forecasts(grid: pd.DatetimeIndex,
         'high':    ndarray[len(grid)],
         'tau_hours': float,
         'weights': ndarray[len(grid) - inow],   # routing weight per forecast hour
+        'fusion_method': 'meta_stacker' | 'exponential',
         'daily':   DataFrame[min_cfs, mean_cfs, max_cfs, band_low_cfs, band_high_cfs],
         'peak':    {'time_utc', 'time_local', 'cfs', 'ahead', 'end_cfs',
                     'band_low_cfs', 'band_high_cfs'},
@@ -118,7 +156,7 @@ def blend_forecasts(grid: pd.DatetimeIndex,
     ml_interp = _ml_hourly_on_grid(ml_daily, grid, inow, obs_now, tz)
     if ml_interp is None:
         return None
-    ml_mid, ml_lo, ml_hi = ml_interp
+    ml_mid, ml_lo, ml_hi = _overlay_native_hourly(*ml_interp, ml_hourly, grid[inow:], obs_now)
 
     tau = float(tau_hours) if tau_hours is not None else choose_tau_hours(mode, min_lag_hours, has_rfc)
     tau = max(tau, 1.0)
@@ -134,23 +172,49 @@ def blend_forecasts(grid: pd.DatetimeIndex,
 
     if meta_stacker is not None:
         import meta_stacker as ms_mod
+
+        def _to_meta(q_cfs: np.ndarray) -> np.ndarray:
+            arr = np.maximum(np.asarray(q_cfs, dtype=float), 0.0)
+            if meta_flow_scaler is not None:
+                if meta_flow_units == 'mm_day' and meta_area_km2 and float(meta_area_km2) > 0.0:
+                    import normalize_data
+                    arr = normalize_data.cfs_to_specific(arr, float(meta_area_km2))
+                x = np.log1p(arr) if meta_flow_scaler.get('transform', 'log1p') == 'log1p' else arr
+                mu = float(meta_flow_scaler.get('mean', 0.0))
+                sd = max(float(meta_flow_scaler.get('scale', 1.0)), 1e-8)
+                return ((x - mu) / sd).astype('float32')
+            return np.log1p(arr).astype('float32')
+
+        def _from_meta(z: np.ndarray) -> np.ndarray:
+            arr = np.asarray(z, dtype=float)
+            if meta_flow_scaler is not None:
+                mu = float(meta_flow_scaler.get('mean', 0.0))
+                sd = float(meta_flow_scaler.get('scale', 1.0))
+                x = arr * sd + mu
+                val = np.expm1(x) if meta_flow_scaler.get('transform', 'log1p') == 'log1p' else x
+                if meta_flow_units == 'mm_day' and meta_area_km2 and float(meta_area_km2) > 0.0:
+                    import normalize_data
+                    val = normalize_data.specific_to_cfs(val, float(meta_area_km2))
+                return np.maximum(val, 0.0)
+            return np.maximum(np.expm1(arr), 0.0)
+
         l1_p = np.zeros((1, n_fc, 4), dtype='float32')
         l1_m = np.zeros((1, n_fc, 4), dtype='float32')
-        l1_p[0, :, 0] = lm.astype('float32')
+        l1_p[0, :, 0] = _to_meta(ml_mid)
         l1_m[0, :, 0] = 1.0
-        l1_p[0, :, 1] = lr.astype('float32')
+        l1_p[0, :, 1] = _to_meta(r_mid)
         l1_m[0, :, 1] = 1.0 if mode != 'recession' else 0.0
         if gbdt_hourly is not None and len(gbdt_hourly) >= n_fc:
             g_arr = np.asarray(gbdt_hourly[:n_fc], dtype=float)
             ok_g = np.isfinite(g_arr) & (g_arr >= 0.0)
-            l1_p[0, ok_g, 2] = np.log1p(g_arr[ok_g]).astype('float32')
+            l1_p[0, ok_g, 2] = _to_meta(g_arr[ok_g])
             l1_m[0, ok_g, 2] = 1.0
         if prior_hourly is not None and len(prior_hourly) >= n_fc:
             p_arr = np.asarray(prior_hourly[:n_fc], dtype=float)
             ok_p = np.isfinite(p_arr) & (p_arr >= 0.0)
-            l1_p[0, ok_p, 3] = np.log1p(p_arr[ok_p]).astype('float32')
+            l1_p[0, ok_p, 3] = _to_meta(p_arr[ok_p])
             l1_m[0, ok_p, 3] = 1.0
-        ml_w = np.maximum(np.log1p(np.maximum(ml_hi, 0.0)) - np.log1p(np.maximum(ml_lo, 0.0)), 0.0).astype('float32')
+        ml_w = np.maximum(_to_meta(ml_hi) - _to_meta(ml_lo), 0.0).astype('float32')
         ctx = ms_mod.build_meta_context(
             l1_p, l1_m,
             neural_width=ml_w[None, :],
@@ -161,9 +225,9 @@ def blend_forecasts(grid: pd.DatetimeIndex,
         lf = ms_out['fused_pred'][0].astype(float)
         lq = ms_out['fused_quantiles'][0].astype(float)
         w = ms_out['fused_weights'][0, :, 1].astype(float)
-        fc_central = np.maximum(np.expm1(lf), 0.0)
-        fc_low = np.maximum(np.expm1(lq[:, 0]), 0.0)
-        fc_high = np.maximum(np.expm1(lq[:, 2]), fc_central)
+        fc_central = _from_meta(lf)
+        fc_low = np.minimum(_from_meta(lq[:, 0]), fc_central)
+        fc_high = np.maximum(_from_meta(lq[:, 2]), fc_central)
     else:
         w = np.exp(-lead_h / tau)
         lf = w * lr + (1.0 - w) * lm
@@ -205,6 +269,7 @@ def blend_forecasts(grid: pd.DatetimeIndex,
         'high': high,
         'tau_hours': round(tau, 1),
         'weights': w,
+        'fusion_method': 'meta_stacker' if meta_stacker is not None else 'exponential',
         'daily': daily,
         'peak': peak,
     }

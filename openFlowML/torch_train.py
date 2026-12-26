@@ -631,6 +631,124 @@ def _prepare_training_windows(
     }
 
 
+def _station_display_names() -> Dict[str, str]:
+    try:
+        from data import get_upstream
+        reg = get_upstream.load_registry() or {}
+        return {sid: str(meta.get('name') or sid) for sid, meta in reg.items() if isinstance(meta, dict)}
+    except Exception:
+        return {}
+
+
+def _core_site_ids() -> set:
+    try:
+        from data import build_station_attributes as bsa
+        core_path = os.path.join(openflow_config.REPO_ROOT, '.github', 'site_ids.txt')
+        if os.path.exists(core_path):
+            return set(bsa._read_site_list(core_path))
+    except Exception:
+        pass
+    return set()
+
+
+def _write_post_training_charts(
+    te_samples: list,
+    point: np.ndarray,
+    band: Optional[np.ndarray],
+    scalers: dict,
+    base_path: str,
+    *,
+    quantiles: Optional[Sequence[float]] = None,
+    station_areas_km2: Optional[dict] = None,
+    encoder_features: Optional[Sequence[str]] = None,
+    model_version: Optional[str] = None,
+    max_charts: Optional[int] = None,
+) -> List[str]:
+    """
+    Generate per-station peak-window hindcast PNGs in `<base_path>/charts/`
+    using `hindcast.write_hindcast_charts`. Enabled by default
+    (`OPENFLOW_HINDCAST_CHARTS=1`); prioritizes core stations first when
+    capped (`OPENFLOW_HINDCAST_MAX_CHARTS`, default 40, 0 = all).
+    """
+    if not te_samples or not _env_bool('OPENFLOW_HINDCAST_CHARTS', True):
+        return []
+    try:
+        import hindcast
+        peaks = hindcast.pick_peak_windows(te_samples)
+        if not peaks:
+            return []
+        cap = _env_int('OPENFLOW_HINDCAST_MAX_CHARTS', 40) if max_charts is None else int(max_charts)
+        sites = sorted(peaks.keys())
+        if cap > 0 and len(sites) > cap:
+            core = _core_site_ids()
+            prioritized = [s for s in sites if s in core] + [s for s in sites if s not in core]
+            keep_sites = set(prioritized[:cap])
+            sel_idx = [peaks[s] for s in sorted(keep_sites)]
+        else:
+            sel_idx = [peaks[s] for s in sites]
+        sub_samples = [te_samples[i] for i in sel_idx]
+        sub_point = np.asarray(point)[sel_idx]
+        sub_band = None if band is None else np.asarray(band)[sel_idx]
+        charts_dir = os.path.join(base_path, 'charts')
+        ver = model_version or os.getenv('OPENFLOW_MODEL_VERSION') or None
+        paths = hindcast.write_hindcast_charts(
+            sub_samples,
+            sub_point,
+            scalers,
+            charts_dir,
+            names=_station_display_names(),
+            model_version=ver,
+            band=sub_band,
+            quantiles=quantiles,
+            station_areas_km2=station_areas_km2,
+            encoder_features=encoder_features,
+        )
+        logger.info("Wrote %d post-training hindcast chart(s) -> %s", len(paths), charts_dir)
+        return paths
+    except Exception as e:
+        logger.warning("Post-training hindcast charts skipped: %s", e)
+        return []
+
+
+def _score_live_forcing_if_enabled(
+    eval_net: torch.nn.Module,
+    te_samples: list,
+    scalers: dict,
+    device: str,
+    *,
+    encoder_features: Sequence[str],
+    decoder_features: Sequence[str],
+    station_areas_km2: Optional[dict] = None,
+) -> Optional[dict]:
+    """Run optional `live_forcing.score()` on held-out windows when `OPENFLOW_LIVE_FORCING=1`."""
+    if not te_samples or not _env_bool('OPENFLOW_LIVE_FORCING', False):
+        return None
+    try:
+        import live_forcing
+
+        class _PredictAdapter:
+            def predict(self, x, verbose=0, batch_size=512):
+                return torch_model.predict_numpy(eval_net, x, batch_size=int(batch_size), device=device)
+
+        first = min(s.anchor_date for s in te_samples) + pd.Timedelta(days=ENCODER_DAYS)
+        last = max(s.anchor_date for s in te_samples) + pd.Timedelta(days=ENCODER_DAYS + 7)
+        cache_dir = os.getenv('OPENFLOW_LIVE_FORCING_CACHE', '').strip() or None
+        sites = sorted({s.site_id for s in te_samples})
+        table = live_forcing.fetch_table(sites, first, last, cache=cache_dir)
+        return live_forcing.score(
+            _PredictAdapter(),
+            te_samples,
+            scalers,
+            table,
+            encoder_features=encoder_features,
+            decoder_features=decoder_features,
+            station_areas_km2=station_areas_km2,
+        )
+    except Exception as e:
+        logger.warning("Live-forcing scoring skipped: %s", e)
+        return None
+
+
 def _write_common_artifacts(
     base_path: str,
     training_config: dict,
@@ -782,17 +900,32 @@ def train_pipeline(
         torch_model.calibrate_band(eval_net, va_ds, va_y, quantiles, device=cinfo['device'])
 
     quality_report = None
+    chart_paths: List[str] = []
     if len(te_ds) > 0:
         pred = torch_model.predict_numpy(eval_net, te_ds, batch_size=max(bs, 256), device=cinfo['device'])
         point = pred[torch_model.POINT_OUTPUT] if isinstance(pred, dict) else pred
         band = pred.get(torch_model.QUANTILE_OUTPUT) if isinstance(pred, dict) else None
+        te_samples = te_ds.to_samples()
         fc = evaluate.forecasts(
-            te_ds.to_samples(), point, scalers, band=band, quantiles=quantiles,
+            te_samples, point, scalers, band=band, quantiles=quantiles,
             station_areas_km2=station_areas_km2,
             encoder_features=enc_feats, decoder_features=dec_feats,
         )
         quality_report = evaluate.build_report(fc)
-        del pred, point, band, fc
+        lf_res = _score_live_forcing_if_enabled(
+            eval_net, te_samples, scalers, cinfo['device'],
+            encoder_features=enc_feats, decoder_features=dec_feats,
+            station_areas_km2=station_areas_km2,
+        )
+        if lf_res is not None:
+            quality_report['live_forcing'] = lf_res
+        chart_paths = _write_post_training_charts(
+            te_samples, point, band, scalers, base_path,
+            quantiles=quantiles,
+            station_areas_km2=station_areas_km2,
+            encoder_features=enc_feats,
+        )
+        del pred, point, band, fc, te_samples
     os.makedirs(base_path, exist_ok=True)
     # Early checkpoint before final refit & Student distillation so completed work is never lost
     torch_model.save_checkpoint(eval_net, os.path.join(base_path, 'lstm_model.pt'), extra_meta={'compute': cinfo, 'stage': 'pre_refit'})
@@ -901,6 +1034,14 @@ def train_pipeline(
                     'gate': s_rep.get('gate'),
                     'note': 'Held-out evaluation of zero-auth distilled OpenFlowStudent (trained on final_refit)' if final_refit else 'Strict held-out evaluation of zero-auth distilled OpenFlowStudent',
                 }
+            if not final_refit:
+                chart_paths = _write_post_training_charts(
+                    te_ds.to_samples(), s_pt, s_band, scalers, base_path,
+                    quantiles=quantiles,
+                    station_areas_km2=station_areas_km2,
+                    encoder_features=enc_feats,
+                    model_version=(os.getenv('OPENFLOW_MODEL_VERSION') or 'OpenFlowStudent'),
+                )
             del s_pred, s_pt, s_band, s_fc, s_rep
         logger.info("Asymmetric SMAP Student distilled -> %s (stats=%s)", student_path, kd_stats)
     del te_ds
@@ -970,6 +1111,7 @@ def train_pipeline(
         'kd_stats': kd_stats,
         'training_config': training_config,
         'quality_report': quality_report,
+        'hindcast_charts': chart_paths,
         'compute': cinfo,
         'exported': exported,
     }
@@ -1254,13 +1396,15 @@ def train_triple_clock_pipeline(
 
     # Evaluate distilled Student on chronological held-out test split
     quality_report = None
+    chart_paths: List[str] = []
     if len(te_ds) > 0:
         te_in, _ = _build_triple_clock_split_dicts(
             te_ds, hourly_by_site, encoder_hours=enc_h, decoder_hours=dec_h, tail_days=tail_d)
         te_student_in = distill.slice_encoder_inputs(te_in, s_enc_idx)
         te_out = _predict_triple_clock_numpy(student, te_student_in, batch_size=max(bs, 128), device=cinfo['device'])
+        te_samples = te_ds.to_samples()
         fc = evaluate.forecasts(
-            te_ds.to_samples(),
+            te_samples,
             te_out['daily_flow'],
             scalers,
             band=te_out.get('daily_quantiles'),
@@ -1270,10 +1414,22 @@ def train_triple_clock_pipeline(
             decoder_features=dec_feats,
         )
         quality_report = evaluate.build_report(fc)
+        chart_paths = _write_post_training_charts(
+            te_samples,
+            te_out['daily_flow'],
+            te_out.get('daily_quantiles'),
+            scalers,
+            base_path,
+            quantiles=quantiles,
+            station_areas_km2=station_areas_km2,
+            encoder_features=enc_feats,
+            model_version=(os.getenv('OPENFLOW_MODEL_VERSION') or 'OpenFlowStudent-TripleClock'),
+        )
 
     training_config = {
         'backend': 'torch',
         'architecture': 'triple_clock_mts_lstm',
+        'meta_space': 'scaled_log1p',
         'torch_version': torch.__version__,
         'feature_set': feature_set,
         'encoder_days': ENCODER_DAYS,
@@ -1345,6 +1501,7 @@ def train_triple_clock_pipeline(
         'gbdt_path': gbdt_path,
         'training_config': training_config,
         'quality_report': quality_report,
+        'hindcast_charts': chart_paths,
         'kd_stats': kd_stats,
         'meta_stats': meta_stats,
         'compute': cinfo,

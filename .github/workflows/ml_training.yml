@@ -353,6 +353,14 @@ jobs:
           ./quality_report.md
         if-no-files-found: warn
 
+    - name: Upload hindcast charts
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: openflow_hindcast_charts
+        path: ./charts/*.png
+        if-no-files-found: warn
+
     - name: Fail the run when the quality gate failed
       if: steps.quality.outcome == 'failure'
       run: |

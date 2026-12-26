@@ -246,16 +246,101 @@ def fit_meta_stacker(
     return net, {'cal_mae': mae, 'cal_coverage': cov}
 
 
+def _predict_meta_onnx(
+    runner,
+    preds: np.ndarray,
+    mask: np.ndarray,
+    ctx: np.ndarray,
+) -> Dict[str, np.ndarray]:
+    """
+    Run ONNX Runtime inference on an exported `OpenFlowMeta.onnx` runner.
+
+    Handles both exact `T == T_onnx` (single call) and arbitrary horizons (e.g.
+    `T = 168` hourly steps evaluated against a `T_onnx = 14` daily-calibrated
+    ONNX graph) by grouping steps into their matching lead bins, running one
+    vectorized ONNX batch call, and scattering results back to every step.
+    """
+    n, t_in, n_spec = preds.shape
+    ctx_dim = ctx.shape[-1]
+    t_onnx = None
+    sess = getattr(runner, 'session', None)
+    if sess is not None:
+        shape0 = sess.get_inputs()[0].shape
+        if len(shape0) >= 2 and isinstance(shape0[1], int) and shape0[1] > 0:
+            t_onnx = int(shape0[1])
+
+    if t_onnx is None or t_in == t_onnx:
+        out = runner.predict({'l1_preds': preds, 'l1_mask': mask, 'context': ctx})
+        return {
+            'fused_pred': np.asarray(out['fused_pred'], dtype='float32'),
+            'fused_weights': np.asarray(out['fused_weights'], dtype='float32'),
+            'fused_quantiles': np.asarray(out['fused_quantiles'], dtype='float32'),
+        }
+
+    # Map each step h in 0..t_in-1 to its matching lead-day slot in 0..t_onnx-1.
+    if t_in > t_onnx:
+        step_size = 24 if t_in >= 24 else max(t_in // t_onnx, 1)
+        bins = [min(h // step_size, t_onnx - 1) for h in range(t_in)]
+    else:
+        bins = [min(int(round(h * (t_onnx - 1) / max(t_in - 1, 1))), t_onnx - 1) for h in range(t_in)]
+
+    by_bin = [[] for _ in range(t_onnx)]
+    for h, b in enumerate(bins):
+        by_bin[b].append(h)
+    max_per_bin = max(len(v) for v in by_bin)
+
+    pack_p = np.zeros((n * max_per_bin, t_onnx, n_spec), dtype='float32')
+    pack_m = np.ones((n * max_per_bin, t_onnx, n_spec), dtype='float32')
+    pack_c = np.zeros((n * max_per_bin, t_onnx, ctx_dim), dtype='float32')
+
+    for b in range(t_onnx):
+        idxs = by_bin[b]
+        if not idxs:
+            # Unused lead bin: copy last valid hour so ONNX stays finite
+            fallback_h = t_in - 1
+            for m_i in range(max_per_bin):
+                pack_p[m_i * n:(m_i + 1) * n, b, :] = preds[:, fallback_h, :]
+                pack_m[m_i * n:(m_i + 1) * n, b, :] = mask[:, fallback_h, :]
+                pack_c[m_i * n:(m_i + 1) * n, b, :] = ctx[:, fallback_h, :]
+            continue
+        for m_i in range(max_per_bin):
+            h = idxs[m_i] if m_i < len(idxs) else idxs[-1]
+            pack_p[m_i * n:(m_i + 1) * n, b, :] = preds[:, h, :]
+            pack_m[m_i * n:(m_i + 1) * n, b, :] = mask[:, h, :]
+            pack_c[m_i * n:(m_i + 1) * n, b, :] = ctx[:, h, :]
+
+    out = runner.predict({'l1_preds': pack_p, 'l1_mask': pack_m, 'context': pack_c})
+    op = np.asarray(out['fused_pred'], dtype='float32')
+    ow = np.asarray(out['fused_weights'], dtype='float32')
+    oq = np.asarray(out['fused_quantiles'], dtype='float32')
+
+    fused_pred = np.empty((n, t_in), dtype='float32')
+    fused_weights = np.empty((n, t_in, n_spec), dtype='float32')
+    fused_quantiles = np.empty((n, t_in, oq.shape[-1]), dtype='float32')
+    for b, idxs in enumerate(by_bin):
+        for m_i, h in enumerate(idxs):
+            fused_pred[:, h] = op[m_i * n:(m_i + 1) * n, b]
+            fused_weights[:, h, :] = ow[m_i * n:(m_i + 1) * n, b, :]
+            fused_quantiles[:, h, :] = oq[m_i * n:(m_i + 1) * n, b, :]
+    return {
+        'fused_pred': fused_pred,
+        'fused_weights': fused_weights,
+        'fused_quantiles': fused_quantiles,
+    }
+
+
 def predict_meta_stacker(
-    net: MetaStackerNet,
+    net,
     l1_preds: np.ndarray,
     l1_mask: np.ndarray,
     context: Optional[np.ndarray] = None,
 ) -> Dict[str, np.ndarray]:
-    """Run CPU inference on `MetaStackerNet`, returning numpy arrays."""
+    """Run CPU inference on a PyTorch `MetaStackerNet` or ONNX `OpenFlowMeta` runner."""
     preds = np.asarray(l1_preds, dtype='float32')
     mask = (np.asarray(l1_mask, dtype='float32') > 0.5).astype('float32')
     ctx = build_meta_context(preds, mask) if context is None else np.asarray(context, dtype='float32')
+    if hasattr(net, 'predict') and not isinstance(net, nn.Module):
+        return _predict_meta_onnx(net, preds, mask, ctx)
     net.eval()
     with torch.no_grad():
         fused, weights, quantiles = net(

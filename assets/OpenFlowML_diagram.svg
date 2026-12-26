@@ -1,230 +1,284 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 882" width="1440" height="882" role="img" aria-label="OpenFlow Hydrologic Forecasting and MLOps Architecture">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 650" width="1280" height="650" role="img" aria-label="OpenFlow Hydrologic Forecasting Architecture">
   <defs>
-    <filter id="shadow" x="-4%" y="-6%" width="108%" height="116%">
-      <feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#0f172a" flood-opacity="0.06"/>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0a1120"/>
+      <stop offset="55%" stop-color="#0f172a"/>
+      <stop offset="100%" stop-color="#0c1a2e"/>
+    </linearGradient>
+    <linearGradient id="accent-bar" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="35%" stop-color="#818cf8"/>
+      <stop offset="70%" stop-color="#f59e0b"/>
+      <stop offset="100%" stop-color="#34d399"/>
+    </linearGradient>
+    <linearGradient id="card-grad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#17233a"/>
+      <stop offset="100%" stop-color="#111b2e"/>
+    </linearGradient>
+    <linearGradient id="ml-grad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#1e2952"/>
+      <stop offset="100%" stop-color="#151d3b"/>
+    </linearGradient>
+    <linearGradient id="fuse-grad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#2a2217"/>
+      <stop offset="100%" stop-color="#1c1917"/>
+    </linearGradient>
+    <linearGradient id="out-grad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#112a29"/>
+      <stop offset="100%" stop-color="#0f1f24"/>
+    </linearGradient>
+    <linearGradient id="band-fill" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="#38bdf8" stop-opacity="0.06"/>
+    </linearGradient>
+    <filter id="glow" x="-10%" y="-10%" width="120%" height="120%">
+      <feDropShadow dx="0" dy="6" stdDeviation="10" flood-color="#020617" flood-opacity="0.45"/>
     </filter>
-    <marker id="arrow-slate" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
-      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#475569" />
+    <marker id="arr-sky" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#38bdf8"/>
     </marker>
-    <marker id="arrow-teal" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
-      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#0d9488" />
+    <marker id="arr-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#fbbf24"/>
     </marker>
-    <marker id="arrow-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
-      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#2563eb" />
-    </marker>
-    <marker id="arrow-emerald" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
-      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#059669" />
-    </marker>
-    <marker id="arrow-amber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
-      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#d97706" />
-    </marker>
-    <marker id="arrow-violet" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
-      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#7c3aed" />
+    <marker id="arr-emerald" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#34d399"/>
     </marker>
   </defs>
-  <rect x="2" y="2" width="1436" height="878" rx="18" fill="#f8fafc" stroke="#e2e8f0" stroke-width="2" />
-  <text x="30" y="38" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="22" font-weight="800" fill="#0f172a" text-anchor="start">OpenFlow — Hydrologic Forecasting &amp; MLOps Architecture</text>
-  <text x="30" y="60" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="500" fill="#475569" text-anchor="start">8 Core Mountain West Gauges (80 Regional Opt-In)  •  25-Year History  •  14-Day Probabilistic Seq2Seq LSTM + Hourly Kinematic Routing</text>
-  <rect x="1204" y="18" width="208" height="22" rx="11.0" fill="#f5f3ff" stroke="#c4b5fd" stroke-width="1" />
-  <text x="1308.0" y="32.78" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600" fill="#6d28d9" text-anchor="middle">Daily Forecast &amp; Mobile Delivery</text>
-  <rect x="1053" y="18" width="143" height="22" rx="11.0" fill="#ecfdf5" stroke="#6ee7b7" stroke-width="1" />
-  <text x="1124.5" y="32.78" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600" fill="#047857" text-anchor="middle">Quality-Gated Release</text>
-  <rect x="893" y="18" width="149" height="22" rx="11.0" fill="#eff6ff" stroke="#93c5fd" stroke-width="1" />
-  <text x="967.5" y="32.78" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600" fill="#1d4ed8" text-anchor="middle">Weekly Sync &amp; Training</text>
-  <line x1="28" y1="74" x2="1412" y2="74" stroke="#e2e8f0" stroke-width="1.5" />
-  <rect x="28" y="88" width="424" height="356" rx="14" fill="#f0fdfa" stroke="#99f6e4" stroke-width="1.5" />
-  <text x="44" y="113" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" font-weight="800" fill="#0f766e" text-anchor="start">1. DATA &amp; FEATURE STORE</text>
-  <rect x="277" y="98" width="163" height="21" rx="10.5" fill="#ccfbf1" stroke="#5eead4" stroke-width="1" />
-  <text x="358.5" y="112.1" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10" font-weight="600" fill="#115e59" text-anchor="middle">Sync Cache • Sun 22:00 UTC</text>
-  <rect x="44" y="130" width="392" height="50" rx="10" fill="#ffffff" stroke="#99f6e4" stroke-width="1.5" filter="url(#shadow)" />
-  <rect x="45" y="131" width="5" height="48" rx="2.5" fill="#0d9488" stroke="none" stroke-width="1" />
-  <text x="60" y="152" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#0f172a" text-anchor="start">Streamflow &amp; Upstream Gauges</text>
-  <rect x="333" y="137" width="93" height="19" rx="9.5" fill="#ccfbf1" stroke="none" stroke-width="1" />
-  <text x="379.5" y="149.92" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.5" font-weight="600" fill="#115e59" text-anchor="middle">8 core / 80 reg</text>
-  <text x="60" y="170" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#334155" text-anchor="start">USGS IV (min/max) &amp; DV  •  CO DWR (daily/hr)  •  NOAA NWPS</text>
-  <rect x="44" y="188" width="392" height="50" rx="10" fill="#ffffff" stroke="#99f6e4" stroke-width="1.5" filter="url(#shadow)" />
-  <rect x="45" y="189" width="5" height="48" rx="2.5" fill="#0d9488" stroke="none" stroke-width="1" />
-  <text x="60" y="210" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#0f172a" text-anchor="start">Weather, Basin Travel-Time Rain &amp; Energy</text>
-  <rect x="343" y="195" width="83" height="19" rx="9.5" fill="#ccfbf1" stroke="none" stroke-width="1" />
-  <text x="384.5" y="207.92" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.5" font-weight="600" fill="#115e59" text-anchor="middle">local/mid/far</text>
-  <text x="60" y="228" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#334155" text-anchor="start">4-km gridMET (T/pr, srad/PET/VPD)  •  Stage IV  •  NWS QPF</text>
-  <rect x="44" y="246" width="392" height="50" rx="10" fill="#ffffff" stroke="#99f6e4" stroke-width="1.5" filter="url(#shadow)" />
-  <rect x="45" y="247" width="5" height="48" rx="2.5" fill="#0d9488" stroke="none" stroke-width="1" />
-  <text x="60" y="268" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#0f172a" text-anchor="start">Soil Moisture, Snow, Priors &amp; Attributes</text>
-  <rect x="359" y="253" width="67" height="19" rx="9.5" fill="#ccfbf1" stroke="none" stroke-width="1" />
-  <text x="392.5" y="265.92" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.5" font-weight="600" fill="#115e59" text-anchor="middle">zero-auth*</text>
-  <text x="60" y="286" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.2" font-weight="400" fill="#334155" text-anchor="start">ERA5-Land SM &amp; 1h/3h Rain • Elev SWE &amp; SNOTEL • NWM v3 • StreamCat</text>
-  <rect x="44" y="304" width="392" height="50" rx="10" fill="#ffffff" stroke="#99f6e4" stroke-width="1.5" filter="url(#shadow)" />
-  <rect x="45" y="305" width="5" height="48" rx="2.5" fill="#0d9488" stroke="none" stroke-width="1" />
-  <text x="60" y="326" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#0f172a" text-anchor="start">Archived Real Weather Forecasts</text>
-  <rect x="343" y="311" width="83" height="19" rx="9.5" fill="#ccfbf1" stroke="none" stroke-width="1" />
-  <text x="384.5" y="323.92" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.5" font-weight="600" fill="#115e59" text-anchor="middle">decoder train</text>
-  <text x="60" y="344" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#334155" text-anchor="start">Open-Meteo Previous Runs (2024+)  •  NOAA GEFS v12 (2000–2019)</text>
-  <rect x="44" y="366" width="392" height="64" rx="10" fill="#ffffff" stroke="#0d9488" stroke-width="1.5" filter="url(#shadow)" />
-  <rect x="45" y="367" width="5" height="62" rx="2.5" fill="#0f766e" stroke="none" stroke-width="1" />
-  <text x="60" y="388" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#0f172a" text-anchor="start">Incremental Feature Store</text>
-  <rect x="375" y="373" width="51" height="19" rx="9.5" fill="#0d9488" stroke="none" stroke-width="1" />
-  <text x="400.5" y="385.92" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.5" font-weight="600" fill="#ffffff" text-anchor="middle">Parquet</text>
-  <text x="60" y="406" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.2" font-weight="600" fill="#0f766e" text-anchor="start">combine_data.py + feature_store.py → dataset-cache</text>
-  <text x="60" y="422" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#334155" text-anchor="start">25-yr Parquet cache  •  14-d trailing refresh  •  auto invalidation</text>
-  <rect x="482" y="88" width="504" height="356" rx="14" fill="#eff6ff" stroke="#bfdbfe" stroke-width="1.5" />
-  <text x="498" y="113" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" font-weight="800" fill="#1d4ed8" text-anchor="start">2. WEEKLY ML TRAINING &amp; VERIFICATION</text>
-  <rect x="766" y="98" width="208" height="21" rx="10.5" fill="#dbeafe" stroke="#93c5fd" stroke-width="1" />
-  <text x="870.0" y="112.1" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10" font-weight="600" fill="#1e40af" text-anchor="middle">Weekly ML Training • Mon 00:00 UTC</text>
-  <rect x="498" y="130" width="472" height="72" rx="10" fill="#ffffff" stroke="#93c5fd" stroke-width="1.5" filter="url(#shadow)" />
-  <rect x="499" y="131" width="5" height="70" rx="2.5" fill="#2563eb" stroke="none" stroke-width="1" />
-  <text x="514" y="152" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#0f172a" text-anchor="start">Leak-Free Scaling &amp; No-Leakage Windowing</text>
-  <rect x="883" y="137" width="77" height="19" rx="9.5" fill="#dbeafe" stroke="none" stroke-width="1" />
-  <text x="921.5" y="149.92" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.5" font-weight="600" fill="#1e40af" text-anchor="middle">windowing.py</text>
-  <text x="514" y="170" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#334155" text-anchor="start">Train-only log1p + z-score (scalers.json; opt-in mm/day specific discharge)</text>
-  <text x="514" y="187" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.0" font-weight="600" fill="#1e40af" text-anchor="start">Encoder: 60 d × 42 feats  |  Decoder: 14 d × 32 forecast feats (no flow)</text>
-  <rect x="498" y="218" width="472" height="118" rx="10" fill="#ffffff" stroke="#2563eb" stroke-width="1.5" filter="url(#shadow)" />
-  <rect x="499" y="219" width="5" height="116" rx="2.5" fill="#1d4ed8" stroke="none" stroke-width="1" />
-  <text x="514" y="240" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#0f172a" text-anchor="start">3-Member Residual Seq2Seq LSTM Ensemble</text>
-  <rect x="845" y="225" width="115" height="19" rx="9.5" fill="#2563eb" stroke="none" stroke-width="1" />
-  <text x="902.5" y="237.92" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.5" font-weight="600" fill="#ffffff" text-anchor="middle">model.py / train.py</text>
-  <text x="514" y="258" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#334155" text-anchor="start">Encoder LSTM (64u) → [h, c] → Decoder LSTM (64u)  +  StationDropout</text>
-  <text x="514" y="275" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#334155" text-anchor="start">Linear skip + per-river StationUpstreamGain (mass_balance_hold) + opt. Static MLP</text>
-  <text x="514" y="292" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.9" font-weight="600" fill="#1e3a8a" text-anchor="start">Out 1: persistence_plus_delta [1,14,2] — daily Min/Max (Huber δ=0.05)</text>
-  <text x="514" y="307" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.9" font-weight="600" fill="#1e3a8a" text-anchor="start">Out 2: flow_quantiles [1,14,2,5] — 5–95% QuantileBand (conformal+rise)</text>
-  <rect x="498" y="352" width="472" height="78" rx="10" fill="#ffffff" stroke="#93c5fd" stroke-width="1.5" filter="url(#shadow)" />
-  <rect x="499" y="353" width="5" height="76" rx="2.5" fill="#2563eb" stroke="none" stroke-width="1" />
-  <text x="514" y="374" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#0f172a" text-anchor="start">Quality Gate, Cross-Validation &amp; Final Refit</text>
-  <rect x="888" y="359" width="72" height="19" rx="9.5" fill="#dbeafe" stroke="none" stroke-width="1" />
-  <text x="924.0" y="371.92" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.5" font-weight="600" fill="#1e40af" text-anchor="middle">evaluate.py</text>
-  <text x="514" y="392" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#334155" text-anchor="start">Gate: day-1 ≤ 1.1× persistence • beats persistence d3+ • peak ≥ 0.80 • 90% cov ≥ 75%</text>
-  <text x="514" y="409" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#334155" text-anchor="start">Leave-water-years-out &amp; leave-basin-out CV (crossval.py) • live_forcing.py</text>
-  <text x="514" y="426" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="600" fill="#1d4ed8" text-anchor="start">Passing recipe refits 3 seeds on all 25 years (final_refit = true)</text>
-  <path d="M 734 202 L 734 216" fill="none" stroke="#2563eb" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-blue)" />
-  <path d="M 734 336 L 734 350" fill="none" stroke="#2563eb" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-blue)" />
-  <rect x="1016" y="88" width="396" height="356" rx="14" fill="#ecfdf5" stroke="#a7f3d0" stroke-width="1.5" />
-  <text x="1032" y="113" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" font-weight="800" fill="#047857" text-anchor="start">3. MOBILE EXPORT &amp; RELEASE</text>
-  <rect x="1231" y="98" width="169" height="21" rx="10.5" fill="#d1fae5" stroke="#6ee7b7" stroke-width="1" />
-  <text x="1315.5" y="112.1" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10" font-weight="600" fill="#065f46" text-anchor="middle">Release Model • Auto on dev</text>
-  <rect x="1032" y="130" width="364" height="88" rx="10" fill="#ffffff" stroke="#6ee7b7" stroke-width="1.5" filter="url(#shadow)" />
-  <rect x="1033" y="131" width="5" height="86" rx="2.5" fill="#059669" stroke="none" stroke-width="1" />
-  <text x="1048" y="152" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#0f172a" text-anchor="start">Mobile Export &amp; Numerical Parity</text>
-  <rect x="1287" y="137" width="99" height="19" rx="9.5" fill="#d1fae5" stroke="none" stroke-width="1" />
-  <text x="1336.5" y="149.92" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.5" font-weight="600" fill="#065f46" text-anchor="middle">export_mobile.py</text>
-  <text x="1048" y="170" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#334155" text-anchor="start">Canonical Keras ensemble: lstm_model.h5</text>
-  <text x="1048" y="187" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#334155" text-anchor="start">iOS 15+: CoreML .mlpackage.zip (unrolled LSTM graph)</text>
-  <text x="1048" y="204" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#334155" text-anchor="start">Android: TFLite fp32 + parity-gated int8 (builtins, no Flex)</text>
-  <rect x="1032" y="236" width="364" height="72" rx="10" fill="#ffffff" stroke="#6ee7b7" stroke-width="1.5" filter="url(#shadow)" />
-  <rect x="1033" y="237" width="5" height="70" rx="2.5" fill="#059669" stroke="none" stroke-width="1" />
-  <text x="1048" y="258" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#0f172a" text-anchor="start">Pre-Release Verification Gate</text>
-  <rect x="1287" y="243" width="99" height="19" rx="9.5" fill="#d1fae5" stroke="none" stroke-width="1" />
-  <text x="1336.5" y="255.92" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.5" font-weight="600" fill="#065f46" text-anchor="middle">release_check.py</text>
-  <text x="1048" y="276" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#334155" text-anchor="start">Verifies SHA-256 manifest.json, required inference files,</text>
-  <text x="1048" y="293" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#334155" text-anchor="start">mobile export parity (≤ 1e-3) &amp; passed quality_report.json</text>
-  <rect x="1032" y="326" width="364" height="104" rx="10" fill="#ffffff" stroke="#059669" stroke-width="1.5" filter="url(#shadow)" />
-  <rect x="1033" y="327" width="5" height="102" rx="2.5" fill="#047857" stroke="none" stroke-width="1" />
-  <text x="1048" y="348" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#0f172a" text-anchor="start">GitHub Release: model-YYYY.MM.DD</text>
-  <rect x="1341" y="333" width="45" height="19" rx="9.5" fill="#059669" stroke="none" stroke-width="1" />
-  <text x="1363.5" y="345.92" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.5" font-weight="600" fill="#ffffff" text-anchor="middle">Latest</text>
-  <text x="1048" y="366" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.8" font-weight="600" fill="#065f46" text-anchor="start">lstm_model.{mlpackage.zip, tflite, h5} + manifest.json</text>
-  <text x="1048" y="381" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#334155" text-anchor="start">scalers, training_config, station/basin indices, registries</text>
-  <text x="1048" y="398" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#334155" text-anchor="start">quality_report.md (latest model-225: 2.6% d1, 6.8% d7,</text>
-  <text x="1048" y="415" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#334155" text-anchor="start">0.84 rise peak ratio, 88–91% coverage across days 1–14)</text>
-  <path d="M 1214 218 L 1214 234" fill="none" stroke="#059669" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-emerald)" />
-  <path d="M 1214 308 L 1214 324" fill="none" stroke="#059669" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-emerald)" />
-  <path d="M 436 398 L 461 398 Q 467 398 467 392 L 467 172 Q 467 166 473 166 L 496 166" fill="none" stroke="#0d9488" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-teal)" />
-  <path d="M 970 391 L 995 391 Q 1001 391 1001 385 L 1001 180 Q 1001 174 1007 174 L 1030 174" fill="none" stroke="#2563eb" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-blue)" />
-  <rect x="28" y="474" width="958" height="374" rx="14" fill="#fffbeb" stroke="#fde68a" stroke-width="1.5" />
-  <text x="44" y="499" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" font-weight="800" fill="#b45309" text-anchor="start">4. DAILY FORECASTING, ROUTING &amp; FUSION</text>
-  <rect x="632" y="484" width="342" height="21" rx="10.5" fill="#fef3c7" stroke="#fcd34d" stroke-width="1" />
-  <text x="803.0" y="498.1" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10" font-weight="600" fill="#92400e" text-anchor="middle">Flow Forecast • Daily 13:17 UTC  |  Routing Crest Backtest</text>
-  <rect x="44" y="532" width="206" height="300" rx="10" fill="#ffffff" stroke="#fcd34d" stroke-width="1.5" filter="url(#shadow)" />
-  <rect x="45" y="533" width="5" height="298" rx="2.5" fill="#d97706" stroke="none" stroke-width="1" />
-  <text x="60" y="554" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#0f172a" text-anchor="start">Live Data Feeds</text>
-  <text x="60" y="572" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#92400e" text-anchor="start">NOAA NWPS API</text>
-  <text x="60" y="593" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#334155" text-anchor="start">30-d obs + RFC forecasts</text>
-  <text x="60" y="614" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#92400e" text-anchor="start">NWS Stage IV &amp; QPF</text>
-  <text x="60" y="635" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#334155" text-anchor="start">Gridpoints + 24h precip</text>
-  <text x="60" y="656" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#92400e" text-anchor="start">Open-Meteo Live</text>
-  <text x="60" y="677" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#334155" text-anchor="start">14-d weather, energy, ens</text>
-  <text x="60" y="698" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#92400e" text-anchor="start">USGS &amp; CO DWR</text>
-  <text x="60" y="719" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#334155" text-anchor="start">Real-time hourly &amp; daily</text>
-  <text x="60" y="740" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#92400e" text-anchor="start">NOAA NWM v3</text>
-  <text x="60" y="761" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#334155" text-anchor="start">10-d reach blend prior</text>
-  <text x="60" y="782" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#92400e" text-anchor="start">Basin &amp; Static JSONs</text>
-  <text x="60" y="803" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#334155" text-anchor="start">Zones, gauges, StreamCat</text>
-  <rect x="282" y="532" width="348" height="138" rx="10" fill="#ffffff" stroke="#93c5fd" stroke-width="1.5" filter="url(#shadow)" />
-  <rect x="283" y="533" width="5" height="136" rx="2.5" fill="#2563eb" stroke="none" stroke-width="1" />
-  <text x="298" y="554" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#0f172a" text-anchor="start">Daily ML Inference</text>
-  <rect x="559" y="539" width="61" height="19" rx="9.5" fill="#dbeafe" stroke="none" stroke-width="1" />
-  <text x="589.5" y="551.92" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.5" font-weight="600" fill="#1e40af" text-anchor="middle">days 2–14</text>
-  <text x="298" y="572" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="600" fill="#1d4ed8" text-anchor="start">Excels days 2–14  •  ml_inference.py</text>
-  <text x="298" y="589" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#334155" text-anchor="start">• Assembles 60-d encoder + 14-d decoder tensors</text>
-  <text x="298" y="606" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#334155" text-anchor="start">• Splices DWR/NWPS on training scale &amp; bridges lags</text>
-  <text x="298" y="623" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#334155" text-anchor="start">• Outputs daily Min/Max + 5–95% calibrated quantiles</text>
-  <text x="298" y="640" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="500" fill="#475569" text-anchor="start">Runs latest model-* release in Python CI / CLI</text>
-  <rect x="282" y="686" width="348" height="146" rx="10" fill="#ffffff" stroke="#f59e0b" stroke-width="1.5" filter="url(#shadow)" />
-  <rect x="283" y="687" width="5" height="144" rx="2.5" fill="#d97706" stroke="none" stroke-width="1" />
-  <text x="298" y="708" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#0f172a" text-anchor="start">Hourly Upstream Routing</text>
-  <rect x="553" y="693" width="67" height="19" rx="9.5" fill="#fef3c7" stroke="none" stroke-width="1" />
-  <text x="586.5" y="705.92" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.5" font-weight="600" fill="#92400e" text-anchor="middle">hours 0–36</text>
-  <text x="298" y="726" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="600" fill="#b45309" text-anchor="start">Excels hours 0–36  •  routing.py / flow_forecast.py</text>
-  <text x="298" y="743" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#334155" text-anchor="start">• 28-d rolling fit; Lobatos diversion-capacity anchor</text>
-  <text x="298" y="760" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#334155" text-anchor="start">• Cerro kinematic wave lag + Red R. / Pueblo tribs</text>
-  <text x="298" y="777" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#334155" text-anchor="start">• Ungauged basin rain + RFC upstream continuation</text>
-  <text x="298" y="794" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#334155" text-anchor="start">• Gated on 2015–present floods (Routing Crest Backtest)</text>
-  <rect x="662" y="532" width="308" height="138" rx="10" fill="#ffffff" stroke="#f59e0b" stroke-width="1.5" filter="url(#shadow)" />
-  <rect x="663" y="533" width="5" height="136" rx="2.5" fill="#d97706" stroke="none" stroke-width="1" />
-  <text x="678" y="554" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#0f172a" text-anchor="start">Lead-Weighted Fusion</text>
-  <rect x="909" y="539" width="51" height="19" rx="9.5" fill="#fef3c7" stroke="none" stroke-width="1" />
-  <text x="934.5" y="551.92" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.5" font-weight="600" fill="#92400e" text-anchor="middle">blended</text>
-  <text x="678" y="572" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="600" fill="#b45309" text-anchor="start">fusion.py  (log1p-flow space)</text>
-  <text x="678" y="589" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#334155" text-anchor="start">• Exponential blend: w(h) = exp(-h / τ)</text>
-  <text x="678" y="606" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#334155" text-anchor="start">• Adaptive τ (12–48+ h by mode &amp; RFC)</text>
-  <text x="678" y="623" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#334155" text-anchor="start">• Mixture law of total variance bands</text>
-  <text x="678" y="640" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#334155" text-anchor="start">  (disagreement widens uncertainty)</text>
-  <rect x="662" y="686" width="308" height="146" rx="10" fill="#ffffff" stroke="#fcd34d" stroke-width="1.5" filter="url(#shadow)" />
-  <rect x="663" y="687" width="5" height="144" rx="2.5" fill="#b45309" stroke="none" stroke-width="1" />
-  <text x="678" y="708" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#0f172a" text-anchor="start">Hydrographs &amp; Archive</text>
-  <rect x="877" y="693" width="83" height="19" rx="9.5" fill="#fef3c7" stroke="none" stroke-width="1" />
-  <text x="918.5" y="705.92" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.5" font-weight="600" fill="#92400e" text-anchor="middle">6 daily sites</text>
-  <text x="678" y="726" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="600" fill="#92400e" text-anchor="start">charts.py  •  score_archive.py</text>
-  <text x="678" y="743" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#334155" text-anchor="start">• Daily CSV, JSON &amp; PNG peak hydrographs</text>
-  <text x="678" y="760" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#334155" text-anchor="start">• Commits Routing, NWS, ML &amp; Fused daily</text>
-  <text x="678" y="777" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#334155" text-anchor="start">  to forecast-archive branch (archive/)</text>
-  <text x="678" y="794" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#334155" text-anchor="start">• Scores all sources over trailing 60 days</text>
-  <path d="M 250 601 L 280 601" fill="none" stroke="#d97706" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-amber)" />
-  <path d="M 250 759 L 280 759" fill="none" stroke="#d97706" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-amber)" />
-  <path d="M 630 589 L 660 589" fill="none" stroke="#2563eb" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-blue)" />
-  <path d="M 630 759 L 640 759 Q 646 759 646 753 L 646 624 Q 646 618 652 618 L 660 618" fill="none" stroke="#d97706" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-amber)" />
-  <path d="M 816 670 L 816 684" fill="none" stroke="#d97706" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-amber)" />
-  <rect x="1016" y="474" width="396" height="374" rx="14" fill="#f5f3ff" stroke="#ddd6fe" stroke-width="1.5" />
-  <text x="1032" y="499" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" font-weight="800" fill="#6d28d9" text-anchor="start">5. MOBILE FEED &amp; APPS</text>
-  <rect x="1254" y="484" width="146" height="21" rx="10.5" fill="#ede9fe" stroke="#c4b5fd" stroke-width="1" />
-  <text x="1327.0" y="498.1" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10" font-weight="600" fill="#5b21b6" text-anchor="middle">Zero API Keys on Device</text>
-  <rect x="1032" y="532" width="364" height="138" rx="10" fill="#ffffff" stroke="#c4b5fd" stroke-width="1.5" filter="url(#shadow)" />
-  <rect x="1033" y="533" width="5" height="136" rx="2.5" fill="#7c3aed" stroke="none" stroke-width="1" />
-  <text x="1048" y="554" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#0f172a" text-anchor="start">Daily Mobile Feature Feed</text>
-  <rect x="1335" y="539" width="51" height="19" rx="9.5" fill="#ede9fe" stroke="none" stroke-width="1" />
-  <text x="1360.5" y="551.92" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.5" font-weight="600" fill="#5b21b6" text-anchor="middle">Phase 4</text>
-  <text x="1048" y="572" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.2" font-weight="600" fill="#5b21b6" text-anchor="start">feature_feed.py  →  forecast-archive (feed/)</text>
-  <text x="1048" y="588" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#334155" text-anchor="start">• Pre-assembles ready-to-run float32/int32 tensors</text>
-  <text x="1048" y="605" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#334155" text-anchor="start">• feed/catalog.json + feed/inputs/&lt;slug&gt;.json (~22 KB)</text>
-  <text x="1048" y="622" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#334155" text-anchor="start">• SHA-256 + inputs_sha256 + schema_sha256 verified</text>
-  <text x="1048" y="639" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#334155" text-anchor="start">• &lt; 1e-5 parity vs live Python inference</text>
-  <rect x="1032" y="686" width="364" height="146" rx="10" fill="#ffffff" stroke="#7c3aed" stroke-width="1.5" filter="url(#shadow)" />
-  <rect x="1033" y="687" width="5" height="144" rx="2.5" fill="#6d28d9" stroke="none" stroke-width="1" />
-  <text x="1048" y="708" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#0f172a" text-anchor="start">OpenFlowMobile (iOS &amp; Android)</text>
-  <rect x="1314" y="693" width="72" height="19" rx="9.5" fill="#7c3aed" stroke="none" stroke-width="1" />
-  <text x="1350.0" y="705.92" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.5" font-weight="600" fill="#ffffff" text-anchor="middle">100% parity</text>
-  <text x="1048" y="726" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="700" fill="#5b21b6" text-anchor="start">On-Device CoreML (iOS 15+)  •  TFLite (Android)</text>
-  <text x="1048" y="743" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#334155" text-anchor="start">• Downloads newest non-prerelease model-* bundle</text>
-  <text x="1048" y="760" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#334155" text-anchor="start">• Fetches daily feed/inputs/&lt;slug&gt;.json (~22 KB)</text>
-  <text x="1048" y="777" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#334155" text-anchor="start">• Verifies manifest + schema_sha256 checksums</text>
-  <text x="1048" y="794" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="400" fill="#334155" text-anchor="start">• Runs on-device inference &amp; inverts scalers → cfs</text>
-  <path d="M 1214 670 L 1214 684" fill="none" stroke="#7c3aed" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-violet)" />
-  <path d="M 1140 430 L 1140 453 Q 1140 459 1134 459 L 462 459 Q 456 459 456 465 L 456 530" fill="none" stroke="#059669" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-emerald)" />
-  <rect x="710" y="448" width="176" height="20" rx="10" fill="#f8fafc" stroke="#a7f3d0" stroke-width="1" />
-  <text x="798" y="462" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="700" fill="#047857" text-anchor="middle">latest model-* release</text>
-  <path d="M 1222 430 L 1222 530" fill="none" stroke="#059669" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-emerald)" />
-  <path d="M 1396 378 L 1420 378 Q 1426 378 1426 384 L 1426 753 Q 1426 759 1420 759 L 1398 759" fill="none" stroke="#059669" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-emerald)" />
-  <path d="M 560 532 L 560 522 Q 560 517 566 517 L 1004 517 Q 1010 517 1010 523 L 1010 584 Q 1010 590 1016 590 L 1030 590" fill="none" stroke="#7c3aed" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-violet)" stroke-dasharray="5,4" />
-  <rect x="742" y="509" width="134" height="16" rx="8" fill="#fffbeb" stroke="#ddd6fe" stroke-width="1" />
-  <text x="809" y="520.5" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" font-weight="700" fill="#6d28d9" text-anchor="middle">prepare_inputs()</text>
-  <text x="30" y="866" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="500" fill="#64748b" text-anchor="start">* Zero-auth default stack (gridMET, ERA5-Land, Open-Meteo, USGS, CO DWR, NOAA/NWS, SNOTEL, USDM, EPA StreamCat). NASA SMAP L3 &amp; NLDAS-2 and USBR RISE reservoirs are opt-in.</text>
+
+  <!-- Main rounded canvas -->
+  <rect x="2" y="2" width="1276" height="646" rx="22" fill="url(#bg)" stroke="#1e293b" stroke-width="2"/>
+  <rect x="2" y="2" width="1276" height="5" rx="2" fill="url(#accent-bar)"/>
+
+  <!-- Subtle background dot grid -->
+  <g opacity="0.10" fill="#94a3b8">
+    <circle cx="80" cy="110" r="1.2"/><circle cx="160" cy="110" r="1.2"/><circle cx="240" cy="110" r="1.2"/><circle cx="320" cy="110" r="1.2"/>
+    <circle cx="400" cy="110" r="1.2"/><circle cx="480" cy="110" r="1.2"/><circle cx="560" cy="110" r="1.2"/><circle cx="640" cy="110" r="1.2"/>
+    <circle cx="720" cy="110" r="1.2"/><circle cx="800" cy="110" r="1.2"/><circle cx="880" cy="110" r="1.2"/><circle cx="960" cy="110" r="1.2"/>
+    <circle cx="1040" cy="110" r="1.2"/><circle cx="1120" cy="110" r="1.2"/><circle cx="1200" cy="110" r="1.2"/>
+  </g>
+
+  <!-- Header -->
+  <text x="36" y="48" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="25" font-weight="800" fill="#f8fafc" letter-spacing="-0.4">OpenFlow</text>
+  <text x="164" y="48" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="18" font-weight="500" fill="#94a3b8">Hybrid River-Flow Forecasting &amp; On-Device ML Pipeline</text>
+
+  <!-- Header status pills -->
+  <g font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700">
+    <rect x="812" y="26" width="144" height="28" rx="14" fill="#0c4a6e" stroke="#38bdf8" stroke-width="1"/>
+    <text x="884" y="44" fill="#e0f2fe" text-anchor="middle">192 Western Rivers</text>
+
+    <rect x="968" y="26" width="136" height="28" rx="14" fill="#1e1b4b" stroke="#818cf8" stroke-width="1"/>
+    <text x="1036" y="44" fill="#e0e7ff" text-anchor="middle">PyTorch 2.x + NPU</text>
+
+    <rect x="1116" y="26" width="128" height="28" rx="14" fill="#064e3b" stroke="#34d399" stroke-width="1"/>
+    <text x="1180" y="44" fill="#d1fae5" text-anchor="middle">$0 Zero-Auth Run</text>
+  </g>
+
+  <line x1="36" y1="68" x2="1244" y2="68" stroke="#1e293b" stroke-width="1.5"/>
+
+  <!-- Stage column headers -->
+  <g font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" font-weight="800" letter-spacing="1.1">
+    <text x="36" y="96" fill="#38bdf8">1. PUBLIC DATA INPUTS</text>
+    <text x="348" y="96" fill="#818cf8">2. HYBRID FORECAST ENGINES</text>
+    <text x="742" y="96" fill="#fbbf24">3. META-FUSION</text>
+    <text x="974" y="96" fill="#34d399">4. FORECAST DELIVERY</text>
+  </g>
+
+  <!-- ==================== COLUMN 1: INPUTS (x=36..300) ==================== -->
+  <g filter="url(#glow)" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+    <!-- Card 1A -->
+    <rect x="36" y="110" width="264" height="80" rx="14" fill="url(#card-grad)" stroke="#264063" stroke-width="1.4"/>
+    <rect x="36" y="122" width="4.5" height="56" rx="2.2" fill="#38bdf8"/>
+    <text x="54" y="136" font-size="14" font-weight="700" fill="#f1f5f9">River &amp; Upstream Gauges</text>
+    <text x="54" y="156" font-size="12" fill="#94a3b8">USGS IV/DV · CO DWR · NWPS</text>
+    <text x="54" y="175" font-size="11.5" fill="#7dd3fc">Live flow, baseflow &amp; flood waves</text>
+
+    <!-- Card 1B -->
+    <rect x="36" y="204" width="264" height="80" rx="14" fill="url(#card-grad)" stroke="#264063" stroke-width="1.4"/>
+    <rect x="36" y="216" width="4.5" height="56" rx="2.2" fill="#38bdf8"/>
+    <text x="54" y="230" font-size="14" font-weight="700" fill="#f1f5f9">Multi-Model Weather</text>
+    <text x="54" y="250" font-size="12" fill="#94a3b8">ECMWF · GFS · ICON · gridMET</text>
+    <text x="54" y="269" font-size="11.5" fill="#7dd3fc">14-day rain, snow, melt energy, spread</text>
+
+    <!-- Card 1C -->
+    <rect x="36" y="298" width="264" height="80" rx="14" fill="url(#card-grad)" stroke="#264063" stroke-width="1.4"/>
+    <rect x="36" y="310" width="4.5" height="56" rx="2.2" fill="#2dd4bf"/>
+    <text x="54" y="324" font-size="14" font-weight="700" fill="#f1f5f9">Snowpack, Soil &amp; Basins</text>
+    <text x="54" y="344" font-size="12" fill="#94a3b8">ERA5-Land · SNOTEL · StreamCat</text>
+    <text x="54" y="363" font-size="11.5" fill="#5eead4">Elevation SWE, melt rate, burn scars</text>
+
+    <!-- Card 1D: Smart Reservoir Ops -->
+    <rect x="36" y="392" width="264" height="86" rx="14" fill="url(#card-grad)" stroke="#1d6f67" stroke-width="1.5"/>
+    <rect x="36" y="404" width="4.5" height="62" rx="2.2" fill="#14b8a6"/>
+    <text x="54" y="418" font-size="14" font-weight="700" fill="#f1f5f9">Reservoir Operations</text>
+    <text x="54" y="438" font-size="12" fill="#94a3b8">USBR RISE + NWS RFC Outflows</text>
+    <text x="54" y="458" font-size="11.5" fill="#5eead4">Fill %, headroom, spill risk &amp; releases</text>
+  </g>
+
+  <!-- ==================== COLUMN 2: FORECAST ENGINES (x=348..692) ==================== -->
+  <g filter="url(#glow)" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+    <!-- Engine A: Hourly Upstream Routing -->
+    <rect x="348" y="110" width="344" height="106" rx="16" fill="url(#card-grad)" stroke="#0d9488" stroke-width="1.6"/>
+    <rect x="578" y="124" width="98" height="23" rx="11.5" fill="#134e4a" stroke="#2dd4bf" stroke-width="1"/>
+    <text x="627" y="139.5" font-size="11" font-weight="700" fill="#99f6e4" text-anchor="middle">Hours 0–36</text>
+    <text x="368" y="140" font-size="15.5" font-weight="800" fill="#f8fafc">Hourly Upstream Routing</text>
+    <text x="368" y="164" font-size="12.2" fill="#cbd5e1">Kinematic travel-time waves from upstream gauges</text>
+    <text x="368" y="184" font-size="12" fill="#94a3b8">28-day auto-calibration · tributaries · diversions</text>
+    <text x="368" y="203" font-size="11.5" font-weight="600" fill="#5eead4">Captures exact flood-wave arrival &amp; local rain</text>
+
+    <!-- Engine B: Triple-Clock PyTorch Neural Model -->
+    <rect x="348" y="230" width="344" height="164" rx="16" fill="url(#ml-grad)" stroke="#6366f1" stroke-width="1.8"/>
+    <rect x="572" y="244" width="104" height="23" rx="11.5" fill="#312e81" stroke="#818cf8" stroke-width="1"/>
+    <text x="624" y="259.5" font-size="11" font-weight="700" fill="#e0e7ff" text-anchor="middle">Hours 0–336</text>
+    <text x="368" y="260" font-size="15.5" font-weight="800" fill="#f8fafc">Triple-Clock Hydro-MoE</text>
+    <text x="368" y="281" font-size="12" fill="#c7d2fe">PyTorch 2.x Multi-Timescale LSTM + Quantiles</text>
+
+    <!-- 3 mini clock pills inside Engine B -->
+    <rect x="366" y="294" width="98" height="54" rx="10" fill="#0f172a" stroke="#4338ca" stroke-width="1"/>
+    <text x="415" y="313" font-size="11" font-weight="700" fill="#a5b4fc" text-anchor="middle">Clock 1 · Slow</text>
+    <text x="415" y="329" font-size="11" fill="#e2e8f0" text-anchor="middle">365d Water Yr</text>
+    <text x="415" y="342" font-size="10" fill="#94a3b8" text-anchor="middle">Snow &amp; soil</text>
+
+    <rect x="472" y="294" width="98" height="54" rx="10" fill="#0f172a" stroke="#4338ca" stroke-width="1"/>
+    <text x="521" y="313" font-size="11" font-weight="700" fill="#a5b4fc" text-anchor="middle">Clock 2 · Daily</text>
+    <text x="521" y="329" font-size="11" fill="#e2e8f0" text-anchor="middle">60d → 14d</text>
+    <text x="521" y="342" font-size="10" fill="#94a3b8" text-anchor="middle">4-Expert MoE</text>
+
+    <rect x="578" y="294" width="98" height="54" rx="10" fill="#0f172a" stroke="#4338ca" stroke-width="1"/>
+    <text x="627" y="313" font-size="11" font-weight="700" fill="#a5b4fc" text-anchor="middle">Clock 3 · Fast</text>
+    <text x="627" y="329" font-size="11" fill="#e2e8f0" text-anchor="middle">Native 96h</text>
+    <text x="627" y="342" font-size="10" fill="#94a3b8" text-anchor="middle">Hourly peaks</text>
+
+    <text x="368" y="376" font-size="11.5" font-weight="600" fill="#a5b4fc">Distilled Teacher (SMAP) → Zero-Auth Student</text>
+
+    <!-- Engine C: Tabular GBDT Specialist -->
+    <rect x="348" y="408" width="344" height="70" rx="14" fill="url(#card-grad)" stroke="#475569" stroke-width="1.4"/>
+    <rect x="580" y="420" width="96" height="22" rx="11" fill="#1e293b" stroke="#64748b" stroke-width="1"/>
+    <text x="628" y="435" font-size="10.8" font-weight="700" fill="#cbd5e1" text-anchor="middle">Level-1C</text>
+    <text x="368" y="436" font-size="14.5" font-weight="700" fill="#f1f5f9">Tabular GBDT Specialist</text>
+    <text x="368" y="458" font-size="12" fill="#94a3b8">Sharp dam-release steps &amp; rain-on-snow thresholds</text>
+  </g>
+
+  <!-- ==================== COLUMN 3: META-FUSION (x=742..924) ==================== -->
+  <g filter="url(#glow)" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+    <rect x="742" y="168" width="182" height="248" rx="18" fill="url(#fuse-grad)" stroke="#d97706" stroke-width="1.8"/>
+    <rect x="762" y="184" width="142" height="24" rx="12" fill="#451a03" stroke="#f59e0b" stroke-width="1"/>
+    <text x="833" y="200" font-size="11" font-weight="700" fill="#fde68a" text-anchor="middle">OpenFlowMeta</text>
+
+    <text x="833" y="234" font-size="16" font-weight="800" fill="#fef3c7" text-anchor="middle">Level-2</text>
+    <text x="833" y="254" font-size="16" font-weight="800" fill="#fef3c7" text-anchor="middle">Meta-Stacker</text>
+
+    <line x1="766" y1="270" x2="900" y2="270" stroke="#78350f" stroke-width="1.2"/>
+
+    <text x="833" y="294" font-size="12" font-weight="600" fill="#fed7aa" text-anchor="middle">Blends by Lead &amp; Regime</text>
+    <text x="833" y="316" font-size="11.5" fill="#d6d3d1" text-anchor="middle">Routing · Neural</text>
+    <text x="833" y="334" font-size="11.5" fill="#d6d3d1" text-anchor="middle">GBDT · NWS RFC</text>
+
+    <rect x="758" y="352" width="150" height="48" rx="10" fill="#0c0a09" stroke="#92400e" stroke-width="1"/>
+    <text x="833" y="372" font-size="11.5" font-weight="700" fill="#fbbf24" text-anchor="middle">5–95% Conformal Band</text>
+    <text x="833" y="389" font-size="10.8" fill="#cbd5e1" text-anchor="middle">Calibrated peak bounds</text>
+  </g>
+
+  <!-- ==================== COLUMN 4: DELIVERY + MINI HYDROGRAPH (x=974..1244) ==================== -->
+  <g filter="url(#glow)" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+    <!-- Card 4A: Visual Forecast Hydrograph preview -->
+    <rect x="974" y="110" width="270" height="178" rx="16" fill="url(#out-grad)" stroke="#10b981" stroke-width="1.6"/>
+    <text x="992" y="136" font-size="14.5" font-weight="800" fill="#ecfdf5">14-Day River Hydrograph</text>
+    <text x="992" y="155" font-size="11.5" fill="#a7f3d0">Hourly 0–96h + Daily 5–14d + 90% Band</text>
+
+    <!-- Stylized mini hydrograph plot -->
+    <rect x="990" y="166" width="238" height="106" rx="10" fill="#09131c" stroke="#1e3a4a" stroke-width="1"/>
+    <!-- Grid lines -->
+    <line x1="1002" y1="192" x2="1216" y2="192" stroke="#1e293b" stroke-width="1" stroke-dasharray="3 3"/>
+    <line x1="1002" y1="218" x2="1216" y2="218" stroke="#1e293b" stroke-width="1" stroke-dasharray="3 3"/>
+    <line x1="1002" y1="244" x2="1216" y2="244" stroke="#1e293b" stroke-width="1" stroke-dasharray="3 3"/>
+    <!-- "Now" vertical divider -->
+    <line x1="1064" y1="174" x2="1064" y2="262" stroke="#64748b" stroke-width="1.2" stroke-dasharray="4 3"/>
+    <text x="1032" y="182" font-size="9.5" fill="#94a3b8" text-anchor="middle">Observed</text>
+    <text x="1142" y="182" font-size="9.5" font-weight="700" fill="#34d399" text-anchor="middle">Fused Forecast</text>
+    <!-- Uncertainty band polygon -->
+    <path d="M 1064 234 Q 1094 218 1122 184 Q 1152 174 1180 198 Q 1200 210 1216 214 L 1216 250 Q 1196 248 1176 238 Q 1148 224 1122 222 Q 1094 236 1064 240 Z" fill="url(#band-fill)"/>
+    <!-- Observed history line -->
+    <path d="M 1002 246 Q 1024 244 1042 238 L 1064 237" fill="none" stroke="#e2e8f0" stroke-width="2.4" stroke-linecap="round"/>
+    <!-- Forecast central curve (catching snowmelt/storm spike!) -->
+    <path d="M 1064 237 Q 1094 228 1122 200 Q 1148 190 1178 216 Q 1200 228 1216 232" fill="none" stroke="#34d399" stroke-width="2.8" stroke-linecap="round"/>
+    <!-- Peak highlight dot -->
+    <circle cx="1136" cy="194" r="4" fill="#fbbf24" stroke="#09131c" stroke-width="1.5"/>
+
+    <!-- Card 4B: On-Device Mobile App -->
+    <rect x="974" y="302" width="270" height="84" rx="14" fill="url(#card-grad)" stroke="#34d399" stroke-width="1.4"/>
+    <rect x="974" y="314" width="4.5" height="60" rx="2.2" fill="#34d399"/>
+    <text x="992" y="328" font-size="14" font-weight="700" fill="#f1f5f9">On-Device Mobile (iOS 18+)</text>
+    <text x="992" y="348" font-size="12" fill="#94a3b8">CoreML 8+ FP16 NPU · ONNX Runtime</text>
+    <text x="992" y="368" font-size="11.5" font-weight="600" fill="#6ee7b7">Offline-ready · No NASA login · $0 cost</text>
+
+    <!-- Card 4C: Operational Charts & Archive -->
+    <rect x="974" y="400" width="270" height="78" rx="14" fill="url(#card-grad)" stroke="#264063" stroke-width="1.4"/>
+    <rect x="974" y="412" width="4.5" height="54" rx="2.2" fill="#38bdf8"/>
+    <text x="992" y="426" font-size="14" font-weight="700" fill="#f1f5f9">Charts, Feeds &amp; Scoring</text>
+    <text x="992" y="446" font-size="12" fill="#94a3b8">Daily PNG/CSV/JSON · Mobile Feed</text>
+    <text x="992" y="464" font-size="11.5" fill="#7dd3fc">Auto hindcast charts &amp; archive skill</text>
+  </g>
+
+  <!-- ==================== CONNECTING FLOW ARROWS ==================== -->
+  <g fill="none" stroke-width="2.2" stroke-linecap="round">
+    <!-- Col 1 -> Col 2 -->
+    <path d="M 300 150 C 324 150, 322 150, 344 150" stroke="#38bdf8" marker-end="url(#arr-sky)"/>
+    <path d="M 300 244 C 324 244, 322 276, 344 276" stroke="#38bdf8" marker-end="url(#arr-sky)"/>
+    <path d="M 300 338 C 324 338, 322 322, 344 322" stroke="#38bdf8" marker-end="url(#arr-sky)"/>
+    <path d="M 300 434 C 324 434, 322 440, 344 440" stroke="#2dd4bf" marker-end="url(#arr-sky)"/>
+    <path d="M 300 422 C 326 422, 320 356, 344 356" stroke="#2dd4bf" stroke-dasharray="4 4" opacity="0.8"/>
+
+    <!-- Col 2 -> Col 3 -->
+    <path d="M 692 162 C 718 162, 716 244, 738 244" stroke="#fbbf24" marker-end="url(#arr-amber)"/>
+    <path d="M 692 312 C 718 312, 716 294, 738 294" stroke="#fbbf24" marker-end="url(#arr-amber)"/>
+    <path d="M 692 442 C 718 442, 716 346, 738 346" stroke="#fbbf24" marker-end="url(#arr-amber)"/>
+
+    <!-- Col 3 -> Col 4 -->
+    <path d="M 924 260 C 948 260, 948 198, 970 198" stroke="#34d399" marker-end="url(#arr-emerald)"/>
+    <path d="M 924 294 C 948 294, 948 344, 970 344" stroke="#34d399" marker-end="url(#arr-emerald)"/>
+    <path d="M 924 330 C 948 330, 948 438, 970 438" stroke="#34d399" marker-end="url(#arr-emerald)"/>
+  </g>
+
+  <!-- ==================== BOTTOM TRAINING & MLOps PIPELINE BAR ==================== -->
+  <rect x="36" y="508" width="1208" height="114" rx="16" fill="#0d1628" stroke="#1e293b" stroke-width="1.5"/>
+  <text x="56" y="534" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="800" fill="#94a3b8" letter-spacing="1.1">AUTOMATED TRAINING, DISTILLATION &amp; QUALITY GATE LOOP</text>
+
+  <g font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+    <!-- Step 1 -->
+    <rect x="56" y="548" width="212" height="58" rx="11" fill="#132038" stroke="#1e3a5f" stroke-width="1.2"/>
+    <text x="72" y="571" font-size="12.5" font-weight="700" fill="#7dd3fc">1. 25-Yr Parquet Cache</text>
+    <text x="72" y="591" font-size="11" fill="#94a3b8">Incremental sync + real NWP</text>
+
+    <!-- Arrow -->
+    <path d="M 272 577 L 296 577" stroke="#475569" stroke-width="2" marker-end="url(#arr-sky)"/>
+
+    <!-- Step 2 -->
+    <rect x="300" y="548" width="234" height="58" rx="11" fill="#181f42" stroke="#3730a3" stroke-width="1.2"/>
+    <text x="316" y="571" font-size="12.5" font-weight="700" fill="#c7d2fe">2. RTX 6000 Ada Teacher</text>
+    <text x="316" y="591" font-size="11" fill="#94a3b8">bf16 ensemble + NASA SMAP</text>
+
+    <!-- Arrow -->
+    <path d="M 538 577 L 562 577" stroke="#475569" stroke-width="2" marker-end="url(#arr-sky)"/>
+
+    <!-- Step 3 -->
+    <rect x="566" y="548" width="222" height="58" rx="11" fill="#181f42" stroke="#4f46e5" stroke-width="1.2"/>
+    <text x="582" y="571" font-size="12.5" font-weight="700" fill="#a5b4fc">3. Asymmetric Distillation</text>
+    <text x="582" y="591" font-size="11" fill="#94a3b8">Zero-auth Student + Peak Loss</text>
+
+    <!-- Arrow -->
+    <path d="M 792 577 L 816 577" stroke="#475569" stroke-width="2" marker-end="url(#arr-amber)"/>
+
+    <!-- Step 4 -->
+    <rect x="820" y="548" width="204" height="58" rx="11" fill="#231f16" stroke="#92400e" stroke-width="1.2"/>
+    <text x="836" y="571" font-size="12.5" font-weight="700" fill="#fde68a">4. Quality Gate + Charts</text>
+    <text x="836" y="591" font-size="11" fill="#cbd5e1">Held-out skill &amp; hindcasts</text>
+
+    <!-- Arrow -->
+    <path d="M 1028 577 L 1052 577" stroke="#475569" stroke-width="2" marker-end="url(#arr-emerald)"/>
+
+    <!-- Step 5 -->
+    <rect x="1056" y="548" width="168" height="58" rx="11" fill="#0f2922" stroke="#059669" stroke-width="1.2"/>
+    <text x="1072" y="571" font-size="12.5" font-weight="700" fill="#6ee7b7">5. Mobile Release</text>
+    <text x="1072" y="591" font-size="11" fill="#94a3b8">CoreML · ONNX · SHA256</text>
+  </g>
 </svg>

@@ -769,12 +769,17 @@ def run(site: str, days: int = DEFAULT_DAYS, calib_days: int = DEFAULT_CALIB_DAY
     if model_dir or model_artifacts:
         try:
             import ml_inference
-            res = ml_inference.forecast(site_id, model_dir, art=model_artifacts, use_teacher=use_teacher)
+            fc_kw = {'art': model_artifacts}
+            if use_teacher:
+                fc_kw['use_teacher'] = True
+            res = ml_inference.forecast(site_id, model_dir, **fc_kw)
             ml_daily = res['daily']
             ml_daily = ml_daily[(ml_daily['Date'] >= pd.Timestamp(daily.index[0]))
                                 & (ml_daily['Date'] <= pd.Timestamp(daily.index[-1]))]
+            ml_hourly = res.get('hourly')
             summary['ml'] = {
                 'version': res['version'], **res['info'], 'verified': res.get('verified'),
+                'has_native_hourly': bool(ml_hourly is not None and not ml_hourly.empty),
                 # min_cfs / max_cfs, plus the forecast quantiles of each
                 # (e.g. max_q95_cfs) for models with the probabilistic band.
                 'daily': [{'date': str(pd.Timestamp(r['Date']).date()),
@@ -786,13 +791,39 @@ def run(site: str, days: int = DEFAULT_DAYS, calib_days: int = DEFAULT_CALIB_DAY
                     import fusion
                     min_lag_h = (min((_lag_hours(g) for g in cfg.get('upstream', [])), default=None)
                                  if mode == 'routing' else None)
+                    gbdt_hourly = None
+                    gbdt_df = res.get('gbdt_daily')
+                    if gbdt_df is not None and not gbdt_df.empty:
+                        g_daily = pd.DataFrame({
+                            'Date': gbdt_df['Date'],
+                            'min_cfs': gbdt_df['gbdt_cfs'],
+                            'max_cfs': gbdt_df['gbdt_cfs'],
+                        })
+                        g_interp = fusion._ml_hourly_on_grid(
+                            g_daily, grid, inow, float(ef.central[inow]), tz)
+                        if g_interp is not None:
+                            gbdt_hourly = g_interp[0]
+                    prior_hourly = (
+                        official.reindex(grid[inow:]).to_numpy(dtype=float)
+                        if not official.empty else None
+                    )
+                    res_info = res.get('info') or {}
                     fused = fusion.blend_forecasts(
                         grid, inow, ef, ml_daily, tz,
                         mode=mode, min_lag_hours=min_lag_h,
                         has_rfc=bool(issued), has_routing_band=has_band,
+                        ml_hourly=ml_hourly,
+                        meta_stacker=res.get('meta_stacker'),
+                        gbdt_hourly=gbdt_hourly,
+                        prior_hourly=prior_hourly,
+                        dor=float(res.get('dor') or 0.0),
+                        meta_flow_scaler=res.get('meta_flow_scaler'),
+                        meta_area_km2=res_info.get('area_km2'),
+                        meta_flow_units=res_info.get('flow_units', 'cfs'),
                     )
                     if fused is not None:
                         summary['fused'] = {
+                            'method': fused.get('fusion_method', 'exponential'),
                             'tau_hours': fused['tau_hours'],
                             'peak': fused['peak'],
                             'daily': [{'date': str(d), **{k: round(float(v)) for k, v in row.items()}}

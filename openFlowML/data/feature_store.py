@@ -132,7 +132,7 @@ def station_fingerprint(site_id: str,
             'ungauged_gauges': (z_cfg.get('ungauged') or {}).get('gauges'),
         }
     hydro_multicoord = os.getenv('OPENFLOW_HYDRO_MULTICOORD', '1').strip() not in ('0', 'false', 'False')
-    from data import get_gridded_swe
+    from data import get_gridded_swe, get_reservoir
     seasonal_snow_density = get_gridded_swe._seasonal_density_enabled()
     payload = {
         'schema_version': SCHEMA_VERSION,
@@ -145,6 +145,9 @@ def station_fingerprint(site_id: str,
         'upstream': up_cfg,
         'basin_zones': z_meta,
     }
+    res_specs = get_reservoir.load_reservoir_specs().get(site_id)
+    if res_specs and 'OPENFLOW_DISABLE_RESERVOIR' not in disabled:
+        payload['reservoir'] = res_specs
     blob = json.dumps(payload, sort_keys=True, default=str).encode('utf-8')
     return hashlib.sha256(blob).hexdigest()[:16]
 

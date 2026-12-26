@@ -43,9 +43,11 @@ DEEP_SOIL_COLUMNS = list(windowing.DEEP_SOIL_FEATURES)
 GRIDDED_SWE_COLUMNS = list(windowing.GRIDDED_SWE_FEATURES)
 HYDRO_STATE_COLUMNS = list(windowing.HYDRO_STATE_FEATURES)
 PHYSICS_DISTILLED_COLUMNS = list(windowing.PHYSICS_DISTILLED_FEATURES)
+RESERVOIR_PHYSICS_COLUMNS = list(windowing.RESERVOIR_PHYSICS_FEATURES)
 GROUNDWATER_COLUMNS = list(windowing.GROUNDWATER_FEATURES)
 OPTIONAL_NUMERIC = ['SWE', 'soil_moisture', 'drought_index',
                     'reservoir_storage', 'reservoir_release',
+                    *RESERVOIR_PHYSICS_COLUMNS,
                     'precipitation', 'upstream_flow', *BASIN_PRECIP_COLUMNS,
                     *ENERGY_COLUMNS, *INTENSITY_COLUMNS, *HYDRO_SM_COLUMNS,
                     *DEEP_SOIL_COLUMNS, *GRIDDED_SWE_COLUMNS,
@@ -65,6 +67,7 @@ SCALER_FIT_MASKS = {
     'soil_moisture': 'sm_observed',
     'reservoir_storage': 'reservoir_observed',
     'reservoir_release': 'reservoir_observed',
+    **{c: 'reservoir_observed' for c in RESERVOIR_PHYSICS_COLUMNS},
     'upstream_flow': 'upstream_observed',
     **{c: 'basin_precip_observed' for c in BASIN_PRECIP_COLUMNS},
     **{c: 'energy_observed' for c in ENERGY_COLUMNS},
@@ -76,7 +79,7 @@ SCALER_FIT_MASKS = {
     'prior_flow': 'prior_observed',
 }
 # Per-station metadata ints passed through unscaled (not model features).
-PASSTHROUGH_INT_COLUMNS = ['upstream_known_days']
+PASSTHROUGH_INT_COLUMNS = ['upstream_known_days', 'reservoir_known_days']
 NUMERIC_COLUMNS = CORE_REQUIRED + OPTIONAL_NUMERIC
 # Streamflow, baseflow, and precipitation intensities are heavy-tailed -> log1p
 # before z-score. Temperature, radiation/PET/VPD, SWE, delta_swe, soil moisture,
@@ -85,7 +88,9 @@ LOG_TRANSFORM_COLUMNS = {'Min Flow', 'Max Flow', 'precipitation', 'upstream_flow
                          *BASIN_PRECIP_COLUMNS, 'precip_max1h', 'precip_max3h',
                          'baseflow_q', 'api_30', 'prior_flow',
                          'rain_near', 'rain_far', 'snow_basin',
-                         'melt_potential_idx', 'rain_on_snow_idx'}
+                         'melt_potential_idx', 'rain_on_snow_idx',
+                         'reservoir_headroom_mm', 'reservoir_spill_risk',
+                         'reservoir_release_mm'}
 # 1 cfs = 0.028316846592 m^3/s -> * 86400 s/day / 1e6 m^2/km^2 * 1000 mm/m
 CFS_TO_MM_DAY_PER_KM2 = 2.446575545
 SPECIFIC_DISCHARGE_COLUMNS = ('Min Flow', 'Max Flow', 'upstream_flow', 'prior_flow', 'baseflow_q')

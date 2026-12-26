@@ -103,6 +103,7 @@ def _to_daily_series(df, value_columns, daily_index):
 def merge_dataframes(noaa_data, flow_data, site_id, start_date, end_date,
                      swe_data=None, sm_data=None,
                      drought_data=None, reservoir_data=None,
+                     reservoir_known_days=0,
                      huc8=None, upstream_data=None, upstream_known_days=0,
                      basin_precip_data=None,
                      energy_data=None, hydro_data=None,
@@ -310,12 +311,14 @@ def merge_dataframes(noaa_data, flow_data, site_id, start_date, end_date,
         # Drought: 0 means "no drought anywhere in the HUC".
         combined['drought_index'] = combined['drought_index'].fillna(0.0)
 
-        # Reservoir: paired with reservoir_observed indicator.
+        # Reservoir: paired with reservoir_observed indicator (strictly causal ffill).
         res_series = combined['reservoir_storage']
-        combined['reservoir_observed'] = res_series.notna().astype('int64')
-        combined['reservoir_storage'] = res_series.ffill().bfill().fillna(0.0)
         rel_series = combined['reservoir_release']
-        combined['reservoir_release'] = rel_series.ffill().bfill().fillna(0.0)
+        combined['reservoir_observed'] = (res_series.notna() | rel_series.notna()).astype('int64')
+        combined['reservoir_storage'] = res_series.ffill().fillna(0.0)
+        combined['reservoir_release'] = rel_series.ffill().fillna(0.0)
+        combined['reservoir_known_days'] = (
+            int(reservoir_known_days) if combined['reservoir_observed'].any() else 0)
 
         # Upstream: no ffill/bfill across outages; 0 placeholder + indicator.
         up_series = combined['upstream_flow']
@@ -371,6 +374,9 @@ def merge_dataframes(noaa_data, flow_data, site_id, start_date, end_date,
         phys_df = hydro_state.compute_physics_interactions(combined, site_id=site_id)
         for col in hydro_state.PHYSICS_DISTILLED_FEATURES:
             combined[col] = phys_df[col].to_numpy(dtype='float64')
+        res_phys_df = hydro_state.compute_reservoir_physics(combined, site_id=site_id)
+        for col in hydro_state.RESERVOIR_PHYSICS_FEATURES:
+            combined[col] = res_phys_df[col].to_numpy(dtype='float64')
 
         combined['site_id'] = site_id
         # Basin identity (HUC8) is constant per station and is what the Phase 3
@@ -646,6 +652,7 @@ def fetch_and_process_data(prefix, site_id, start_date, end_date, flow_data, noa
     # USBR reservoir: US-only; empty when no entry.
     reservoir_data = pd.DataFrame(
         columns=['Date', 'reservoir_storage', 'reservoir_release'])
+    reservoir_known_days = 0
     if not us_site or _disabled('OPENFLOW_DISABLE_RESERVOIR'):
         logger.info("Skipping RISE for %s", site_id)
     else:
@@ -653,6 +660,9 @@ def fetch_and_process_data(prefix, site_id, start_date, end_date, flow_data, noa
             from data import get_reservoir
             reservoir_data = get_reservoir.get_reservoir(
                 full_id, start_date, end_date)
+            if not reservoir_data.empty:
+                reservoir_known_days = get_reservoir.site_known_days(
+                    full_id, windowing.DECODER_DAYS)
         except Exception as e:
             logger.warning("USBR reservoir fetch failed for %s: %s", site_id, e)
 
@@ -759,6 +769,7 @@ def fetch_and_process_data(prefix, site_id, start_date, end_date, flow_data, noa
         'sm_data': sm_data,
         'drought_data': drought_data,
         'reservoir_data': reservoir_data,
+        'reservoir_known_days': reservoir_known_days,
         'basin_precip_data': basin_precip_data,
         'basin_zone_gridmet': precomputed_zone_gridmet,
         'upstream_data': upstream_data,
@@ -866,6 +877,7 @@ def fetch_station_merged(site_id, start_date, end_date):
         sm_data=fetched['sm_data'],
         drought_data=fetched['drought_data'],
         reservoir_data=fetched['reservoir_data'],
+        reservoir_known_days=fetched.get('reservoir_known_days', 0),
         huc8=fetched['huc8'],
         upstream_data=fetched.get('upstream_data'),
         upstream_known_days=fetched.get('upstream_known_days', 0),

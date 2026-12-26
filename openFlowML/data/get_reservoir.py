@@ -20,8 +20,9 @@ import argparse
 import logging
 import os
 from datetime import date, datetime
-from typing import List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
+import numpy as np
 import pandas as pd
 
 from data.utils import data_utils
@@ -31,6 +32,7 @@ if not logging.getLogger().hasHandlers():
     logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
 
 RISE_RESULT_URL = "https://data.usbr.gov/rise/api/result"
+RESERVOIR_RFC_KNOWN_DAYS = 5
 
 # Reservoir mapping config lives alongside site_ids.txt in .github/.
 _DEFAULT_MAPPING = os.path.join(
@@ -51,20 +53,19 @@ def _to_date(d) -> date:
     return datetime.strptime(str(d)[:10], '%Y-%m-%d').date()
 
 
-def load_mapping(path: Optional[str] = None) -> dict:
+def load_reservoir_specs(path: Optional[str] = None) -> Dict[str, List[dict]]:
     """
-    Parse the reservoir-mapping config into
-        {site_id: [(reservoir_name, storage_itemId, release_itemId), ...]}.
+    Parse `.github/reservoir_mapping.txt` (backward-compatible 4-to-6 columns):
+      `site_id, reservoir_name, storage_itemId, release_itemId[, capacity_af[, outflow_nws_lid]]`
 
-    Stations without entries are simply absent from the returned dict, which
-    the caller treats as "no reservoir for this station".
+    Returns `{site_id: [{'name', 'storage_id', 'release_id', 'capacity_af', 'outflow_nws_lid'}, ...]}`.
     """
     if path is None:
         path = _DEFAULT_MAPPING
-    mapping: dict = {}
+    specs: Dict[str, List[dict]] = {}
     if not os.path.exists(path):
         logger.info("No reservoir mapping file at %s -- all stations unregulated", path)
-        return mapping
+        return specs
     try:
         with open(path, 'r') as f:
             for raw in f:
@@ -79,10 +80,110 @@ def load_mapping(path: Optional[str] = None) -> dict:
                 reservoir = parts[1]
                 storage = parts[2] or None
                 release = parts[3] if len(parts) >= 4 and parts[3] else None
-                mapping.setdefault(site_id, []).append((reservoir, storage, release))
+                cap_af = None
+                if len(parts) >= 5 and parts[4]:
+                    try:
+                        v = float(parts[4])
+                        if np.isfinite(v) and v > 0.0:
+                            cap_af = v
+                    except ValueError:
+                        logger.warning("Ignoring invalid capacity_af on line: %s", raw.rstrip())
+                outflow_lid = parts[5].upper() if len(parts) >= 6 and parts[5] else None
+                specs.setdefault(site_id, []).append({
+                    'name': reservoir,
+                    'storage_id': storage,
+                    'release_id': release,
+                    'capacity_af': cap_af,
+                    'outflow_nws_lid': outflow_lid,
+                })
     except OSError as e:
         logger.warning("Could not read reservoir mapping %s: %s", path, e)
-    return mapping
+    return specs
+
+
+def load_mapping(path: Optional[str] = None) -> dict:
+    """
+    Parse the reservoir-mapping config into
+        {site_id: [(reservoir_name, storage_itemId, release_itemId), ...]}.
+
+    Stations without entries are simply absent from the returned dict, which
+    the caller treats as "no reservoir for this station".
+    """
+    specs = load_reservoir_specs(path)
+    return {
+        sid: [(e['name'], e['storage_id'], e['release_id']) for e in entries]
+        for sid, entries in specs.items()
+    }
+
+
+def site_capacity_af(site_id: str, mapping_path: Optional[str] = None) -> Optional[float]:
+    """Sum configured usable storage capacities (acre-feet) across reservoirs mapped to `site_id`."""
+    entries = load_reservoir_specs(mapping_path).get(site_id) or []
+    caps = [float(e['capacity_af']) for e in entries if e.get('capacity_af') and e['capacity_af'] > 0.0]
+    return float(sum(caps)) if caps else None
+
+
+def site_outflow_lids(site_id: str, mapping_path: Optional[str] = None) -> List[str]:
+    """Return configured zero-auth NWS NWPS/RFC operational outflow LIDs mapped to `site_id`."""
+    entries = load_reservoir_specs(mapping_path).get(site_id) or []
+    return [str(e['outflow_nws_lid']) for e in entries if e.get('outflow_nws_lid')]
+
+
+def site_known_days(site_id: str, max_days: int = 14, mapping_path: Optional[str] = None) -> int:
+    """
+    Decoder horizon (days) where an operator-coordinated NWS RFC outflow
+    forecast is expected for `site_id`. Returns `0` when no `outflow_nws_lid`
+    is mapped (strictly causal held current release with zero leakage).
+    """
+    return min(RESERVOIR_RFC_KNOWN_DAYS, int(max_days)) if site_outflow_lids(site_id, mapping_path) else 0
+
+
+def fetch_live_planned_release(
+    site_id: str,
+    dates: pd.DatetimeIndex,
+    *,
+    tz: str = 'America/Denver',
+    mapping_path: Optional[str] = None,
+) -> pd.Series:
+    """
+    Zero-auth operational reservoir release forecast (daily cfs) from public
+    NWS NWPS / CBRFC dam-outflow gauges (`outflow_nws_lid` in
+    `.github/reservoir_mapping.txt`).
+
+    Returns a daily `pd.Series` indexed by `dates` (NaN on days or unregulated
+    stations without an active RFC outflow forecast so the decoder cleanly
+    holds the anchor day's current release).
+    """
+    idx = pd.DatetimeIndex(pd.to_datetime(dates)).normalize()
+    lids = site_outflow_lids(site_id, mapping_path)
+    if not lids or len(idx) == 0:
+        return pd.Series(np.nan, index=idx, dtype='float64')
+
+    from data import nwps
+    parts: List[pd.Series] = []
+    for lid in lids:
+        try:
+            payload = nwps.get_stageflow(lid)
+            fc = nwps.parse_series(payload, 'forecast') if payload else pd.DataFrame()
+            if fc is None or fc.empty:
+                continue
+            fc = fc.dropna(subset=['flow_cfs'])
+            if fc.empty:
+                continue
+            local = fc.set_index('time')['flow_cfs'].tz_convert(tz)
+            daily = local.groupby(local.index.date).mean()
+            daily.index = pd.DatetimeIndex(daily.index)
+            parts.append(daily.reindex(idx))
+        except Exception as e:
+            logger.debug("NWPS planned outflow unavailable for %s (%s): %s", site_id, lid, e)
+
+    if not parts:
+        return pd.Series(np.nan, index=idx, dtype='float64')
+    frame = pd.concat(parts, axis=1)
+    # Sum across reservoirs on days where at least one reservoir has a forecast
+    valid_any = frame.notna().any(axis=1)
+    total = frame.fillna(0.0).sum(axis=1)
+    return total.where(valid_any, np.nan).astype('float64')
 
 
 def fetch_rise_series(item_id, start_date, end_date) -> pd.DataFrame:

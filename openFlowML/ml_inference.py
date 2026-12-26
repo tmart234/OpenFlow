@@ -90,12 +90,43 @@ class _TorchModelRunner:
         return self._tm.predict_numpy(self.net, inputs, device='cpu')
 
 
+class _TripleClockTorchRunner:
+    """`.predict()` wrapper around a PyTorch Triple-Clock `OpenFlowStudent.pt` / `OpenFlowTeacher.pt` checkpoint."""
+
+    _ACCEPTED_KEYS = (
+        'encoder_input', 'decoder_input', 'persistence_input',
+        'hourly_encoder_input', 'hourly_decoder_input', 'hourly_persistence_input',
+        'static_input', 'seasonal_input',
+    )
+
+    def __init__(self, pt_path: str):
+        import torch
+        import triple_clock_model as tcm
+        self._torch = torch
+        self.net = tcm.load_triple_clock_checkpoint(pt_path, map_location='cpu')
+        self.net.eval()
+
+    def predict(self, inputs: dict, verbose: int = 0):
+        feed = {}
+        for k in self._ACCEPTED_KEYS:
+            if k in inputs and inputs[k] is not None:
+                if k == 'static_input' and not getattr(self.net, 'has_static', False):
+                    continue
+                if k == 'seasonal_input' and not getattr(self.net, 'has_seasonal', False):
+                    continue
+                feed[k] = self._torch.from_numpy(np.asarray(inputs[k], dtype=np.float32))
+        with self._torch.no_grad():
+            out = self.net(feed)
+        return {k: v.detach().cpu().numpy() for k, v in out.items()}
+
+
 def load_artifacts(model_dir: str, with_model: bool = True,
                    backend: Optional[str] = None,
                    use_teacher: bool = False) -> dict:
     """
-    scalers / indices / config (+ ONNX, PyTorch, or Keras model) from a
-    release or training dir.
+    scalers / indices / config (+ ONNX or PyTorch model, plus optional
+    Triple-Clock `OpenFlowMeta` stacker & `tabular_gbdt.pkl` specialist)
+    from a release or training dir.
     """
     art = {}
     for name in JSON_ARTIFACTS:
@@ -139,6 +170,11 @@ def load_artifacts(model_dir: str, with_model: bool = True,
     else:
         art['model_role'] = 'default'
 
+    is_triple_clock = art['training_config'].get('architecture') == 'triple_clock_mts_lstm'
+    art['architecture'] = 'triple_clock_mts_lstm' if is_triple_clock else 'dual_clock_seq2seq'
+    art['meta_stacker'] = None
+    art['tabular_gbdt'] = None
+
     if with_model:
         onnx_path = student_onnx if (not use_teacher and os.path.exists(student_onnx)) else os.path.join(model_dir, 'lstm_model.onnx')
         if use_teacher and os.path.exists(teacher_pt):
@@ -160,11 +196,37 @@ def load_artifacts(model_dir: str, with_model: bool = True,
                     raise
                 logger.info("onnxruntime unavailable; falling back from %s", onnx_path)
         if not loaded and (req in ('torch', 'auto') and os.path.exists(pt_path)):
-            art['model'] = _TorchModelRunner(pt_path)
+            art['model'] = _TripleClockTorchRunner(pt_path) if is_triple_clock else _TorchModelRunner(pt_path)
             art['backend'] = 'torch'
             loaded = True
         if not loaded:
             raise InferenceError(f"No PyTorch or ONNX model artifact found in {model_dir} (checked {onnx_path}, {pt_path})")
+
+        # Optional Level-2 Meta-Stacker (`OpenFlowMeta.onnx` or `OpenFlowMeta.pt`)
+        meta_onnx = os.path.join(model_dir, 'OpenFlowMeta.onnx')
+        meta_pt = os.path.join(model_dir, 'OpenFlowMeta.pt')
+        if req != 'torch' and os.path.exists(meta_onnx):
+            try:
+                art['meta_stacker'] = _OnnxModelRunner(meta_onnx)
+                art['meta_backend'] = 'onnx'
+            except ImportError:
+                pass
+        if art['meta_stacker'] is None and os.path.exists(meta_pt):
+            try:
+                import meta_stacker as ms_mod
+                art['meta_stacker'] = ms_mod.load_meta_stacker(meta_pt, map_location='cpu')
+                art['meta_backend'] = 'torch'
+            except Exception as e:
+                logger.warning("Could not load OpenFlowMeta.pt: %s", e)
+
+        # Optional Level-1C Tabular GBDT Specialist (`tabular_gbdt.pkl`)
+        gbdt_path = os.path.join(model_dir, 'tabular_gbdt.pkl')
+        if os.path.exists(gbdt_path):
+            try:
+                import tabular_specialist
+                art['tabular_gbdt'] = tabular_specialist.TabularGBDTSpecialist.load(gbdt_path)
+            except Exception as e:
+                logger.warning("Could not load tabular_gbdt.pkl: %s", e)
     return art
 
 
@@ -442,7 +504,8 @@ def _mirror_disabled_sources(cfg_tc: dict, scalers: Optional[dict] = None) -> No
             disabled.add('DROUGHT')
         if _is_dead('soil_moisture'):
             disabled.add('SMAP')
-        if _is_dead('reservoir_storage') and _is_dead('reservoir_release'):
+        if (_is_dead('reservoir_storage') and _is_dead('reservoir_release')
+                and all(_is_dead(c) for c in windowing.RESERVOIR_PHYSICS_FEATURES if c in scalers)):
             disabled.add('RESERVOIR')
         if _is_dead('srad') and _is_dead('pet'):
             disabled.add('ENERGY')
@@ -470,6 +533,11 @@ def _mirror_disabled_sources(cfg_tc: dict, scalers: Optional[dict] = None) -> No
             disabled.add('PRIOR')
         if 'soil_moisture' not in all_cols:
             disabled.add('SMAP')
+        res_all = ({'reservoir_storage', 'reservoir_release', 'reservoir_observed'}
+                   | set(windowing.RESERVOIR_PHYSICS_FEATURES)
+                   | set(windowing.RESERVOIR_DECODER_FEATURES))
+        if not (all_cols & res_all):
+            disabled.add('RESERVOIR')
     for name in sorted(disabled):
         os.environ[f'OPENFLOW_DISABLE_{name}'] = '1'
 
@@ -712,6 +780,32 @@ def prepare_inputs(site_id: str, art: dict, today=None, tz: Optional[str] = None
             dec['prior_flow'] = np.nan
             dec['prior_observed'] = 0
 
+        # Zero-auth planned reservoir releases (NWS NWPS / CBRFC dam-outflow forecasts)
+        res_known_days = 0
+        want_res_dec = (
+            all(c in dec_cols for c in windowing.RESERVOIR_DECODER_FEATURES)
+            and not combine_data._disabled('OPENFLOW_DISABLE_RESERVOIR')
+        )
+        if want_res_dec:
+            try:
+                from data import get_reservoir
+                planned_rel = get_reservoir.fetch_live_planned_release(site_id, dates, tz=tz)
+                dec['reservoir_release'] = planned_rel.to_numpy(dtype=float)
+                dec['reservoir_storage'] = float(tail['reservoir_storage'].iloc[-1]) if 'reservoir_storage' in tail.columns else 0.0
+                dec['reservoir_observed'] = planned_rel.notna().astype(int).to_numpy()
+                res_known_map = cfg_tc.get('reservoir_known_days') or {}
+                if site_id in res_known_map:
+                    res_known_days = int(res_known_map[site_id])
+                else:
+                    res_known_days = get_reservoir.site_known_days(site_id, dec_days)
+            except Exception as e:
+                logger.debug("Planned reservoir release unavailable for %s: %s", site_id, e)
+                dec['reservoir_release'] = np.nan
+                dec['reservoir_observed'] = 0
+        else:
+            dec['reservoir_release'] = np.nan
+            dec['reservoir_observed'] = 0
+
         from data import build_station_attributes as bsa
         station_attrs = art.get('station_attributes') or {}
         flow_units = cfg_tc.get('flow_units', 'cfs')
@@ -743,6 +837,12 @@ def prepare_inputs(site_id: str, art: dict, today=None, tz: Optional[str] = None
                 phys_f = hydro_state.compute_physics_interactions(f, site_id=site_id)
                 for col in windowing.PHYSICS_DISTILLED_FEATURES:
                     f[col] = phys_f[col].to_numpy(dtype=float)
+            if (any(c in all_model_cols for c in windowing.RESERVOIR_PHYSICS_FEATURES)
+                    or all(c in dec_cols for c in windowing.RESERVOIR_DECODER_FEATURES)):
+                from data import hydro_state
+                res_f = hydro_state.compute_reservoir_physics(f, site_id=site_id, area_km2=area_km2)
+                for col in windowing.RESERVOIR_PHYSICS_FEATURES:
+                    f[col] = res_f[col].to_numpy(dtype=float)
             f = normalize_data.apply_scalers(f, scalers)
             # Any optional Phase 1-7 column absent from scalers stays neutral 0.0.
             for col in windowing.OPTIONAL_DATASET_FEATURES:
@@ -795,6 +895,19 @@ def prepare_inputs(site_id: str, art: dict, today=None, tz: Optional[str] = None
                     dec_X[:, dec_cols.index('upstream_change')] = windowing.upstream_change(
                         dec_X[:, up_col], dec_X[:, up_known_col], enc['upstream_flow'].iloc[-1],
                         enc['upstream_observed'].iloc[-1], hold_beyond_known=False)
+
+        if all(c in dec_cols for c in windowing.RESERVOIR_DECODER_FEATURES):
+            res_fc_col = dec_cols.index('reservoir_release_fc')
+            res_k_col = dec_cols.index('reservoir_release_known')
+            res_src = 'reservoir_release_mm' if ('reservoir_release_mm' in scalers and 'reservoir_release_mm' in decf.columns) else 'reservoir_release'
+            if res_src in decf.columns and 'reservoir_observed' in decf.columns:
+                dec_X[:, res_fc_col], dec_X[:, res_k_col] = windowing.reservoir_release_decoder_window(
+                    decf[res_src].to_numpy(dtype=float),
+                    decf['reservoir_observed'].to_numpy(dtype=float),
+                    res_known_days,
+                    float(enc[res_src].iloc[-1]) if res_src in enc.columns else 0.0,
+                    float(enc['reservoir_observed'].iloc[-1]) if 'reservoir_observed' in enc.columns else 0.0,
+                )
 
         if all(c in dec_cols for c in windowing.BASIN_PRECIP_FEATURES) and 'basin_precip_known' in dec_cols:
             bp_cols = [dec_cols.index(c) for c in windowing.BASIN_PRECIP_FEATURES]
@@ -925,13 +1038,32 @@ def prepare_inputs(site_id: str, art: dict, today=None, tz: Optional[str] = None
             if not np.isfinite(seas_X).all():
                 raise InferenceError(f"non-finite seasonal_input for {site_id}")
             inputs['seasonal_input'] = seas_X[None].astype('float32')
+
+        has_hourly_obs = False
+        if cfg_tc.get('architecture') == 'triple_clock_mts_lstm':
+            h_inputs, has_hourly_obs = _prepare_hourly_inputs(
+                site_id,
+                anchor=anchor,
+                nws_lid=(reg or {}).get('nws_lid'),
+                flow_scaler=_mean_flow_scaler(scalers),
+                daily_persistence=float(np.mean(enc_X[-1, t_idx])),
+                area_km2=area_km2,
+                flow_units=flow_units,
+                enc_hours=int(cfg_tc.get('hourly_encoder_hours', 72)),
+                dec_hours=int(cfg_tc.get('hourly_decoder_hours', 96)),
+            )
+            inputs.update(h_inputs)
+
         info = {'anchor': str(anchor.date()), 'today': str(today.date()),
                 'station_idx': station_idx, 'basin_idx': basin_idx,
                 'trained_station': station_idx > 0, 'bridged_weather_days': bridged,
                 'weather_forecast_days': int(known_wx.sum()),
                 'upstream_known_days': known_days,
+                'reservoir_known_days': res_known_days,
                 'flow_units': flow_units,
-                'area_km2': area_km2}
+                'area_km2': area_km2,
+                'architecture': cfg_tc.get('architecture', 'dual_clock_seq2seq'),
+                'has_hourly_obs': has_hourly_obs}
         return {'inputs': inputs, 'anchor': anchor, 'dates': dates, 'info': info}
     finally:
         for k, v in saved_env.items():
@@ -941,49 +1073,128 @@ def prepare_inputs(site_id: str, art: dict, today=None, tz: Optional[str] = None
                 os.environ[k] = v
 
 
+def _mean_flow_scaler(scalers: dict) -> dict:
+    """Average Min Flow / Max Flow scaler params for single-channel hourly & GBDT heads."""
+    lo = scalers.get('Min Flow') or {'mean': 0.0, 'scale': 1.0, 'transform': 'log1p'}
+    hi = scalers.get('Max Flow') or lo
+    return {
+        'mean': 0.5 * (float(lo.get('mean', 0.0)) + float(hi.get('mean', 0.0))),
+        'scale': 0.5 * (float(lo.get('scale', 1.0)) + float(hi.get('scale', 1.0))),
+        'transform': hi.get('transform', lo.get('transform', 'log1p')),
+    }
+
+
+def _prepare_hourly_inputs(
+    site_id: str,
+    anchor: pd.Timestamp,
+    nws_lid: Optional[str],
+    flow_scaler: dict,
+    daily_persistence: float,
+    *,
+    area_km2: Optional[float] = None,
+    flow_units: str = 'cfs',
+    enc_hours: int = 72,
+    dec_hours: int = 96,
+) -> tuple:
+    """
+    Assemble Clock 3 native hourly inputs (`hourly_encoder_input`,
+    `hourly_decoder_input`, `hourly_persistence_input`) for Triple-Clock live
+    inference. Uses live NWPS hourly observations when available, falling back
+    cleanly to cyclic time features + daily persistence anchor.
+    """
+    import hourly_windowing as hw
+
+    n_enc_f = len(hw.HOURLY_ENCODER_FEATURES)
+    n_dec_f = len(hw.HOURLY_DECODER_FEATURES)
+    h_enc = np.zeros((1, enc_hours, n_enc_f), dtype='float32')
+    h_dec = np.zeros((1, dec_hours, n_dec_f), dtype='float32')
+    h_pers = np.array([[float(daily_persistence)]], dtype='float32')
+
+    anchor_utc = pd.Timestamp(anchor).normalize().tz_localize('UTC') + pd.Timedelta(hours=23)
+    enc_times = pd.date_range(anchor_utc - pd.Timedelta(hours=enc_hours - 1), periods=enc_hours, freq='h', tz='UTC')
+    dec_times = pd.date_range(anchor_utc + pd.Timedelta(hours=1), periods=dec_hours, freq='h', tz='UTC')
+
+    es, ec = hw.add_hourly_cyclical_features(enc_times)
+    ds, dc = hw.add_hourly_cyclical_features(dec_times)
+    h_enc[0, :, hw.HOURLY_ENCODER_FEATURES.index('hour_sin')] = es
+    h_enc[0, :, hw.HOURLY_ENCODER_FEATURES.index('hour_cos')] = ec
+    h_dec[0, :, hw.HOURLY_DECODER_FEATURES.index('lead_hour_norm')] = (
+        np.arange(1, dec_hours + 1, dtype='float32') / float(dec_hours)
+    )
+    h_dec[0, :, hw.HOURLY_DECODER_FEATURES.index('hour_sin')] = ds
+    h_dec[0, :, hw.HOURLY_DECODER_FEATURES.index('hour_cos')] = dc
+
+    has_obs = False
+    if nws_lid:
+        try:
+            obs = nwps.parse_series(nwps.get_stageflow(nws_lid), 'observed')
+            obs = obs.dropna(subset=['flow_cfs']) if obs is not None and not obs.empty else pd.DataFrame()
+            if not obs.empty:
+                raw_h = pd.DataFrame({'time_utc': obs['time'], 'flow_cfs': obs['flow_cfs']})
+                h_idx = hw.build_station_hourly_index(
+                    raw_h,
+                    flow_scaler=flow_scaler,
+                    area_km2=area_km2,
+                    specific_discharge=(flow_units == 'mm_day'),
+                )
+                if not h_idx.empty:
+                    q_s = h_idx['q_hourly'].reindex(enc_times).interpolate(limit=6).ffill().bfill()
+                    if q_s.notna().all():
+                        h_enc[0, :, hw.HOURLY_ENCODER_FEATURES.index('q_hourly')] = q_s.to_numpy(dtype='float32')
+                        h_pers[0, 0] = float(q_s.iloc[-1])
+                        has_obs = True
+        except Exception as e:
+            logger.debug("Clock 3 NWPS hourly obs unavailable for %s (%s)", site_id, e)
+
+    return {
+        'hourly_encoder_input': h_enc,
+        'hourly_decoder_input': h_dec,
+        'hourly_persistence_input': h_pers,
+    }, has_obs
+
+
 def band_columns(quantiles) -> list:
     """Column names predict() adds for a model with the band, e.g. 'max_q05_cfs'."""
     return [f'{side}_q{round(q * 100):02d}_cfs' for side in ('min', 'max')
             for q in quantiles if q != 0.5]
 
 
-def predict(art: dict, prepared: dict) -> pd.DataFrame:
-    """
-    Run the model; DataFrame[Date, min_cfs, max_cfs] for the decoder days.
+def _inv_flow(z, params: dict, flow_units: str, area_km2: Optional[float]) -> np.ndarray:
+    x = np.asarray(z, dtype=float) * float(params['scale']) + float(params['mean'])
+    val = np.expm1(x) if params.get('transform') == 'log1p' else x
+    if flow_units == 'mm_day' and area_km2:
+        val = normalize_data.specific_to_cfs(val, area_km2)
+    return np.maximum(val, 0.0)
 
-    A model with the probabilistic band (training_config.quantiles) adds the
-    forecast quantiles of the daily low and high, e.g. max_q05_cfs ..
-    max_q95_cfs (the 0.5 quantile is min_cfs / max_cfs themselves).
-    """
-    pred = art['model'].predict(prepared['inputs'], verbose=0)
+
+def _decode_prediction_dict(pred, art: dict, prepared: dict) -> dict:
+    """Decode Dual-Clock or Triple-Clock model outputs into daily + optional native hourly DataFrames."""
     if isinstance(pred, dict):
-        out = pred['persistence_plus_delta'][0]
-        band = pred.get('flow_quantiles')
+        if 'daily_flow' in pred:
+            out = pred['daily_flow'][0]
+            band = pred.get('daily_quantiles')
+        else:
+            out = pred['persistence_plus_delta'][0]
+            band = pred.get('flow_quantiles')
     else:
         out = pred[0]
         band = None
+
     tf_ = windowing.TARGET_FEATURES
     sc = art['scalers']
     tc = art.get('training_config') or {}
     flow_units = tc.get('flow_units', 'cfs')
     area_km2 = (prepared.get('info') or {}).get('area_km2')
 
-    def inv(z, col):
-        p = sc[col]
-        x = z * p['scale'] + p['mean']
-        val = np.expm1(x) if p.get('transform') == 'log1p' else x
-        if flow_units == 'mm_day' and area_km2:
-            val = normalize_data.specific_to_cfs(val, area_km2)
-        return val
-    lo = inv(out[:, tf_.index('Min Flow')], 'Min Flow')
-    hi = inv(out[:, tf_.index('Max Flow')], 'Max Flow')
+    lo = _inv_flow(out[:, tf_.index('Min Flow')], sc['Min Flow'], flow_units, area_km2)
+    hi = _inv_flow(out[:, tf_.index('Max Flow')], sc['Max Flow'], flow_units, area_km2)
     swapped = lo > hi
     frame = pd.DataFrame({'Date': prepared['dates'], 'min_cfs': np.where(swapped, hi, lo),
                           'max_cfs': np.where(swapped, lo, hi)})
     quantiles = tc.get('quantiles')
     if band is not None and quantiles:
-        min_v = inv(band[0][:, tf_.index('Min Flow'), :], 'Min Flow')
-        max_v = inv(band[0][:, tf_.index('Max Flow'), :], 'Max Flow')
+        min_v = _inv_flow(band[0][:, tf_.index('Min Flow'), :], sc['Min Flow'], flow_units, area_km2)
+        max_v = _inv_flow(band[0][:, tf_.index('Max Flow'), :], sc['Max Flow'], flow_units, area_km2)
         side_values = {
             'min': np.where(swapped[:, None], max_v, min_v),
             'max': np.where(swapped[:, None], min_v, max_v),
@@ -993,7 +1204,94 @@ def predict(art: dict, prepared: dict) -> pd.DataFrame:
             for i, q in enumerate(quantiles):
                 if q != 0.5:
                     frame[f'{side}_q{round(q * 100):02d}_cfs'] = values[:, i]
-    return frame
+
+    hourly_df = None
+    if isinstance(pred, dict) and 'hourly_flow' in pred:
+        mean_sc = _mean_flow_scaler(sc)
+        h_raw = np.asarray(pred['hourly_flow'][0, :, 0], dtype=float)
+        h_cfs = _inv_flow(h_raw, mean_sc, flow_units, area_km2)
+        anchor_utc = pd.Timestamp(prepared['anchor']).normalize().tz_localize('UTC') + pd.Timedelta(hours=23)
+        h_times = pd.date_range(anchor_utc + pd.Timedelta(hours=1), periods=len(h_cfs), freq='h', tz='UTC')
+        h_cols = {'time_utc': h_times, 'flow_cfs': h_cfs}
+        hq = pred.get('hourly_quantiles')
+        if hq is not None and quantiles:
+            hq_vals = _inv_flow(hq[0, :, 0, :], mean_sc, flow_units, area_km2)
+            h_cols['q05_cfs'] = np.minimum(hq_vals[:, 0], h_cfs)
+            h_cols['q95_cfs'] = np.maximum(hq_vals[:, -1], h_cfs)
+        hourly_df = pd.DataFrame(h_cols)
+
+        # Extend Days 5..14 with mass-conserving diurnal wave when tail_diurnal is present
+        if 'tail_diurnal' in pred and len(frame) > len(h_cfs) // 24:
+            try:
+                import triple_clock_model as tcm
+                n_h_days = len(h_cfs) // 24
+                tail_diur = np.asarray(pred['tail_diurnal'][0], dtype=float)
+                n_tail = min(len(frame) - n_h_days, tail_diur.shape[0])
+                if n_tail > 0:
+                    d_mid = 0.5 * (frame['min_cfs'].to_numpy(dtype=float) + frame['max_cfs'].to_numpy(dtype=float))
+                    tail_cfs = tcm.synthesize_tail_hourly(
+                        d_mid[n_h_days:n_h_days + n_tail][None, :],
+                        tail_diur[:n_tail][None, :, :],
+                    )[0]
+                    t_times = pd.date_range(h_times[-1] + pd.Timedelta(hours=1), periods=len(tail_cfs), freq='h', tz='UTC')
+                    t_cols = {'time_utc': t_times, 'flow_cfs': tail_cfs}
+                    if 'q05_cfs' in h_cols and 'min_q05_cfs' in frame.columns and 'max_q95_cfs' in frame.columns:
+                        d_lo = 0.5 * (frame['min_q05_cfs'].to_numpy(dtype=float) + frame['max_q05_cfs'].to_numpy(dtype=float))
+                        d_hi = 0.5 * (frame['min_q95_cfs'].to_numpy(dtype=float) + frame['max_q95_cfs'].to_numpy(dtype=float))
+                        ratio_lo = np.repeat(np.clip(d_lo[n_h_days:n_h_days + n_tail] / np.maximum(d_mid[n_h_days:n_h_days + n_tail], 1e-6), 0.0, 1.0), 24)
+                        ratio_hi = np.repeat(np.maximum(d_hi[n_h_days:n_h_days + n_tail] / np.maximum(d_mid[n_h_days:n_h_days + n_tail], 1e-6), 1.0), 24)
+                        t_cols['q05_cfs'] = tail_cfs * ratio_lo
+                        t_cols['q95_cfs'] = tail_cfs * ratio_hi
+                    hourly_df = pd.concat([hourly_df, pd.DataFrame(t_cols)], ignore_index=True)
+            except Exception as e:
+                logger.debug("Tail diurnal synthesis skipped: %s", e)
+
+    gbdt_df = None
+    if art.get('tabular_gbdt') is not None:
+        try:
+            inp = prepared['inputs']
+            g_scaled = art['tabular_gbdt'].predict(
+                inp['encoder_input'], inp['decoder_input'],
+                inp['persistence_input'], static_X=inp.get('static_input'),
+            )[0]
+            g_cfs = _inv_flow(g_scaled, _mean_flow_scaler(sc), flow_units, area_km2)
+            gbdt_df = pd.DataFrame({'Date': prepared['dates'][:len(g_cfs)], 'gbdt_cfs': g_cfs})
+        except Exception as e:
+            logger.warning("Tabular GBDT specialist prediction skipped: %s", e)
+
+    return {'daily': frame, 'hourly': hourly_df, 'gbdt_daily': gbdt_df}
+
+
+def predict(art: dict, prepared: dict) -> pd.DataFrame:
+    """
+    Run the model; DataFrame[Date, min_cfs, max_cfs] for the decoder days.
+
+    Supports both Dual-Clock (`persistence_plus_delta` / `flow_quantiles`) and
+    Triple-Clock (`daily_flow` / `daily_quantiles`) models seamlessly.
+    """
+    pred = art['model'].predict(prepared['inputs'], verbose=0)
+    return _decode_prediction_dict(pred, art, prepared)['daily']
+
+
+def predict_full(art: dict, prepared: dict) -> dict:
+    """
+    Run the primary neural model (+ optional `tabular_gbdt` specialist) and
+    return `{'daily', 'hourly', 'gbdt_daily'}`.
+    """
+    pred = art['model'].predict(prepared['inputs'], verbose=0)
+    return _decode_prediction_dict(pred, art, prepared)
+
+
+def _station_dor(site_id: str, station_attributes: Optional[dict]) -> float:
+    entry = (station_attributes or {}).get(site_id)
+    if not isinstance(entry, dict):
+        return 0.0
+    feats = entry.get('features') or {}
+    if feats.get('dor') is not None and np.isfinite(feats['dor']):
+        return float(feats['dor'])
+    if feats.get('dam_storage_ratio') is not None and np.isfinite(feats['dam_storage_ratio']):
+        return float(feats['dam_storage_ratio']) * 100.0
+    return 0.0
 
 
 def predict_from_feed(art: dict, payload: dict) -> pd.DataFrame:
@@ -1023,9 +1321,24 @@ def verified_skill(art: dict, site_id: str, leads=(1, 3, 7)) -> Optional[dict]:
 
 def forecast(site_id: str, model_dir: str, today=None, art: Optional[dict] = None,
              use_teacher: bool = False) -> dict:
-    """End to end: {'daily': DataFrame, 'info': {...}, 'version': str|None, 'verified': dict|None}."""
+    """
+    End to end:
+      {'daily': DataFrame, 'hourly': DataFrame|None, 'gbdt_daily': DataFrame|None,
+       'meta_stacker': object|None, 'meta_flow_scaler': dict|None, 'dor': float,
+       'info': {...}, 'version': str|None, 'verified': dict|None}.
+    """
     art = art or load_artifacts(model_dir, use_teacher=use_teacher)
     prepared = prepare_inputs(site_id, art, today=today)
-    daily = predict(art, prepared)
-    return {'daily': daily, 'info': prepared['info'], 'version': art.get('version'),
-            'verified': verified_skill(art, site_id)}
+    decoded = predict_full(art, prepared)
+    meta_sc = _mean_flow_scaler(art['scalers']) if art.get('meta_stacker') is not None else None
+    return {
+        'daily': decoded['daily'],
+        'hourly': decoded['hourly'],
+        'gbdt_daily': decoded['gbdt_daily'],
+        'meta_stacker': art.get('meta_stacker'),
+        'meta_flow_scaler': meta_sc,
+        'dor': _station_dor(site_id, art.get('station_attributes')),
+        'info': prepared['info'],
+        'version': art.get('version'),
+        'verified': verified_skill(art, site_id),
+    }
