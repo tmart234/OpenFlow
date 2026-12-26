@@ -287,11 +287,11 @@ jobs:
         OPENFLOW_PRUNE_DEAD_FEATURES: ${{ needs.resolve-config.outputs.prune_dead_features == 'true' && '1' || '0' }}
         OPENFLOW_SEASONAL_ENCODER: ${{ needs.resolve-config.outputs.use_seasonal_encoder == 'true' && '1' || '0' }}
         OPENFLOW_LOSS: ${{ needs.resolve-config.outputs.loss_type }}
-        OPENFLOW_HUBER_DELTA: ${{ needs.resolve-config.outputs.huber_delta || '0.5' }}
-        OPENFLOW_UNDERPREDICT_WEIGHT: ${{ needs.resolve-config.outputs.underpredict_weight || '1.6' }}
-        OPENFLOW_PEAK_LOSS_WEIGHT: ${{ needs.resolve-config.outputs.peak_loss_weight || '0.4' }}
-        OPENFLOW_EVENT_WEIGHT: ${{ needs.resolve-config.outputs.event_weight || '2.0' }}
-        OPENFLOW_LEAD_WEIGHT_POWER: ${{ needs.resolve-config.outputs.lead_weight_power || '1.25' }}
+        OPENFLOW_HUBER_DELTA: ${{ needs.resolve-config.outputs.huber_delta || '0.12' }}
+        OPENFLOW_UNDERPREDICT_WEIGHT: ${{ needs.resolve-config.outputs.underpredict_weight || '1.05' }}
+        OPENFLOW_PEAK_LOSS_WEIGHT: ${{ needs.resolve-config.outputs.peak_loss_weight || '0.06' }}
+        OPENFLOW_EVENT_WEIGHT: ${{ needs.resolve-config.outputs.event_weight || '1.5' }}
+        OPENFLOW_LEAD_WEIGHT_POWER: ${{ needs.resolve-config.outputs.lead_weight_power || '1.5' }}
         OPENFLOW_FORGET_GATE_BIAS: ${{ needs.resolve-config.outputs.forget_gate_bias }}
         OPENFLOW_LSTM_UNITS: ${{ needs.resolve-config.outputs.lstm_units }}
         OPENFLOW_SEASONAL_UNITS: ${{ needs.resolve-config.outputs.seasonal_units || '32' }}

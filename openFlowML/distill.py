@@ -487,9 +487,9 @@ def distill_dual_clock_teacher_to_student(
     device: str = 'cpu',
     bf16: bool = False,
     loss_type: str = 'huber',
-    huber_delta: float = 0.25,
-    underpredict_weight: float = 1.15,
-    peak_loss_weight: float = 0.15,
+    huber_delta: float = 0.12,
+    underpredict_weight: float = 1.05,
+    peak_loss_weight: float = 0.06,
     lead_weight_power: float = 1.5,
 ) -> Tuple[nn.Module, Dict[str, float]]:
     """
