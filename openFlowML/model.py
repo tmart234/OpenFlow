@@ -38,6 +38,8 @@ import tensorflow as tf
 from tensorflow.keras import layers, Model
 from tensorflow.keras.optimizers import Adam
 
+import training_utils
+
 
 class StationDropout(layers.Layer):
     """
@@ -628,23 +630,8 @@ def band_calibration(quantiles_pred, point_pred, y, quantiles, lo=0.25, hi=4.0):
     """
     Per-lead, per-target, per-side scale factors (H, T, 2) for the band's gaps
     (normalised split-conformal; Lei et al. 2018, Romano et al. 2019).
-
-    On held-out windows the outer quantiles should cover 1 - q_low below and
-    q_high above the median. For each lead day / target,
-      lower = (1 - q_low) quantile of (median - y) / (median - q_low_pred)
-      upper = q_high       quantile of (y - median) / (q_high_pred - median)
-    i.e. the factor that makes the outer quantiles hit their nominal level on
-    these windows; every gap on that side scales by it, so the quantiles stay
-    ordered. Clipped to [lo, hi].
     """
-    q = np.asarray(quantiles_pred, dtype='float64')
-    m = np.asarray(point_pred, dtype='float64')
-    y = np.asarray(y, dtype='float64')
-    r_lo = (m - y) / np.maximum(m - q[..., 0], 1e-6)
-    r_hi = (y - m) / np.maximum(q[..., -1] - m, 1e-6)
-    lower = np.quantile(r_lo, 1.0 - quantiles[0], axis=0)
-    upper = np.quantile(r_hi, quantiles[-1], axis=0)
-    return np.clip(np.stack([lower, upper], axis=-1), lo, hi).astype('float32')
+    return training_utils.band_calibration_numpy(quantiles_pred, point_pred, y, quantiles, lo=lo, hi=hi)
 
 
 def set_band_scale(net, scale):

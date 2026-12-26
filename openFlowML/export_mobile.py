@@ -402,12 +402,10 @@ def export_tflite(h5_path, out_path, config):
     return None, None
 
 
-def _sha256(path):
-    h = hashlib.sha256()
-    with open(path, 'rb') as f:
-        for chunk in iter(lambda: f.read(1 << 20), b''):
-            h.update(chunk)
-    return h.hexdigest()
+import training_utils
+
+
+_sha256 = training_utils.sha256_file
 
 
 def write_manifest(base_path, config, artifact_files, tflite_mode,

@@ -162,7 +162,6 @@ PRIORITY_REGIONAL_SITES = (
     'USGS:09172500',  # San Miguel River near Placerville, CO
     'USGS:09169500',  # Dolores River at Bedrock, CO
     'USGS:07091500',  # Arkansas River at Salida, CO
-    'USGS:06751150',  # North Fork Cache la Poudre River below Halligan
     'USGS:06620000',  # North Platte River near Northgate, CO
     # Wyoming key basins (Green, Snake, North Platte, Wind/Bighorn, Shoshone)
     'USGS:09209400',  # Green River near La Barge, WY
@@ -204,6 +203,7 @@ def filter_candidates(candidates: Sequence[dict], *,
                       min_area_km2: float = 25.0,
                       max_area_km2: float = 150000.0,
                       max_stale_days: int = 60,
+                      max_dry_frac: float = 0.15,
                       max_per_huc8: int = 2,
                       max_per_state: Optional[int] = 15,
                       state_quotas: Optional[Dict[str, int]] = None,
@@ -254,9 +254,12 @@ def filter_candidates(candidates: Sequence[dict], *,
         completeness = min(count / float(max(span_days, 1)), 1.0)
         if completeness < min_completeness:
             continue
-        # Skip obvious canal/ditch/diversion names even when typed ST in NWIS.
+        dry_frac = c.get('dry_frac')
+        if dry_frac is not None and float(dry_frac) >= float(max_dry_frac):
+            continue
+        # Skip obvious canal/ditch/diversion/wash names even when typed ST in NWIS.
         nm_lower = str(c.get('name') or '').lower()
-        if any(bad in nm_lower for bad in ('canal', 'ditch', 'diversion', 'wasteway', 'drain ', 'tunnel')):
+        if any(bad in nm_lower for bad in ('canal', 'ditch', 'diversion', 'wasteway', 'drain ', 'tunnel', 'wash ', 'arroyo')):
             continue
 
         enriched = dict(c)

@@ -21,12 +21,26 @@ from typing import Dict, Optional
 
 DEFAULT_LOG = os.path.expanduser("~/openflow_rtx6000.log")
 
+
+def _regional_site_count() -> int:
+    repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    path = os.path.join(repo_root, ".github", "site_ids_regional.txt")
+    try:
+        with open(path) as f:
+            n = sum(1 for ln in f if ln.strip() and not ln.strip().startswith("#"))
+            if n > 0:
+                return n
+    except OSError:
+        pass
+    return 192
+
+
 # Ordered pipeline stages: (key, label, marker_regex, default_weight_min)
 STAGES = [
     ("smap",   "1. NASA Earthdata SMAP",       r"Pre-extracting NASA Earthdata SMAP", 360.0),
     ("era5",   "2. Open-Meteo S3 ERA5/SWE",    r"Pre-extracting Open-Meteo S3 ERA5",   35.0),
     ("nwm",    "3. NOAA NWM v3.0 S3 Priors",   r"Pre-extracting NOAA NWM v3\.0",       75.0),
-    ("fstore", "4. Feature Store Sync (210)",  r"Syncing Feature Store",               80.0),
+    ("fstore", f"4. Feature Store Sync ({_regional_site_count()})", r"Syncing Feature Store", 80.0),
     ("refc",   "5. Archived Weather Forecasts", r"get_gefs_reforecast|\(issue_date",     5.0),
     ("train",  "6. RTX 6000 Ada Training",     r"Compute configured:|PyTorch compute:|Training member|Epoch 1/", 180.0),
     ("export", "7. Quality Gate & Export",     r"Running held-out quality gate|Exporting CoreML|ONNX export verified|CoreML export complete", 5.0),
@@ -215,7 +229,7 @@ def parse_log(log_path: str) -> dict:
             min_per_ep = (sum(recent) / len(recent)) / 60.0
             rem_ep = max(1, est_total_ep - n_epochs)
             stage_eta_min["train"] = rem_ep * min_per_ep
-            eta_str = f", {_fmt_min(min_per_ep)}/ep, eta {_fmt_min(stage_eta_min["train"])}"
+            eta_str = f", {_fmt_min(min_per_ep)}/ep, eta {_fmt_min(stage_eta_min['train'])}"
         details["train"] = f"{phase}, ep {n_epochs}/~{est_total_ep}{eta_str}"
 
     if done_all:

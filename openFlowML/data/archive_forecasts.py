@@ -213,7 +213,7 @@ def archive_live_for_site(
 
     try:
         wx = get_forecast.get_open_meteo_multimodel_forecast(
-            float(lat), float(lon), tz=tz, forecast_days=forecast_days,
+            float(lat), float(lon), days=forecast_days, timezone=tz,
         )
         if wx is not None and not wx.empty:
             r = normalize_snapshot_rows(site_id, 'multimodel_nwp', wx, issue_date=issue_date)
@@ -255,10 +255,20 @@ def archive_live_for_site(
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description='Archive daily operational forecasts (Phase C)')
     parser.add_argument('--archive-dir', default='forecast_archive')
-    parser.add_argument('--site', action='append', required=True, help='Site ID(s) to archive')
+    parser.add_argument('--site', action='append', default=[], help='Site ID(s) to archive')
+    parser.add_argument('--all-registry', action='store_true',
+                        help='Archive all registered sites from data/upstream_gauges.json')
     parser.add_argument('--forecast-days', type=int, default=14)
     args = parser.parse_args(argv)
-    for sid in args.site:
+    sites = list(args.site)
+    if args.all_registry:
+        from data import get_upstream
+        for sid in sorted((get_upstream.load_registry() or {}).keys()):
+            if sid not in sites:
+                sites.append(sid)
+    if not sites:
+        parser.error('Provide at least one --site or pass --all-registry')
+    for sid in sites:
         counts = archive_live_for_site(sid, args.archive_dir, forecast_days=args.forecast_days)
         logger.info("Archived %s: %s", sid, counts)
     return 0

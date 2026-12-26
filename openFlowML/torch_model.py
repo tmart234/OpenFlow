@@ -29,6 +29,8 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+import training_utils
+
 logger = logging.getLogger(__name__)
 
 POINT_OUTPUT = 'persistence_plus_delta'
@@ -456,8 +458,8 @@ def compute_point_loss(
     y_pred: torch.Tensor,
     sample_weights: Optional[torch.Tensor] = None,
     loss_type: str = 'huber',
-    huber_delta: float = 0.05,
-    underpredict_weight: float = 1.5,
+    huber_delta: float = 0.5,
+    underpredict_weight: float = 1.6,
     nse_per_station_weighted: bool = False,
     nse_eps: float = 0.1,
 ) -> torch.Tensor:
@@ -496,6 +498,88 @@ def compute_point_loss(
     return per_step.mean()
 
 
+def compute_peak_loss(
+    y_true: torch.Tensor,
+    y_pred: torch.Tensor,
+    persistence: Optional[torch.Tensor] = None,
+    sample_weights: Optional[torch.Tensor] = None,
+    huber_delta: float = 0.5,
+    underpredict_weight: float = 1.8,
+    horizons: Sequence[int] = (7, 14),
+    rise_threshold: float = 0.08,
+) -> torch.Tensor:
+    """
+    Spike-preserving multi-horizon peak-magnitude loss over `(B, H, T)` targets.
+
+    Combines two complementary asymmetric Huber peak terms for each horizon `h`:
+      1. Global window peak (`max_t y_pred[:, :h]` vs `max_t y_true[:, :h]`):
+         directly targets the held-out `peak_ratio` metric.
+      2. Timing-aligned local peak (`max` of `y_pred` within `+-1` day of the
+         true peak day `argmax_t y_true[:, :h]`): directs gradient to the true
+         crest window rather than inflating Day 1 when a flood peaks later.
+
+    When `persistence` `(B, T)` is supplied, gates and weights each window by
+    observed rise above persistence (`relu(true_peak - persistence - rise_threshold)`)
+    so steady/receding baseflow days receive zero upward bias while rising storm
+    and snowmelt crests get strong peak-matching gradients.
+    """
+    yt = y_true.float()
+    yp = y_pred.float()
+    H = int(yt.shape[1])
+    active_h = [int(h) for h in horizons if 0 < int(h) <= H]
+    if not active_h:
+        active_h = [H]
+
+    d = float(huber_delta)
+    uw = float(underpredict_weight)
+    pers = persistence.float() if persistence is not None else None
+
+    sw_b = None
+    if sample_weights is not None:
+        sw_t = sample_weights.float()
+        sw_b = sw_t.mean(dim=-1) if sw_t.ndim > 1 else sw_t  # (B,)
+
+    def _asym_huber(target: torch.Tensor, pred: torch.Tensor) -> torch.Tensor:
+        err = target - pred
+        abs_err = torch.abs(err)
+        quad = torch.clamp(abs_err, max=d)
+        lin = abs_err - quad
+        hub = 0.5 * quad * quad + d * lin
+        w_a = torch.where(err > 0.0, torch.full_like(err, uw), torch.ones_like(err))
+        return w_a * hub
+
+    total = yp.new_zeros(())
+    for h in active_h:
+        yt_h = yt[:, :h, :]
+        yp_h = yp[:, :h, :]
+        true_peak, t_star = yt_h.max(dim=1)        # (B, T), (B, T)
+        pred_peak = yp_h.max(dim=1).values         # (B, T)
+
+        t_idx = t_star.unsqueeze(1)                # (B, 1, T)
+        t_prev = torch.clamp(t_idx - 1, 0, h - 1)
+        t_next = torch.clamp(t_idx + 1, 0, h - 1)
+        p_prev = torch.gather(yp_h, 1, t_prev).squeeze(1)
+        p_mid = torch.gather(yp_h, 1, t_idx).squeeze(1)
+        p_next = torch.gather(yp_h, 1, t_next).squeeze(1)
+        pred_near = torch.maximum(torch.maximum(p_prev, p_mid), p_next)
+
+        per_bt = 0.5 * _asym_huber(true_peak, pred_peak) + 0.5 * _asym_huber(true_peak, pred_near)
+        if pers is not None:
+            rise_mag = F.relu(true_peak - pers - float(rise_threshold))
+            rise_w = torch.clamp(rise_mag / 0.25, 0.0, 2.0)  # (B, T)
+            if sw_b is not None:
+                rise_w = rise_w * sw_b.unsqueeze(-1)
+            denom = rise_w.mean().clamp(min=0.10)
+            h_loss = (per_bt * rise_w).mean() / denom
+        else:
+            if sw_b is not None:
+                h_loss = (per_bt.mean(dim=-1) * sw_b).mean()
+            else:
+                h_loss = per_bt.mean()
+        total = total + h_loss
+    return total / float(len(active_h))
+
+
 def compute_pinball_loss(
     y_true: torch.Tensor,
     q_pred: torch.Tensor,
@@ -528,14 +612,7 @@ def band_modules(net: nn.Module) -> List[QuantileBand]:
 
 def band_calibration(quantiles_pred, point_pred, y, quantiles, lo: float = 0.25, hi: float = 4.0) -> np.ndarray:
     """Normalised split-conformal per-lead, per-target, per-side scale factors (H, T, 2)."""
-    q = np.asarray(quantiles_pred, dtype='float64')
-    m = np.asarray(point_pred, dtype='float64')
-    y = np.asarray(y, dtype='float64')
-    r_lo = (m - y) / np.maximum(m - q[..., 0], 1e-6)
-    r_hi = (y - m) / np.maximum(q[..., -1] - m, 1e-6)
-    lower = np.quantile(r_lo, 1.0 - quantiles[0], axis=0)
-    upper = np.quantile(r_hi, quantiles[-1], axis=0)
-    return np.clip(np.stack([lower, upper], axis=-1), lo, hi).astype('float32')
+    return training_utils.band_calibration_numpy(quantiles_pred, point_pred, y, quantiles, lo=lo, hi=hi)
 
 
 def _to_device_dict(batch: Dict[str, Union[np.ndarray, torch.Tensor]], device: torch.device) -> Dict[str, torch.Tensor]:

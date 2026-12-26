@@ -205,6 +205,7 @@ def distill_teacher_to_student(
     student_seasonal_units: int = 32,
     student_hourly_units: int = 64,
     alpha_gt: float = 0.30,
+    huber_delta: float = 0.5,
     epochs: int = 15,
     batch_size: int = 64,
     lr: float = 2e-3,
@@ -278,34 +279,35 @@ def distill_teacher_to_student(
             st_out = student(bx)
 
             # Soft-target KD loss across every output head
+            kd_delta = float(huber_delta)
             kd_loss = F.huber_loss(
                 st_out['daily_flow'],
                 torch.from_numpy(t_cache['daily_flow'][idx]).to(dev),
-                delta=0.25,
+                delta=kd_delta,
             )
             if 'daily_quantiles' in st_out and 'daily_quantiles' in t_cache:
                 kd_loss = kd_loss + 0.5 * F.huber_loss(
                     st_out['daily_quantiles'],
                     torch.from_numpy(t_cache['daily_quantiles'][idx]).to(dev),
-                    delta=0.25,
+                    delta=kd_delta,
                 )
             if 'hourly_flow' in st_out and 'hourly_flow' in t_cache:
                 kd_loss = kd_loss + F.huber_loss(
                     st_out['hourly_flow'],
                     torch.from_numpy(t_cache['hourly_flow'][idx]).to(dev),
-                    delta=0.25,
+                    delta=kd_delta,
                 )
             if 'hourly_quantiles' in st_out and 'hourly_quantiles' in t_cache:
                 kd_loss = kd_loss + 0.5 * F.huber_loss(
                     st_out['hourly_quantiles'],
                     torch.from_numpy(t_cache['hourly_quantiles'][idx]).to(dev),
-                    delta=0.25,
+                    delta=kd_delta,
                 )
             if 'tail_diurnal' in st_out and 'tail_diurnal' in t_cache:
                 kd_loss = kd_loss + 0.2 * F.huber_loss(
                     st_out['tail_diurnal'],
                     torch.from_numpy(t_cache['tail_diurnal'][idx]).to(dev),
-                    delta=0.25,
+                    delta=kd_delta,
                 )
 
             loss = kd_weight * kd_loss
@@ -484,6 +486,10 @@ def distill_dual_clock_teacher_to_student(
     seed: int = 101,
     device: str = 'cpu',
     bf16: bool = False,
+    loss_type: str = 'asymmetric_huber',
+    huber_delta: float = 0.5,
+    underpredict_weight: float = 1.6,
+    peak_loss_weight: float = 0.4,
 ) -> Tuple[nn.Module, Dict[str, float]]:
     """
     Asymmetric SMAP Knowledge Distillation for Dual-Clock `FlowSeq2SeqModel`
@@ -572,14 +578,43 @@ def distill_dual_clock_teacher_to_student(
 
             with torch.amp.autocast(device_type=dev.type, dtype=torch.bfloat16, enabled=use_amp):
                 s_out = student(bx_s)
-                kd_loss = F.huber_loss(s_out[tm.POINT_OUTPUT].float(), t_out[tm.POINT_OUTPUT].float(), delta=0.25)
+                s_pt = s_out[tm.POINT_OUTPUT].float()
+                t_pt = t_out[tm.POINT_OUTPUT].float()
+                pers_t = bx_s.get('persistence_input')
+                kd_loss = tm.compute_point_loss(
+                    t_pt, s_pt,
+                    loss_type=loss_type,
+                    huber_delta=huber_delta,
+                    underpredict_weight=underpredict_weight,
+                )
+                if peak_loss_weight and float(peak_loss_weight) > 0.0:
+                    kd_loss = kd_loss + float(peak_loss_weight) * tm.compute_peak_loss(
+                        t_pt, s_pt,
+                        persistence=pers_t,
+                        huber_delta=huber_delta,
+                        underpredict_weight=max(float(underpredict_weight), 1.5),
+                    )
                 if tm.QUANTILE_OUTPUT in s_out and tm.QUANTILE_OUTPUT in t_out:
                     kd_loss = kd_loss + 0.5 * F.huber_loss(
-                        s_out[tm.QUANTILE_OUTPUT].float(), t_out[tm.QUANTILE_OUTPUT].float(), delta=0.25
+                        s_out[tm.QUANTILE_OUTPUT].float(),
+                        t_out[tm.QUANTILE_OUTPUT].float(),
+                        delta=float(huber_delta),
                     )
                 loss = kd_weight * kd_loss
                 if gt_weight > 0.0:
-                    gt_l = tm.compute_point_loss(by_t, s_out[tm.POINT_OUTPUT].float(), loss_type='huber')
+                    gt_l = tm.compute_point_loss(
+                        by_t, s_pt,
+                        loss_type=loss_type,
+                        huber_delta=huber_delta,
+                        underpredict_weight=underpredict_weight,
+                    )
+                    if peak_loss_weight and float(peak_loss_weight) > 0.0:
+                        gt_l = gt_l + float(peak_loss_weight) * tm.compute_peak_loss(
+                            by_t, s_pt,
+                            persistence=pers_t,
+                            huber_delta=huber_delta,
+                            underpredict_weight=max(float(underpredict_weight), 1.5),
+                        )
                     if quantiles and tm.QUANTILE_OUTPUT in s_out:
                         gt_l = gt_l + 0.5 * tm.compute_pinball_loss(
                             by_t, s_out[tm.QUANTILE_OUTPUT].float(), quantiles
@@ -602,7 +637,20 @@ def distill_dual_clock_teacher_to_student(
                     vx_s = _to_dev(vx_np, slice_idx=s_enc_idx)
                     vy_t = torch.from_numpy(np.asarray(vy_np, dtype=np.float32)).to(dev)
                     s_v = student(vx_s)
-                    vl = tm.compute_point_loss(vy_t, s_v[tm.POINT_OUTPUT].float(), loss_type='huber')
+                    sv_pt = s_v[tm.POINT_OUTPUT].float()
+                    vl = tm.compute_point_loss(
+                        vy_t, sv_pt,
+                        loss_type=loss_type,
+                        huber_delta=huber_delta,
+                        underpredict_weight=underpredict_weight,
+                    )
+                    if peak_loss_weight and float(peak_loss_weight) > 0.0:
+                        vl = vl + float(peak_loss_weight) * tm.compute_peak_loss(
+                            vy_t, sv_pt,
+                            persistence=vx_s.get('persistence_input'),
+                            huber_delta=huber_delta,
+                            underpredict_weight=max(float(underpredict_weight), 1.5),
+                        )
                     v_sum += float(vl.cpu()) * len(vidx)
                     v_cnt += len(vidx)
             vval = v_sum / max(v_cnt, 1)

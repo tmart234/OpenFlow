@@ -13,8 +13,14 @@ on:
   pull_request:
     paths:
       - 'openFlowML/export_mobile.py'
+      - 'openFlowML/export_torch.py'
+      - 'openFlowML/export_mobile_bundle.py'
       - 'openFlowML/model.py'
+      - 'openFlowML/torch_model.py'
+      - 'openFlowML/distill.py'
       - 'tests/test_export_parity.py'
+      - 'tests/test_asymmetric_smap_distillation.py'
+      - 'tests/test_phase_b_pytorch_and_distillation.py'
 
 jobs:
   parity:
@@ -35,3 +41,22 @@ jobs:
 
     - name: Run mobile export parity tests
       run: python -m pytest -v tests/test_export_parity.py
+
+  torch-parity:
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+
+    - name: Install PyTorch CPU + export dependencies
+      run: |
+        python -m pip install --upgrade pip
+        pip install --index-url https://download.pytorch.org/whl/cpu "torch>=2.4"
+        pip install -r openFlowML/requirements-torch.txt pytest
+
+    - name: Run PyTorch ONNX / CoreML / Asymmetric SMAP distillation tests
+      run: python -m pytest -v tests/test_asymmetric_smap_distillation.py tests/test_phase_b_pytorch_and_distillation.py tests/test_spike_and_decoder_fixes.py

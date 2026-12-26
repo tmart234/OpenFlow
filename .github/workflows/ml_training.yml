@@ -20,7 +20,7 @@ on:
       profile:
         description: 'Config profile from openflow_config.json (active_config uses active_profile)'
         type: choice
-        options: ['active_config', 'github_cpu', 'rtx6000_core', 'rtx6000_regional']
+        options: ['active_config', 'github_cpu', 'rtx6000_core', 'rtx6000_regional', 'rtx6000_ada_torch', 'rtx6000_global_triple_clock']
         default: 'active_config'
       runner:
         description: 'Optional runner override (profile_default inherits openflow_config.json)'
@@ -123,6 +123,9 @@ jobs:
       contents: read
     outputs:
       profile: ${{ steps.cfg.outputs.profile }}
+      backend: ${{ steps.cfg.outputs.backend }}
+      feature_set: ${{ steps.cfg.outputs.feature_set }}
+      static_schema: ${{ steps.cfg.outputs.static_schema }}
       runner: ${{ steps.cfg.outputs.runner }}
       runs_on_json: ${{ steps.cfg.outputs.runs_on_json }}
       site_ids_file: ${{ steps.cfg.outputs.site_ids_file }}
@@ -131,18 +134,30 @@ jobs:
       hydro_multicoord: ${{ steps.cfg.outputs.hydro_multicoord }}
       seasonal_snow_density: ${{ steps.cfg.outputs.seasonal_snow_density }}
       lstm_units: ${{ steps.cfg.outputs.lstm_units }}
+      seasonal_units: ${{ steps.cfg.outputs.seasonal_units }}
       batch_size: ${{ steps.cfg.outputs.batch_size }}
       ensemble_size: ${{ steps.cfg.outputs.ensemble_size }}
       station_dropout: ${{ steps.cfg.outputs.station_dropout }}
+      steady_stride: ${{ steps.cfg.outputs.steady_stride }}
       use_static_attributes: ${{ steps.cfg.outputs.use_static_attributes }}
       specific_discharge: ${{ steps.cfg.outputs.specific_discharge }}
       prune_dead_features: ${{ steps.cfg.outputs.prune_dead_features }}
       use_seasonal_encoder: ${{ steps.cfg.outputs.use_seasonal_encoder }}
       train_real_forecasts: ${{ steps.cfg.outputs.train_real_forecasts }}
+      multimodel_forecast: ${{ steps.cfg.outputs.multimodel_forecast }}
+      asymmetric_smap_distill: ${{ steps.cfg.outputs.asymmetric_smap_distill }}
+      bf16: ${{ steps.cfg.outputs.bf16 }}
+      torch_compile: ${{ steps.cfg.outputs.torch_compile }}
       loss_type: ${{ steps.cfg.outputs.loss_type }}
+      huber_delta: ${{ steps.cfg.outputs.huber_delta }}
+      underpredict_weight: ${{ steps.cfg.outputs.underpredict_weight }}
+      peak_loss_weight: ${{ steps.cfg.outputs.peak_loss_weight }}
+      event_weight: ${{ steps.cfg.outputs.event_weight }}
+      lead_weight_power: ${{ steps.cfg.outputs.lead_weight_power }}
       forget_gate_bias: ${{ steps.cfg.outputs.forget_gate_bias }}
       disable_groundwater: ${{ steps.cfg.outputs.disable_groundwater }}
       disable_prior: ${{ steps.cfg.outputs.disable_prior }}
+      disable_smap: ${{ steps.cfg.outputs.disable_smap }}
     steps:
     - name: Checkout repository
       uses: actions/checkout@v4
@@ -218,28 +233,49 @@ jobs:
 
     - name: Configure Python + CUDA environment (self-hosted RTX 6000 GPU)
       if: needs.resolve-config.outputs.runner == 'self-hosted-gpu'
+      env:
+        BACKEND: ${{ needs.resolve-config.outputs.backend || 'tensorflow' }}
       run: |
-        VENV="${OPENFLOW_GPU_VENV:-$HOME/.venv_openflow_gpu}"
-        REQ_HASH=$(sha256sum openFlowML/requirements-gpu.txt openFlowML/constraints-train.txt | sha256sum | awk '{print $1}')
-        if [ ! -x "$VENV/bin/python" ]; then
-          PY_BIN=$(command -v python3.11 || command -v python3.10 || command -v python3)
-          echo "Creating GPU virtualenv at $VENV with $PY_BIN"
-          "$PY_BIN" -m venv "$VENV"
-          "$VENV/bin/pip" install --upgrade pip
+        if [ "$BACKEND" = "torch" ]; then
+          VENV="${OPENFLOW_TORCH_VENV:-$HOME/.venv_openflow_torch_gpu}"
+          REQ_HASH=$(sha256sum openFlowML/requirements-torch.txt | awk '{print $1}')
+          if [ ! -x "$VENV/bin/python" ]; then
+            PY_BIN=$(command -v python3.12 || command -v python3.11 || command -v python3)
+            echo "Creating PyTorch GPU virtualenv at $VENV with $PY_BIN"
+            "$PY_BIN" -m venv "$VENV"
+            "$VENV/bin/pip" install --upgrade pip
+          fi
+          if [ ! -f "$VENV/.requirements.sha256" ] || [ "$(cat "$VENV/.requirements.sha256")" != "$REQ_HASH" ]; then
+            echo "Syncing PyTorch GPU virtualenv dependencies ($REQ_HASH)"
+            "$VENV/bin/pip" install --index-url https://download.pytorch.org/whl/cu124 "torch>=2.4"
+            "$VENV/bin/pip" install -r openFlowML/requirements-torch.txt
+            echo "$REQ_HASH" > "$VENV/.requirements.sha256"
+          fi
+          echo "$VENV/bin" >> "$GITHUB_PATH"
+          "$VENV/bin/python" -c "import torch; print('torch', torch.__version__, 'CUDA:', torch.cuda.is_available(), torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'CPU')"
+        else
+          VENV="${OPENFLOW_GPU_VENV:-$HOME/.venv_openflow_gpu}"
+          REQ_HASH=$(sha256sum openFlowML/requirements-gpu.txt openFlowML/constraints-train.txt | sha256sum | awk '{print $1}')
+          if [ ! -x "$VENV/bin/python" ]; then
+            PY_BIN=$(command -v python3.11 || command -v python3.10 || command -v python3)
+            echo "Creating GPU virtualenv at $VENV with $PY_BIN"
+            "$PY_BIN" -m venv "$VENV"
+            "$VENV/bin/pip" install --upgrade pip
+          fi
+          if [ ! -f "$VENV/.requirements.sha256" ] || [ "$(cat "$VENV/.requirements.sha256")" != "$REQ_HASH" ]; then
+            echo "Syncing GPU virtualenv dependencies ($REQ_HASH)"
+            "$VENV/bin/pip" install -r openFlowML/requirements-gpu.txt -c openFlowML/constraints-train.txt
+            echo "$REQ_HASH" > "$VENV/.requirements.sha256"
+          fi
+          echo "$VENV/bin" >> "$GITHUB_PATH"
+          NV_LIBS=$("$VENV/bin/python" -c "import glob, os, site; dirs = []; [dirs.extend(glob.glob(os.path.join(sp, 'nvidia', '*', 'lib'))) for sp in site.getsitepackages()]; print(':'.join(sorted(set(d for d in dirs if os.path.isdir(d)))))")
+          if [ -n "$NV_LIBS" ]; then
+            echo "LD_LIBRARY_PATH=$NV_LIBS${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" >> "$GITHUB_ENV"
+          fi
+          echo "CUDA_CACHE_PATH=${HOME}/.cache/openflow_cuda_jit" >> "$GITHUB_ENV"
+          echo "CUDA_CACHE_MAXSIZE=2147483648" >> "$GITHUB_ENV"
+          LD_LIBRARY_PATH="$NV_LIBS${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" "$VENV/bin/python" -c "import numpy, tensorflow as tf; print('numpy', numpy.__version__, 'tf', tf.__version__, 'GPUs:', tf.config.list_physical_devices('GPU'))"
         fi
-        if [ ! -f "$VENV/.requirements.sha256" ] || [ "$(cat "$VENV/.requirements.sha256")" != "$REQ_HASH" ]; then
-          echo "Syncing GPU virtualenv dependencies ($REQ_HASH)"
-          "$VENV/bin/pip" install -r openFlowML/requirements-gpu.txt -c openFlowML/constraints-train.txt
-          echo "$REQ_HASH" > "$VENV/.requirements.sha256"
-        fi
-        echo "$VENV/bin" >> "$GITHUB_PATH"
-        NV_LIBS=$("$VENV/bin/python" -c "import glob, os, site; dirs = []; [dirs.extend(glob.glob(os.path.join(sp, 'nvidia', '*', 'lib'))) for sp in site.getsitepackages()]; print(':'.join(sorted(set(d for d in dirs if os.path.isdir(d)))))")
-        if [ -n "$NV_LIBS" ]; then
-          echo "LD_LIBRARY_PATH=$NV_LIBS${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" >> "$GITHUB_ENV"
-        fi
-        echo "CUDA_CACHE_PATH=${HOME}/.cache/openflow_cuda_jit" >> "$GITHUB_ENV"
-        echo "CUDA_CACHE_MAXSIZE=2147483648" >> "$GITHUB_ENV"
-        LD_LIBRARY_PATH="$NV_LIBS${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" "$VENV/bin/python" -c "import numpy, tensorflow as tf; print('numpy', numpy.__version__, 'tf', tf.__version__, 'GPUs:', tf.config.list_physical_devices('GPU'))"
 
     - name: Restore feature store Actions cache (fallback)
       uses: actions/cache/restore@v4
@@ -269,11 +305,11 @@ jobs:
       env:
         EARTHDATA_USERNAME: ${{ secrets.EARTHDATA_USERNAME }}
         EARTHDATA_PASSWORD: ${{ secrets.EARTHDATA_PASSWORD }}
-        # SMAP L3 global HDF5 downloads (~100 MB/day, ~420 GB over 2015+) are
-        # opt-in because continuous ERA5-Land soil moisture (sm_surface /
-        # sm_rootzone / sm_deep) already covers all years with zero auth.
         OPENFLOW_PROFILE: ${{ needs.resolve-config.outputs.profile }}
-        OPENFLOW_DISABLE_SMAP: ${{ (!inputs.enable_smap || secrets.EARTHDATA_USERNAME == '') && '1' || '' }}
+        OPENFLOW_BACKEND: ${{ needs.resolve-config.outputs.backend || 'tensorflow' }}
+        OPENFLOW_FEATURE_SET: ${{ needs.resolve-config.outputs.feature_set || 'full' }}
+        OPENFLOW_STATIC_SCHEMA: ${{ needs.resolve-config.outputs.static_schema || 'streamcat' }}
+        OPENFLOW_DISABLE_SMAP: ${{ ((!inputs.enable_smap && needs.resolve-config.outputs.disable_smap != 'false') || secrets.EARTHDATA_USERNAME == '') && '1' || '' }}
         OPENFLOW_DISABLE_DROUGHT: ${{ inputs.disable_drought && '1' || '' }}
         OPENFLOW_DISABLE_RESERVOIR: ${{ inputs.disable_reservoir && '1' || '' }}
         OPENFLOW_DISABLE_UPSTREAM: ${{ inputs.disable_upstream && '1' || '' }}
@@ -287,6 +323,10 @@ jobs:
         OPENFLOW_HYDRO_MULTICOORD: ${{ needs.resolve-config.outputs.hydro_multicoord == 'true' && '1' || '0' }}
         OPENFLOW_SEASONAL_SNOW_DENSITY: ${{ needs.resolve-config.outputs.seasonal_snow_density == 'true' && '1' || '0' }}
         OPENFLOW_TRAIN_REAL_FORECASTS: ${{ needs.resolve-config.outputs.train_real_forecasts == 'true' && '1' || '0' }}
+        OPENFLOW_MULTIMODEL_FORECAST: ${{ needs.resolve-config.outputs.multimodel_forecast == 'true' && '1' || '0' }}
+        OPENFLOW_ASYMMETRIC_SMAP_DISTILL: ${{ needs.resolve-config.outputs.asymmetric_smap_distill == 'true' && '1' || '0' }}
+        OPENFLOW_BF16: ${{ needs.resolve-config.outputs.bf16 == 'true' && '1' || '0' }}
+        OPENFLOW_TORCH_COMPILE: ${{ needs.resolve-config.outputs.torch_compile == 'true' && '1' || '0' }}
         OPENFLOW_LIVE_FORCING: ${{ inputs.live_forcing && '1' || '' }}
         OPENFLOW_TRAINING_YEARS: ${{ needs.resolve-config.outputs.training_years }}
         OPENFLOW_STATIC_ATTRIBUTES: ${{ needs.resolve-config.outputs.use_static_attributes == 'true' && '1' || '0' }}
@@ -294,16 +334,29 @@ jobs:
         OPENFLOW_PRUNE_DEAD_FEATURES: ${{ needs.resolve-config.outputs.prune_dead_features == 'true' && '1' || '0' }}
         OPENFLOW_SEASONAL_ENCODER: ${{ needs.resolve-config.outputs.use_seasonal_encoder == 'true' && '1' || '0' }}
         OPENFLOW_LOSS: ${{ needs.resolve-config.outputs.loss_type }}
+        OPENFLOW_HUBER_DELTA: ${{ needs.resolve-config.outputs.huber_delta || '0.5' }}
+        OPENFLOW_UNDERPREDICT_WEIGHT: ${{ needs.resolve-config.outputs.underpredict_weight || '1.5' }}
+        OPENFLOW_PEAK_LOSS_WEIGHT: ${{ needs.resolve-config.outputs.peak_loss_weight || '0.0' }}
+        OPENFLOW_EVENT_WEIGHT: ${{ needs.resolve-config.outputs.event_weight || '2.0' }}
+        OPENFLOW_LEAD_WEIGHT_POWER: ${{ needs.resolve-config.outputs.lead_weight_power || '1.0' }}
         OPENFLOW_FORGET_GATE_BIAS: ${{ needs.resolve-config.outputs.forget_gate_bias }}
         OPENFLOW_LSTM_UNITS: ${{ needs.resolve-config.outputs.lstm_units }}
+        OPENFLOW_SEASONAL_UNITS: ${{ needs.resolve-config.outputs.seasonal_units || '32' }}
         OPENFLOW_ENSEMBLE_SIZE: ${{ needs.resolve-config.outputs.ensemble_size }}
         OPENFLOW_STATION_DROPOUT: ${{ needs.resolve-config.outputs.station_dropout }}
+        OPENFLOW_STEADY_STRIDE: ${{ needs.resolve-config.outputs.steady_stride || '1' }}
         OPENFLOW_BATCH_SIZE: ${{ needs.resolve-config.outputs.batch_size }}
         OPENFLOW_SITE_IDS_FILE: ${{ needs.resolve-config.outputs.site_ids_file }}
         OPENFLOW_CACHE_DIR: ${{ runner.temp }}/openflow_dataset_cache
         OPENFLOW_MODEL_VERSION: model-${{ github.run_number }}
       run: |
-        python openFlowML/train.py
+        if [ "$OPENFLOW_BACKEND" = "torch" ]; then
+          python openFlowML/torch_train.py --base-path "$GITHUB_WORKSPACE" \
+            --feature-set "$OPENFLOW_FEATURE_SET" --static-schema "$OPENFLOW_STATIC_SCHEMA" \
+            --steady-stride "$OPENFLOW_STEADY_STRIDE" --export
+        else
+          python openFlowML/train.py
+        fi
         df -h / "$RUNNER_TEMP"
 
     - name: Save feature store Actions cache
@@ -311,7 +364,7 @@ jobs:
       uses: actions/cache/save@v4
       with:
         path: ${{ runner.temp }}/openflow_dataset_cache
-        key: openflow-feature-store-v4-${{ needs.resolve-config.outputs.profile }}-${{ needs.resolve-config.outputs.site_ids_file }}-${{ needs.resolve-config.outputs.hydro_source }}-${{ github.run_id }}
+        key: openflow-feature-store-v5-${{ needs.resolve-config.outputs.profile }}-${{ needs.resolve-config.outputs.site_ids_file }}-${{ needs.resolve-config.outputs.hydro_source }}-${{ github.run_id }}
 
     # train.py scores the model on held-out test windows in cfs, per station
     # and lead day, against persistence and the upstream-change reference
@@ -328,6 +381,7 @@ jobs:
 
     - name: Export mobile artifacts (CoreML + TFLite + manifest)
       id: export
+      if: needs.resolve-config.outputs.backend != 'torch'
       # Best-effort: a Phase 6 regression must NOT lose the trained .h5. A
       # failure here still uploads the .h5 below, then turns the run red so
       # the Release Model workflow does not publish it.
@@ -348,9 +402,19 @@ jobs:
         name: lstm_model_keras_release
         path: |
           ./lstm_model.h5
+          ./lstm_model.pt
+          ./lstm_model.onnx
           ./lstm_model.mlpackage.zip
           ./lstm_model.tflite
           ./lstm_model_int8.tflite
+          ./OpenFlowStudent.pt
+          ./OpenFlowStudent.onnx
+          ./OpenFlowStudent.mlpackage.zip
+          ./OpenFlowMeta.onnx
+          ./OpenFlowMeta.mlpackage.zip
+          ./basins.sqlite
+          ./mobile_contract.json
+          ./golden_parity_vectors.json
           ./scalers.json
           ./station_index.json
           ./basin_index.json

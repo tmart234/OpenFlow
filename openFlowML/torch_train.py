@@ -43,6 +43,7 @@ import config as openflow_config  # noqa: E402
 import evaluate  # noqa: E402
 import normalize_data  # noqa: E402
 import torch_model  # noqa: E402
+import training_utils  # noqa: E402
 import windowing  # noqa: E402
 
 logger = logging.getLogger(__name__)
@@ -56,9 +57,11 @@ DECODER_DAYS = windowing.DECODER_DAYS
 DEFAULT_EPOCHS = 50
 DEFAULT_PATIENCE = 8
 DEFAULT_LR = 1e-3
-DEFAULT_HUBER_DELTA = 0.05
-DEFAULT_EVENT_WEIGHT = 4.0
-DEFAULT_LEAD_WEIGHT_POWER = 1.0
+DEFAULT_HUBER_DELTA = 0.5
+DEFAULT_UNDERPREDICT_WEIGHT = 1.6
+DEFAULT_PEAK_LOSS_WEIGHT = 0.4
+DEFAULT_EVENT_WEIGHT = 2.0
+DEFAULT_LEAD_WEIGHT_POWER = 1.25
 DEFAULT_SEED = 20261103
 
 
@@ -140,28 +143,16 @@ def configure_torch_compute(force_cpu: bool = False) -> dict:
 
 def event_weights(persistence: np.ndarray, targets: np.ndarray,
                   event_weight: float = DEFAULT_EVENT_WEIGHT) -> np.ndarray:
-    change = np.abs(targets - persistence[:, None, :]).mean(axis=(1, 2))
-    w = 1.0 + float(event_weight) * change
-    return (w / max(float(w.mean()), 1e-8)).astype('float32')
+    return training_utils.event_weights_arrays(persistence, targets, event_weight=event_weight)
 
 
 def lead_weights(persistence: np.ndarray, targets: np.ndarray,
                  power: float = DEFAULT_LEAD_WEIGHT_POWER) -> np.ndarray:
-    mae = np.abs(targets - persistence[:, None, :]).mean(axis=(0, 2))
-    w = (1.0 / np.maximum(mae, 1e-6)) ** float(power)
-    return (w / max(float(w.mean()), 1e-8)).astype('float32')
+    return training_utils.lead_weights_arrays(persistence, targets, power=power)
 
 
 def station_nse_weights(station_ids: np.ndarray, targets: np.ndarray, eps: float = 0.1) -> np.ndarray:
-    st = np.asarray(station_ids).reshape(-1)
-    y = np.asarray(targets, dtype='float64')
-    w = np.ones(len(st), dtype='float64')
-    eps_sq = float(eps) ** 2
-    for sid in np.unique(st):
-        m = st == sid
-        if m.any():
-            w[m] = 1.0 / (float(np.var(y[m])) + eps_sq)
-    return (w / max(float(w.mean()), 1e-8)).astype('float32')
+    return training_utils.station_nse_weights_arrays(station_ids, targets, eps=eps)
 
 
 def compute_sample_weights(
@@ -291,7 +282,8 @@ def _run_epoch(
     use_bf16: bool = False,
     loss_type: str = 'huber',
     huber_delta: float = DEFAULT_HUBER_DELTA,
-    underpredict_weight: float = 1.5,
+    underpredict_weight: float = DEFAULT_UNDERPREDICT_WEIGHT,
+    peak_loss_weight: float = DEFAULT_PEAK_LOSS_WEIGHT,
     quantiles: Sequence[float] = (),
     clip_norm: float = 1.0,
 ) -> float:
@@ -312,24 +304,29 @@ def _run_epoch(
                 optimizer.zero_grad(set_to_none=True)
             with torch.amp.autocast(device_type=device.type, dtype=torch.bfloat16, enabled=amp_enabled):
                 out = model(bx)
-                if isinstance(out, dict):
-                    p_loss = torch_model.compute_point_loss(
-                        by, out[torch_model.POINT_OUTPUT], sample_weights=bw,
-                        loss_type=loss_type, huber_delta=huber_delta,
-                        underpredict_weight=underpredict_weight,
-                        nse_per_station_weighted=nse_weighted,
+                pt_pred = out[torch_model.POINT_OUTPUT] if isinstance(out, dict) else out
+                p_loss = torch_model.compute_point_loss(
+                    by, pt_pred, sample_weights=bw,
+                    loss_type=loss_type, huber_delta=huber_delta,
+                    underpredict_weight=underpredict_weight,
+                    nse_per_station_weighted=nse_weighted,
+                )
+                if peak_loss_weight and float(peak_loss_weight) > 0.0:
+                    pk_loss = torch_model.compute_peak_loss(
+                        by, pt_pred,
+                        persistence=bx.get('persistence_input'),
+                        sample_weights=bw,
+                        huber_delta=huber_delta,
+                        underpredict_weight=max(float(underpredict_weight), 1.5),
                     )
+                    p_loss = p_loss + float(peak_loss_weight) * pk_loss
+                if isinstance(out, dict):
                     q_loss = torch_model.compute_pinball_loss(
                         by, out[torch_model.QUANTILE_OUTPUT], quantiles, sample_weights=bw,
                     )
                     loss = p_loss + q_loss
                 else:
-                    loss = torch_model.compute_point_loss(
-                        by, out, sample_weights=bw,
-                        loss_type=loss_type, huber_delta=huber_delta,
-                        underpredict_weight=underpredict_weight,
-                        nse_per_station_weighted=nse_weighted,
-                    )
+                    loss = p_loss
             if training:
                 loss.backward()
                 if clip_norm and clip_norm > 0.0:
@@ -355,7 +352,8 @@ def fit_member(
     learning_rate: float = DEFAULT_LR,
     loss_type: str = 'huber',
     huber_delta: float = DEFAULT_HUBER_DELTA,
-    underpredict_weight: float = 1.5,
+    underpredict_weight: float = DEFAULT_UNDERPREDICT_WEIGHT,
+    peak_loss_weight: float = DEFAULT_PEAK_LOSS_WEIGHT,
     compute_info: Optional[dict] = None,
     num_workers: Optional[int] = None,
     lr_schedule: Optional[List[float]] = None,
@@ -433,7 +431,8 @@ def fit_member(
         tr_loss = _run_epoch(
             run_net, tr_loader, device, optimizer=optimizer, use_bf16=use_bf16,
             loss_type=loss_type, huber_delta=huber_delta,
-            underpredict_weight=underpredict_weight, quantiles=quantiles,
+            underpredict_weight=underpredict_weight,
+            peak_loss_weight=peak_loss_weight, quantiles=quantiles,
         )
         hist['loss'].append(tr_loss)
         va_loss = None
@@ -442,7 +441,8 @@ def fit_member(
             va_loss = _run_epoch(
                 run_net, va_loader, device, optimizer=None, use_bf16=use_bf16,
                 loss_type=loss_type, huber_delta=huber_delta,
-                underpredict_weight=underpredict_weight, quantiles=quantiles,
+                underpredict_weight=underpredict_weight,
+                peak_loss_weight=peak_loss_weight, quantiles=quantiles,
             )
             hist['val_loss'].append(va_loss)
         logger.info("Epoch %d/%d loss=%.5f%s lr=%.2e", ep + 1, n_epochs, tr_loss,
@@ -489,7 +489,8 @@ def fit_members(
     learning_rate: float = DEFAULT_LR,
     loss_type: str = 'huber',
     huber_delta: float = DEFAULT_HUBER_DELTA,
-    underpredict_weight: float = 1.5,
+    underpredict_weight: float = DEFAULT_UNDERPREDICT_WEIGHT,
+    peak_loss_weight: float = DEFAULT_PEAK_LOSS_WEIGHT,
     compute_info: Optional[dict] = None,
     num_workers: Optional[int] = None,
     lr_schedules: Optional[List[List[float]]] = None,
@@ -505,6 +506,7 @@ def fit_members(
             batch_size=batch_size, learning_rate=learning_rate,
             loss_type=loss_type, huber_delta=huber_delta,
             underpredict_weight=underpredict_weight,
+            peak_loss_weight=peak_loss_weight,
             compute_info=compute_info, num_workers=num_workers,
             lr_schedule=sched,
         )
@@ -575,6 +577,7 @@ def _prepare_training_windows(
             enc_feats, dec_feats, scalers=scalers,
             disabled_sources=disabled_sources,
             real_forecast_training=has_real_fc,
+            forecast_table=forecast_table,
         )
 
     use_static = bool(use_static_attributes and any(isinstance(attrs.get(s), dict) for s in all_sites))
@@ -682,7 +685,10 @@ def train_pipeline(
     forget_gate_bias: float = 3.0,
     loss_type: str = 'huber',
     huber_delta: float = DEFAULT_HUBER_DELTA,
-    underpredict_weight: float = 1.5,
+    underpredict_weight: float = DEFAULT_UNDERPREDICT_WEIGHT,
+    peak_loss_weight: float = DEFAULT_PEAK_LOSS_WEIGHT,
+    event_weight: float = DEFAULT_EVENT_WEIGHT,
+    lead_weight_power: float = DEFAULT_LEAD_WEIGHT_POWER,
     quantiles: Sequence[float] = torch_model.DEFAULT_QUANTILES,
     ensemble_size: int = 3,
     epochs: int = DEFAULT_EPOCHS,
@@ -726,8 +732,14 @@ def train_pipeline(
 
     tr_y, tr_p = tr_ds.targets_and_persistence()
     va_y, va_p = va_ds.targets_and_persistence()
-    tr_w = compute_sample_weights(tr_p, tr_ds.station_indices(), tr_y, loss_type=loss_type)
-    va_w = compute_sample_weights(va_p, va_ds.station_indices(), va_y, loss_type=loss_type)
+    tr_w = compute_sample_weights(
+        tr_p, tr_ds.station_indices(), tr_y,
+        event_weight=event_weight, lead_power=lead_weight_power, loss_type=loss_type,
+    )
+    va_w = compute_sample_weights(
+        va_p, va_ds.station_indices(), va_y,
+        event_weight=event_weight, lead_power=lead_weight_power, loss_type=loss_type,
+    )
 
     up_idx = dec_feats.index('upstream_change') if 'upstream_change' in dec_feats else None
     if num_stations_override is not None:
@@ -764,7 +776,8 @@ def train_pipeline(
         size=ensemble_size, seed=seed, epochs=epochs, patience=patience,
         batch_size=bs, learning_rate=learning_rate,
         loss_type=loss_type, huber_delta=huber_delta,
-        underpredict_weight=underpredict_weight, compute_info=cinfo,
+        underpredict_weight=underpredict_weight,
+        peak_loss_weight=peak_loss_weight, compute_info=cinfo,
     )
     eval_net: torch.nn.Module = torch_model.TorchEnsemble(members) if len(members) > 1 else members[0]
     if quantiles:
@@ -782,7 +795,6 @@ def train_pipeline(
         )
         quality_report = evaluate.build_report(fc)
         del pred, point, band, fc
-    del te_ds
     os.makedirs(base_path, exist_ok=True)
     # Early checkpoint before final refit & Student distillation so completed work is never lost
     torch_model.save_checkpoint(eval_net, os.path.join(base_path, 'lstm_model.pt'), extra_meta={'compute': cinfo, 'stage': 'pre_refit'})
@@ -791,7 +803,8 @@ def train_pipeline(
             json.dump(quality_report, f, indent=2)
         with open(os.path.join(base_path, 'quality_report.md'), 'w') as f:
             f.write(evaluate.to_markdown(quality_report))
-        logger.info("Saved pre-refit checkpoint & held-out quality report (gate_passed=%s)", quality_report.get('passed'))
+        logger.info("Saved pre-refit checkpoint & held-out quality report (gate_passed=%s)",
+                    (quality_report.get('gate') or {}).get('passed'))
     gc.collect()
     if cinfo['device'] == 'cuda':
         torch.cuda.empty_cache()
@@ -801,7 +814,10 @@ def train_pipeline(
         all_keep = adaptive_event_indices(idx_all, steady_stride=steady_stride)
         all_ds = idx_all.subset(all_keep)
         all_y, all_p = all_ds.targets_and_persistence()
-        all_w = compute_sample_weights(all_p, all_ds.station_indices(), all_y, loss_type=loss_type)
+        all_w = compute_sample_weights(
+            all_p, all_ds.station_indices(), all_y,
+            event_weight=event_weight, lead_power=lead_weight_power, loss_type=loss_type,
+        )
         # Step-matched epoch scaling (B18): keep total optimizer steps equivalent to train split
         scale_ratio = float(len(tr_ds)) / float(max(len(all_ds), 1))
         schedules = []
@@ -817,7 +833,8 @@ def train_pipeline(
             model_kwargs, all_ds, all_w, None, None,
             size=ensemble_size, seed=seed, batch_size=bs,
             loss_type=loss_type, huber_delta=huber_delta,
-            underpredict_weight=underpredict_weight, compute_info=cinfo,
+            underpredict_weight=underpredict_weight,
+            peak_loss_weight=peak_loss_weight, compute_info=cinfo,
             lr_schedules=schedules,
         )
         final_net = torch_model.TorchEnsemble(refit_members) if len(refit_members) > 1 else refit_members[0]
@@ -853,10 +870,41 @@ def train_pipeline(
             seed=int(seed) + 1001,
             device=cinfo['device'],
             bf16=bool(cinfo.get('bf16', False)),
+            loss_type=loss_type,
+            huber_delta=huber_delta,
+            underpredict_weight=underpredict_weight,
+            peak_loss_weight=peak_loss_weight,
         )
         student_path = os.path.join(base_path, 'OpenFlowStudent.pt')
         torch_model.save_checkpoint(student_net, student_path, extra_meta={'compute': cinfo, 'kd_stats': kd_stats})
+        if len(te_ds) > 0:
+            te_student_ds = distill.SlicedEncoderDataset(te_ds, student_enc_idx)
+            s_pred = torch_model.predict_numpy(student_net, te_student_ds, batch_size=max(bs, 256), device=cinfo['device'])
+            s_pt = s_pred[torch_model.POINT_OUTPUT] if isinstance(s_pred, dict) else s_pred
+            s_band = s_pred.get(torch_model.QUANTILE_OUTPUT) if isinstance(s_pred, dict) else None
+            s_fc = evaluate.forecasts(
+                te_ds.to_samples(), s_pt, scalers, band=s_band, quantiles=quantiles,
+                station_areas_km2=station_areas_km2,
+                encoder_features=enc_feats, decoder_features=dec_feats,
+            )
+            s_rep = evaluate.build_report(s_fc)
+            s_all = s_rep.get('all') or {}
+            s_rises = (s_all.get('rises') or {}).get('model') or {}
+            kd_stats['student_gate_passed'] = bool((s_rep.get('gate') or {}).get('passed'))
+            if 'error_pct' in s_all:
+                kd_stats['student_day1_error_pct'] = s_all['error_pct']['model'][0]
+                kd_stats['student_day3_error_pct'] = s_all['error_pct']['model'][min(2, len(s_all['error_pct']['model']) - 1)]
+            if 'peak_ratio' in s_rises:
+                kd_stats['student_peak_ratio'] = s_rises['peak_ratio']
+            if quality_report is not None:
+                quality_report['student'] = {
+                    'all': s_all,
+                    'gate': s_rep.get('gate'),
+                    'note': 'Held-out evaluation of zero-auth distilled OpenFlowStudent (trained on final_refit)' if final_refit else 'Strict held-out evaluation of zero-auth distilled OpenFlowStudent',
+                }
+            del s_pred, s_pt, s_band, s_fc, s_rep
         logger.info("Asymmetric SMAP Student distilled -> %s (stats=%s)", student_path, kd_stats)
+    del te_ds
 
     training_config = {
         'backend': 'torch',
@@ -900,6 +948,13 @@ def train_pipeline(
         'basin_zones': 'basin_zones.json',
         'training_years': int(os.getenv('OPENFLOW_TRAINING_YEARS', '') or combine_data.TRAINING_YEARS),
         'steady_stride': int(steady_stride),
+        'station_dropout': float(station_dropout),
+        'loss_type': str(loss_type),
+        'huber_delta': float(huber_delta),
+        'underpredict_weight': float(underpredict_weight),
+        'peak_loss_weight': float(peak_loss_weight),
+        'event_weight': float(event_weight),
+        'lead_weight_power': float(lead_weight_power),
         'trained_at': datetime.now(timezone.utc).isoformat(),
     }
     _write_common_artifacts(base_path, training_config, scalers, station_index, basin_index, quality_report)
@@ -1324,6 +1379,18 @@ def main(argv=None) -> int:
     cached = os.path.join(base_path, 'openFlowML', 'combined_data_all_sites.csv')
     if _env_bool('OPENFLOW_REUSE_COMBINED', False) and os.path.exists(cached):
         raw = pd.read_csv(cached)
+        site_file = os.getenv('OPENFLOW_SITE_IDS_FILE', '').strip()
+        if site_file and 'site_id' in raw.columns:
+            resolved_sf = site_file if os.path.isabs(site_file) else os.path.join(openflow_config.REPO_ROOT, site_file)
+            if os.path.exists(resolved_sf):
+                allowed_sites = set(bsa._read_site_list(resolved_sf))
+                if allowed_sites:
+                    before_n = int(raw['site_id'].nunique())
+                    raw = raw[raw['site_id'].isin(allowed_sites)].copy()
+                    after_n = int(raw['site_id'].nunique())
+                    if after_n != before_n:
+                        logger.info("Filtered cached combined_data to %s: %d -> %d stations",
+                                    site_file, before_n, after_n)
     else:
         os.environ['OPENFLOW_SKIP_COMBINE_NORMALIZE'] = '1'
         raw = combine_data.main()
@@ -1432,7 +1499,11 @@ def main(argv=None) -> int:
             station_dropout=_env_float('OPENFLOW_STATION_DROPOUT', 0.1),
             forget_gate_bias=_env_float('OPENFLOW_FORGET_GATE_BIAS', 3.0),
             loss_type=os.getenv('OPENFLOW_LOSS', 'huber'),
-            underpredict_weight=_env_float('OPENFLOW_UNDERPREDICT_WEIGHT', 1.5),
+            huber_delta=_env_float('OPENFLOW_HUBER_DELTA', DEFAULT_HUBER_DELTA),
+            underpredict_weight=_env_float('OPENFLOW_UNDERPREDICT_WEIGHT', DEFAULT_UNDERPREDICT_WEIGHT),
+            peak_loss_weight=_env_float('OPENFLOW_PEAK_LOSS_WEIGHT', DEFAULT_PEAK_LOSS_WEIGHT),
+            event_weight=_env_float('OPENFLOW_EVENT_WEIGHT', DEFAULT_EVENT_WEIGHT),
+            lead_weight_power=_env_float('OPENFLOW_LEAD_WEIGHT_POWER', DEFAULT_LEAD_WEIGHT_POWER),
             quantiles=quantiles,
             ensemble_size=_env_int('OPENFLOW_ENSEMBLE_SIZE', 3),
             epochs=args.epochs,

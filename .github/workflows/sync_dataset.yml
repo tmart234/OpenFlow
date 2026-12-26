@@ -15,7 +15,7 @@ on:
       profile:
         description: 'Config profile from openflow_config.json (active_config uses active_profile)'
         type: choice
-        options: ['active_config', 'github_cpu', 'rtx6000_core', 'rtx6000_regional']
+        options: ['active_config', 'github_cpu', 'rtx6000_core', 'rtx6000_regional', 'rtx6000_ada_torch', 'rtx6000_global_triple_clock']
         default: 'active_config'
       runner:
         description: 'Optional runner override (profile_default inherits openflow_config.json)'
@@ -76,6 +76,7 @@ jobs:
       hydro_source: ${{ steps.cfg.outputs.hydro_source }}
       hydro_multicoord: ${{ steps.cfg.outputs.hydro_multicoord }}
       seasonal_snow_density: ${{ steps.cfg.outputs.seasonal_snow_density }}
+      multimodel_forecast: ${{ steps.cfg.outputs.multimodel_forecast }}
       disable_groundwater: ${{ steps.cfg.outputs.disable_groundwater }}
       disable_prior: ${{ steps.cfg.outputs.disable_prior }}
     steps:
@@ -201,6 +202,7 @@ jobs:
         OPENFLOW_PROFILE: ${{ needs.resolve-config.outputs.profile }}
         OPENFLOW_SITE_IDS_FILE: ${{ needs.resolve-config.outputs.site_ids_file }}
         OPENFLOW_REFORECAST_START: ${{ needs.resolve-config.outputs.reforecast_start }}
+        OPENFLOW_MULTIMODEL_FORECAST: ${{ needs.resolve-config.outputs.multimodel_forecast == 'true' && '1' || '0' }}
         OPENFLOW_CACHE_DIR: ${{ runner.temp }}/openflow_dataset_cache
       run: |
         python openFlowML/data/get_gefs_reforecast.py \

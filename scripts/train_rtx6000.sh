@@ -250,6 +250,8 @@ if [[ "$BACKEND" == "torch" ]]; then
   "$VENV/bin/python" openFlowML/torch_train.py --base-path "$REPO_ROOT" \
     --feature-set "$OPENFLOW_FEATURE_SET" --static-schema "${OPENFLOW_STATIC_SCHEMA:-streamcat}" \
     --steady-stride "$OPENFLOW_STEADY_STRIDE" $TC_FLAG $EXPORT_FLAG
+  echo "==> Running held-out quality gate"
+  (cd openFlowML && "$VENV/bin/python" evaluate.py --base-path "$REPO_ROOT" --gate)
   echo "==> Done! Artifacts written to $REPO_ROOT (lstm_model.pt / OpenFlowStudent, ONNX, CoreML, manifest.json, quality_report.md)"
   exit 0
 fi

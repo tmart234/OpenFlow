@@ -24,6 +24,7 @@ import tensorflow as tf
 import combine_data
 import normalize_data
 import baselines
+import training_utils
 import windowing
 import model as model_mod
 from data import basin_zones, get_upstream
@@ -286,16 +287,14 @@ def _persistence_pred_for_samples(test_samples):
 
 def event_weights(inputs, targets, event_weight: float = EVENT_WEIGHT) -> np.ndarray:
     """Per-window weights emphasising change from persistence (mean 1)."""
-    change = np.abs(targets - inputs['persistence_input'][:, None, :]).mean(axis=(1, 2))
-    w = 1.0 + event_weight * change
-    return (w / w.mean()).astype('float32')
+    return training_utils.event_weights_arrays(
+        inputs['persistence_input'], targets, event_weight=event_weight)
 
 
 def lead_weights(inputs, targets, power: float = LEAD_WEIGHT_POWER) -> np.ndarray:
     """Per-lead-day weights (1 / persistence MAE) ** power, mean 1; shape (H,)."""
-    mae = np.abs(targets - inputs['persistence_input'][:, None, :]).mean(axis=(0, 2))
-    w = (1.0 / np.maximum(mae, 1e-6)) ** power
-    return (w / w.mean()).astype('float32')
+    return training_utils.lead_weights_arrays(
+        inputs['persistence_input'], targets, power=power)
 
 
 def station_nse_weights(station_ids, targets, eps: float = 0.1) -> np.ndarray:
@@ -303,16 +302,7 @@ def station_nse_weights(station_ids, targets, eps: float = 0.1) -> np.ndarray:
     Kratzert et al. (2019) per-basin NSE* inverse-variance weights:
         w_s = 1 / (var(y_s) + eps^2), renormalized to mean 1 across windows.
     """
-    st = np.asarray(station_ids).reshape(-1)
-    y = np.asarray(targets, dtype='float64')
-    w = np.ones(len(st), dtype='float64')
-    eps_sq = float(eps) * float(eps)
-    for sid in np.unique(st):
-        m = st == sid
-        if m.any():
-            var_s = float(np.var(y[m]))
-            w[m] = 1.0 / (var_s + eps_sq)
-    return (w / max(float(w.mean()), 1e-8)).astype('float32')
+    return training_utils.station_nse_weights_arrays(station_ids, targets, eps=eps)
 
 
 def sample_weights(inputs, targets, lead_power: float = None,
@@ -719,6 +709,7 @@ def main():
             active_enc_features, active_dec_features,
             scalers=scalers, disabled_sources=disabled_sources,
             real_forecast_training=has_real_fc,
+            forecast_table=forecast_table,
         )
         if pruned_features:
             logger.info("Pruned %d dead/disabled features (enc=%d, dec=%d): %s",

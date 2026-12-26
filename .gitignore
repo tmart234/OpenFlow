@@ -19,10 +19,9 @@ amplifytools.xcconfig
 .secret-*
 **.sample
 #amplify-do-not-edit-end
+.DS_Store
 *.xcbkptlist
 *.xcsettings
-*.xcbkptlist
-*.xcbkptlist
 WW-app.xcodeproj/xcuserdata/tylermartin.xcuserdatad/xcdebugger/Breakpoints_v2.xcbkptlist
 amplify/team-provider-info.json
 amplify/README.md
@@ -44,21 +43,33 @@ graphql/queries.graphql
 graphql/schema.json
 graphql/subscriptions.graphql
 WW-app.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
-WW-app.xcodeproj/xcuserdata/tylermartin.xcuserdatad/xcdebugger/Breakpoints_v2.xcbkptlist
 *.csv
-*.xcbkptlist
-WW-app.xcodeproj/xcuserdata/tylermartin.xcuserdatad/xcdebugger/Breakpoints_v2.xcbkptlist
-WW-app.xcodeproj/xcuserdata/tylermartin.xcuserdatad/xcdebugger/Breakpoints_v2.xcbkptlist
 *.pyc
 *.h5
+*.pt
+*.onnx
+*.tflite
+*.pkl
+*.mlpackage/
+*.mlpackage.zip
+basins.sqlite
 /.vscode
 *.env
 
-# ML training build artifacts (produced by combine_data / train.py)
+# ML training & export build artifacts (produced by combine_data / train.py / torch_train.py)
 /scalers.json
 /station_index.json
 /basin_index.json
 /training_config.json
+/manifest.json
+/mobile_contract.json
+/golden_parity_vectors.json
+/quality_report.json
+/quality_report.md
+/upstream_gauges.json
+/basin_zones.json
+/station_attributes.json
+/wildfire_burns.json
 __pycache__/
 
 # Generated forecast / hindcast outputs

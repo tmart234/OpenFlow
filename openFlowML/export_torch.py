@@ -29,6 +29,7 @@ if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
 import torch_model  # noqa: E402
+import training_utils  # noqa: E402
 
 logger = logging.getLogger(__name__)
 if not logging.getLogger().hasHandlers():
@@ -101,15 +102,7 @@ def _output_names(net: nn.Module) -> List[str]:
     return [OUTPUT_NAME]
 
 
-def sha256_file(path: str) -> str:
-    """Compute SHA-256 hex digest of a file in 1 MiB chunks."""
-    h = hashlib.sha256()
-    with open(path, 'rb') as f:
-        for chunk in iter(lambda: f.read(1 << 20), b''):
-            h.update(chunk)
-    return h.hexdigest()
-
-
+sha256_file = training_utils.sha256_file
 _sha256 = sha256_file
 
 
@@ -345,7 +338,9 @@ def export_coreml(
 
 
 def write_manifest(base_path: str, onnx_info: Optional[dict] = None,
-                   coreml_info: Optional[dict] = None) -> str:
+                   coreml_info: Optional[dict] = None,
+                   student_onnx_info: Optional[dict] = None,
+                   student_coreml_info: Optional[dict] = None) -> str:
     """Write mobile/CPU release `manifest.json` with SHA-256 digests and schema."""
     cfg_path = os.path.join(base_path, TRAINING_CONFIG_NAME)
     cfg = {}
@@ -353,9 +348,19 @@ def write_manifest(base_path: str, onnx_info: Optional[dict] = None,
         with open(cfg_path) as f:
             cfg = json.load(f)
 
+    student_mlpkg_zip = f'{STUDENT_MLPACKAGE_NAME}.zip'
+    has_student = any(
+        os.path.isfile(os.path.join(base_path, fn))
+        for fn in (STUDENT_ONNX_NAME, student_mlpkg_zip, 'OpenFlowStudent.pt')
+    )
     files = {}
-    for fname in (PT_NAME, ONNX_NAME, MLPACKAGE_ZIP_NAME, TRAINING_CONFIG_NAME,
-                  'scalers.json', 'station_index.json', 'basin_index.json'):
+    for fname in (
+        PT_NAME, ONNX_NAME, MLPACKAGE_ZIP_NAME,
+        'OpenFlowStudent.pt', STUDENT_ONNX_NAME, student_mlpkg_zip,
+        TRAINING_CONFIG_NAME, 'scalers.json', 'station_index.json', 'basin_index.json',
+        'upstream_gauges.json', 'basin_zones.json', 'station_attributes.json',
+        'wildfire_burns.json', 'quality_report.json',
+    ):
         fpath = os.path.join(base_path, fname)
         if os.path.isfile(fpath):
             files[fname] = {
@@ -363,15 +368,21 @@ def write_manifest(base_path: str, onnx_info: Optional[dict] = None,
                 'bytes': os.path.getsize(fpath),
             }
 
+    student_enc = cfg.get('student_encoder_features')
+    active_enc = student_enc if (has_student and student_enc) else cfg.get('encoder_features')
     manifest = {
         'format': 'openflow_release_v2_torch',
         'generated_at': datetime.now(timezone.utc).isoformat(),
         'backend': 'torch',
         'torch_version': torch.__version__,
+        'asymmetric_smap_distill': bool(cfg.get('asymmetric_smap_distill') and has_student),
+        'zero_auth': bool(active_enc is not None and 'soil_moisture' not in active_enc),
         'schema': {
             'encoder_days': cfg.get('encoder_days'),
             'decoder_days': cfg.get('decoder_days'),
-            'encoder_features': cfg.get('encoder_features'),
+            'encoder_features': active_enc,
+            'teacher_encoder_features': cfg.get('teacher_encoder_features') or cfg.get('encoder_features'),
+            'student_encoder_features': student_enc if has_student else None,
             'decoder_features': cfg.get('decoder_features'),
             'target_features': cfg.get('target_features'),
             'static_features': cfg.get('static_features') or [],
@@ -390,6 +401,16 @@ def write_manifest(base_path: str, onnx_info: Optional[dict] = None,
             'rolled_lstm_ops': (coreml_info or {}).get('rolled_lstm_ops'),
             'zip_size_bytes': (coreml_info or {}).get('zip_size_bytes'),
         } if coreml_info else None,
+        'student_onnx': {
+            'parity_max_abs_diff': (student_onnx_info or {}).get('parity_max_abs_diff'),
+            'size_bytes': (student_onnx_info or {}).get('size_bytes'),
+        } if student_onnx_info else None,
+        'student_coreml': {
+            'target': (student_coreml_info or {}).get('target'),
+            'fp16': (student_coreml_info or {}).get('fp16'),
+            'rolled_lstm_ops': (student_coreml_info or {}).get('rolled_lstm_ops'),
+            'zip_size_bytes': (student_coreml_info or {}).get('zip_size_bytes'),
+        } if student_coreml_info else None,
         'files': files,
     }
     out_path = os.path.join(base_path, MANIFEST_NAME)
@@ -416,7 +437,13 @@ def export_all(base_path: str, *, ios_target: str = 'iOS18', fp16: bool = True,
         student_coreml = export_coreml(
             student_pt, base_path, mlpackage_name=STUDENT_MLPACKAGE_NAME, ios_target=ios_target, fp16=fp16
         )
-    manifest_path = write_manifest(base_path, onnx_info=onnx_info, coreml_info=coreml_info)
+    manifest_path = write_manifest(
+        base_path,
+        onnx_info=onnx_info,
+        coreml_info=coreml_info,
+        student_onnx_info=student_onnx,
+        student_coreml_info=student_coreml,
+    )
     return {
         'onnx': onnx_info,
         'coreml': coreml_info,

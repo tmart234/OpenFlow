@@ -59,11 +59,11 @@ jobs:
         if [ -n "$TAG" ]; then
           mkdir -p model_release
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir model_release \
-            --pattern 'lstm_model.*' --pattern '*.onnx' --pattern '*.json'
+            --pattern 'lstm_model.*' --pattern 'OpenFlowStudent.*' --pattern '*.onnx' --pattern '*.json'
           echo "dir=model_release" >> "$GITHUB_OUTPUT"
-          BACKEND=$(python -c "import json, os; cfg=json.load(open('model_release/training_config.json')); print('onnx' if (cfg.get('backend') == 'torch' and os.path.exists('model_release/lstm_model.onnx')) else 'tensorflow')")
+          BACKEND=$(python -c "import json, os; cfg=json.load(open('model_release/training_config.json')); has_onnx=os.path.exists('model_release/OpenFlowStudent.onnx') or os.path.exists('model_release/lstm_model.onnx'); print('onnx' if (cfg.get('backend') == 'torch' and has_onnx) else 'tensorflow')")
           echo "backend=$BACKEND" >> "$GITHUB_OUTPUT"
-          NEEDS_SMAP=$(python -c "import json; cfg=json.load(open('model_release/training_config.json')); dis=cfg.get('disabled_sources') or []; print('1' if ('SMAP' not in dis or cfg.get('hydro_source') == 'nldas') else '')")
+          NEEDS_SMAP=$(python -c "import json, os; cfg=json.load(open('model_release/training_config.json')); dis=cfg.get('disabled_sources') or []; zero_auth_student=os.path.exists('model_release/OpenFlowStudent.onnx') and 'soil_moisture' not in (cfg.get('student_encoder_features') or []); print('' if zero_auth_student else ('1' if ('SMAP' not in dis or cfg.get('hydro_source') == 'nldas') else ''))")
           echo "needs_smap=$NEEDS_SMAP" >> "$GITHUB_OUTPUT"
           echo "Using model release $TAG (backend=$BACKEND, needs_earthdata=${NEEDS_SMAP:-0})"
         else
@@ -150,6 +150,9 @@ jobs:
         mkdir -p "archive/$DAY"
         cp ../forecast_out/*_forecast.json ../forecast_out/*_forecast.csv "archive/$DAY/"
         git add archive
+        if python ../openFlowML/data/archive_forecasts.py --archive-dir causal_nwp_archive --all-registry >/dev/null 2>&1; then
+          git add causal_nwp_archive || true
+        fi
         if [ -d "../forecast_out/feed" ]; then
           rm -rf feed
           cp -r ../forecast_out/feed feed

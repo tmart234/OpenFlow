@@ -158,7 +158,8 @@ def test_status_dashboard_skips_disabled_nwm_and_tracks_torch(tmp_path):
     assert st_mid['done_all'] is False
     assert st_mid['active_idx'] == 5
     assert st_mid['details']['nwm'] == 'skipped'
-    assert 'RTX 6000 Ada active' in st_mid['details']['train']
+    assert 'member 1/3' in st_mid['details']['train']
+    assert 'ep 1/' in st_mid['details']['train']
 
     # Completed run log with ONNX + CoreML export
     done_log = str(tmp_path / 'rtx6000_done.log')

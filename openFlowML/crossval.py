@@ -116,6 +116,7 @@ def cross_validate(data: pd.DataFrame, scalers: dict, num_stations: int, num_bas
             active_enc_features, active_dec_features,
             scalers=scalers, disabled_sources=disabled_sources,
             real_forecast_training=bool(forecast_table is not None and not forecast_table.empty),
+            forecast_table=forecast_table,
         )
     seasonal_features = list(windowing.SEASONAL_FEATURES) if train.USE_SEASONAL_ENCODER else None
     n_seas_steps = windowing.SEASONAL_STEPS if seasonal_features else 0

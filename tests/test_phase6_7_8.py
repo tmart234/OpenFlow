@@ -371,11 +371,13 @@ def test_curate_regional_sites_150k_cap_pinned_and_checked_in_catalog():
     )
     assert [r['site_id'] for r in sel] == ['USGS:09306500', 'USGS:09315000']
 
-    # Verify checked-in 150-river regional catalog & station_attributes coverage
+    # Verify checked-in curated perennial regional catalog & station_attributes coverage
     repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     reg_sites = bsa._read_site_list(os.path.join(repo_root, '.github', 'site_ids_regional.txt'))
     attrs = bsa.load_station_attributes()
-    assert len(reg_sites) == 210
+    assert len(reg_sites) == 192
+    for removed in ('USGS:06627000', 'USGS:11070500', 'USGS:11069500', 'USGS:08361000', 'USGS:11046000'):
+        assert removed not in reg_sites
     for sid in reg_sites:
         assert sid in attrs, f"Missing station_attributes for regional site {sid}"
         assert attrs[sid]['area_km2'] > 0

@@ -80,7 +80,8 @@ DISTILLED_ENCODER_FEATURES = [
     'Min Flow', 'Max Flow', 'baseflow_q', 'quickflow_frac', 'recession_7d', 'recession_30d',
     'rain_near', 'rain_far', 'snow_basin', 'precip_max3h', 'precip_wet_hours',
     'temp_mean', 'temp_range', 'pet', 'srad',
-    'swe_basin', 'swe_high', 'melt_potential_idx', 'rain_on_snow_idx',
+    'swe_basin', 'swe_high', 'delta_swe_mid', 'delta_swe_high',
+    'melt_potential_idx', 'rain_on_snow_idx',
     'sm_effective_sat', 'sm_deep_anom', 'soil_frozen_frac', 'wb_90d', 'wb_365d',
     'upstream_flow', 'upstream_observed',
     'doy_sin', 'doy_cos',
@@ -540,8 +541,12 @@ def apply_reforecast_to_window(dec: np.ndarray, issue_date: pd.Timestamp,
             dec[d, f_idx['temp_ens_std']] = s_tstd
             if 'ens_spread_known' in f_idx:
                 dec[d, f_idx['ens_spread_known']] = 1.0
-        ip_std = row.get('precip_spread_intermodel', p_std)
-        it_std = row.get('temp_spread_intermodel', t_std)
+        ip_std = row.get('precip_spread_intermodel')
+        if ip_std is None or not np.isfinite(ip_std):
+            ip_std = p_std
+        it_std = row.get('temp_spread_intermodel')
+        if it_std is None or not np.isfinite(it_std):
+            it_std = t_std
         if ('precip_spread_intermodel' in f_idx and ip_std is not None and np.isfinite(ip_std)):
             s_p, _, _ = scale_ensemble_spread(ip_std, ip_std, 0.0, scalers)
             dec[d, f_idx['precip_spread_intermodel']] = s_p
@@ -631,12 +636,15 @@ def prune_dead_features(encoder_features: List[str],
                         decoder_features: List[str],
                         scalers: Optional[dict] = None,
                         disabled_sources: Optional[List[str]] = None,
-                        real_forecast_training: bool = True) -> Tuple[List[str], List[str], List[str]]:
+                        real_forecast_training: bool = True,
+                        forecast_table: Optional[pd.DataFrame] = None,
+                        min_forecast_coverage: float = 0.15) -> Tuple[List[str], List[str], List[str]]:
     """
-    Phase 6 dead-channel pruning: remove constant-zero (mean == 0.0, scale == 1.0)
-    or explicitly disabled feature groups from encoder & decoder feature lists
-    before building windows / compiling the model so LSTMs never waste weights
-    or risk train/inference drift on dead channels.
+    Phase 6 dead-channel pruning: remove constant-zero (mean == 0.0, scale == 1.0),
+    explicitly disabled feature groups, or unpopulated forecast-only spread
+    decoder columns from encoder & decoder feature lists before building windows
+    / compiling the model so LSTMs never waste weights or risk train/inference
+    drift on dead channels.
 
     Returns `(pruned_encoder_features, pruned_decoder_features, dropped_features)`.
     """
@@ -646,7 +654,48 @@ def prune_dead_features(encoder_features: List[str],
 
     if not real_forecast_training:
         drop.update(ENSEMBLE_SPREAD_FEATURES)
+        drop.update(INTERMODEL_SPREAD_FEATURES)
         drop.update(('ens_spread_known', 'forcing_is_forecast'))
+    elif forecast_table is not None:
+        if forecast_table.empty:
+            drop.update(ENSEMBLE_SPREAD_FEATURES)
+            drop.update(INTERMODEL_SPREAD_FEATURES)
+            drop.update(('ens_spread_known', 'forcing_is_forecast'))
+        else:
+            n_rows = len(forecast_table)
+            min_cov = float(min_forecast_coverage)
+
+            def _fc_populated(source_cols: Sequence[str]) -> bool:
+                """True if the union of finite values across `source_cols` meets coverage & variance."""
+                valid_mask = np.zeros(n_rows, dtype=bool)
+                merged_vals = np.full(n_rows, np.nan, dtype=np.float64)
+                for sc in source_cols:
+                    if sc not in forecast_table.columns:
+                        continue
+                    arr = pd.to_numeric(forecast_table[sc], errors='coerce').to_numpy(dtype=np.float64)
+                    fin = np.isfinite(arr)
+                    fill = (~valid_mask) & fin
+                    merged_vals[fill] = arr[fill]
+                    valid_mask |= fin
+                cov = float(valid_mask.mean()) if n_rows > 0 else 0.0
+                if cov < min_cov:
+                    return False
+                vals = merged_vals[valid_mask]
+                return len(vals) >= 2 and float(np.std(vals)) > 1e-8
+
+            fc_spread_backing = {
+                'precip_spread_intermodel': ('precip_spread_intermodel', 'precip_ens_std'),
+                'temp_spread_intermodel': ('temp_spread_intermodel', 'temp_ens_std'),
+                'precip_ens_std': ('precip_ens_std',),
+                'precip_ens_p90': ('precip_ens_p90',),
+                'temp_ens_std': ('temp_ens_std',),
+            }
+            for dec_col, src_cols in fc_spread_backing.items():
+                if dec_col in decoder_features and not _fc_populated(src_cols):
+                    drop.add(dec_col)
+            if all(c in drop for c in ENSEMBLE_SPREAD_FEATURES if c in decoder_features):
+                if any(c in decoder_features for c in ENSEMBLE_SPREAD_FEATURES):
+                    drop.add('ens_spread_known')
 
     if scalers:
         def _dead(col: str) -> bool:

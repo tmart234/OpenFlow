@@ -62,6 +62,11 @@ INT_KEYS = frozenset({
 FLOAT_KEYS = frozenset({
     'station_dropout',
     'forget_gate_bias',
+    'huber_delta',
+    'underpredict_weight',
+    'peak_loss_weight',
+    'event_weight',
+    'lead_weight_power',
 })
 
 
@@ -164,6 +169,11 @@ def profile_to_env(profile: Dict[str, Any]) -> Dict[str, str]:
         'OPENFLOW_SEASONAL_ENCODER': b('use_seasonal_encoder', False),
         'OPENFLOW_TRAIN_REAL_FORECASTS': b('train_real_forecasts', True),
         'OPENFLOW_LOSS': str(profile.get('loss_type', 'huber')),
+        'OPENFLOW_HUBER_DELTA': str(profile.get('huber_delta', 0.5)),
+        'OPENFLOW_UNDERPREDICT_WEIGHT': str(profile.get('underpredict_weight', 1.5)),
+        'OPENFLOW_PEAK_LOSS_WEIGHT': str(profile.get('peak_loss_weight', 0.0)),
+        'OPENFLOW_EVENT_WEIGHT': str(profile.get('event_weight', 2.0)),
+        'OPENFLOW_LEAD_WEIGHT_POWER': str(profile.get('lead_weight_power', 1.0)),
         'OPENFLOW_FORGET_GATE_BIAS': str(profile.get('forget_gate_bias', 3.0)),
         'OPENFLOW_DISABLE_GROUNDWATER': disable_flag('disable_groundwater'),
         'OPENFLOW_DISABLE_PRIOR': disable_flag('disable_prior'),
