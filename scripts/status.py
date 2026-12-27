@@ -42,8 +42,8 @@ STAGES = [
     ("nwm",    "3. NOAA NWM v3.0 S3 Priors",   r"Pre-extracting NOAA NWM v3\.0",       75.0),
     ("fstore", f"4. Feature Store Sync ({_regional_site_count()})", r"Syncing Feature Store", 80.0),
     ("refc",   "5. Archived Weather Forecasts", r"get_gefs_reforecast|\(issue_date",     5.0),
-    ("train",  "6. RTX 6000 Ada Training",     r"Compute configured:|PyTorch compute:|Training member|Epoch 1/", 180.0),
-    ("export", "7. Quality Gate & Export",     r"Running held-out quality gate|Exporting CoreML|ONNX export verified|CoreML export complete", 5.0),
+    ("train",  "6. RTX 6000 Ada Triple-Clock Hydro-MoE", r"Compute configured:|PyTorch compute:|Triple-Clock|Training member|Epoch 1/", 180.0),
+    ("export", "7. Quality Gate & Export",     r"Running held-out quality gate|Exporting CoreML|ONNX export verified|CoreML export complete|Mobile bundle", 5.0),
 ]
 
 
@@ -189,42 +189,57 @@ def parse_log(log_path: str) -> dict:
         stage_eta_min["fstore"] = float(g.group(5))
         details["fstore"] = f"{g.group(1)}/{g.group(2)} stations (eta {_fmt_min(float(g.group(5)))})"
 
-    # Stage 6: Training (real per-epoch timing + member/refit/student tracking)
+    # Stage 6: Training (real per-epoch timing + member/refit/student/triple-clock tracking)
     if active_idx == 5:
         from datetime import datetime as _dt
         ep_matches = re.findall(
-            r"(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}),\d+ - INFO - (?:Student Distill )?Epoch (\d+)/(\d+)",
+            r"(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}),\d+ - INFO - (?:Training member \d+/\d+ [—-] |Student Distill )?Epoch (\d+)/(\d+)",
             text,
         )
         n_epochs = len(ep_matches) or len(re.findall(r"Epoch \d+/\d+", text))
-        mem_matches = re.findall(r"Training member (\d+)/(\d+)", text)
+        mem_headers = re.findall(r"Training member (\d+)/(\d+)(?!\s*[—-]\s*Epoch)", text)
+        mem_any = re.findall(r"Training member (\d+)/(\d+)", text)
+        mem_matches = mem_headers or mem_any
         n_members = int(mem_matches[-1][1]) if mem_matches else 3
         cur_member = int(mem_matches[-1][0]) if mem_matches else 1
+        is_tc = bool(re.search(r"triple_clock=1|Triple-Clock|IndexedTripleClock", text))
         in_distill = bool(re.search(r"Student Distill Epoch", text))
-        in_refit = (not in_distill) and (len(mem_matches) > n_members or bool(re.search(r"Refit member", text)))
-        # Estimate total epochs: ~14/member + ~6/refit + ~15 student distill (for ada_torch)
-        has_distill = "rtx6000_ada_torch" in text or in_distill
-        est_total_ep = max(n_epochs + 2, n_members * 20 + (15 if has_distill else 0))
+        in_meta = bool(re.search(r"Tabular GBDT|OpenFlowMeta|Training Level-2", text))
+        in_refit = (not in_distill) and (not is_tc) and (len(mem_headers) > n_members or bool(re.search(r"Refit member", text)))
+        # Estimate total epochs: Triple-Clock (~16/member + ~12 distill) vs Dual-Clock (~14/member + ~6/refit + ~15 distill)
+        has_distill = "rtx6000_ada_torch" in text or is_tc or in_distill
+        est_total_ep = max(
+            n_epochs + 2,
+            (n_members * 16 + 12) if is_tc else (n_members * 20 + (15 if has_distill else 0)),
+        )
         if in_distill:
             d_m = re.findall(r"Student Distill Epoch (\d+)/(\d+)", text)
             if d_m:
                 d_cur, d_tot = int(d_m[-1][0]), int(d_m[-1][1])
                 est_total_ep = max(n_epochs + (d_tot - d_cur), 1)
-        pcts["train"] = min(98.0, 100.0 * n_epochs / est_total_ep) if n_epochs else 2.0
-        phase = "student distill" if in_distill else (f"refit {cur_member}/{n_members}" if in_refit else f"member {cur_member}/{n_members}")
+        if in_meta:
+            pcts["train"] = 97.0
+        else:
+            pcts["train"] = min(96.0, 100.0 * n_epochs / est_total_ep) if n_epochs else 2.0
+        phase = (
+            "GBDT / Meta-Stacker" if in_meta
+            else ("student distill" if in_distill
+                  else (f"refit {cur_member}/{n_members}" if in_refit
+                        else f"member {cur_member}/{n_members}"))
+        )
         eta_str = ""
         deltas = []
         if len(ep_matches) >= 2:
             ts = [_dt.strptime(m[0], "%Y-%m-%d %H:%M:%S").timestamp() for m in ep_matches]
             deltas = [ts[i] - ts[i - 1] for i in range(1, len(ts)) if 1.0 <= (ts[i] - ts[i - 1]) <= 3600.0]
         elif len(ep_matches) == 1:
-            m_start = re.findall(r"(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}),\d+ - INFO - Training member 1/", text)
+            m_start = re.findall(r"(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}),\d+ - INFO - (?:Training member 1/|Triple-Clock)", text)
             if m_start:
                 t0 = _dt.strptime(m_start[-1], "%Y-%m-%d %H:%M:%S").timestamp()
                 t1 = _dt.strptime(ep_matches[0][0], "%Y-%m-%d %H:%M:%S").timestamp()
                 if 5.0 <= (t1 - t0) <= 3600.0:
                     deltas = [t1 - t0]
-        if deltas:
+        if deltas and not in_meta:
             recent = deltas[-5:]
             min_per_ep = (sum(recent) / len(recent)) / 60.0
             rem_ep = max(1, est_total_ep - n_epochs)

@@ -164,16 +164,19 @@ def streamcat_record_to_global(record: dict) -> Dict[str, float]:
     # Combine permeability + carbonate/karst geology when populated
     geol = record.get('geology') or {}
     perm = _sf(feats.get('soil_perm'), 2.5)
-    carb = _sf(geol.get('pctcarbresid'), 0.0)
+    carb = _sf(geol.get('carbonate_karst_pct', geol.get('pctcarbresid')), 0.0)
     karst_perm = float(np.clip(perm + 0.05 * carb, 0.0, 20.0))
 
     forest_pct = float(np.clip(_sf(feats.get('forest_pct'), 40.0), 0.0, 100.0))
     glacier_pct = float(np.clip(_sf(feats.get('glacier_ice_pct'), 0.0), 0.0, 100.0))
 
-    # Degree of Regulation (DOR %): dam storage per km2 (m^3/km^2) / annual runoff volume (m^3/km^2)
-    # 1 mm/yr runoff = 1,000 m^3/km^2. log_dam_storage = log10(1 + dam_stor_m3_per_km2).
-    log_dam = max(_sf(feats.get('log_dam_storage'), 0.0), 0.0)
-    dam_m3_km2 = max(10.0 ** log_dam - 1.0, 0.0)
+    # Degree of Regulation (DOR %): dam storage per km2 (m^3/km^2) / annual runoff volume (m^3/km^2).
+    # 1 mm/yr runoff = 1,000 m^3/km^2. Note: build_station_attributes stores log_dam_storage = ln(1 + m3/km^2).
+    if record.get('dam_storage_m3_per_km2') is not None and np.isfinite(_sf(record.get('dam_storage_m3_per_km2'), np.nan)):
+        dam_m3_km2 = max(_sf(record.get('dam_storage_m3_per_km2'), 0.0), 0.0)
+    else:
+        log_dam = max(_sf(feats.get('log_dam_storage'), 0.0), 0.0)
+        dam_m3_km2 = max(math.expm1(min(log_dam, 25.0)), 0.0)
     runoff_mm = max(_sf(feats.get('runoff_mean_mm'), max(precip_mm * 0.3, 50.0)), 10.0)
     annual_runoff_m3_km2 = runoff_mm * 1000.0
     dor_pct = float(np.clip(100.0 * dam_m3_km2 / annual_runoff_m3_km2, 0.0, 200.0))

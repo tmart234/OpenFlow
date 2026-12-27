@@ -566,8 +566,19 @@ def _prepare_training_windows(
         feature_set=feature_set,
         use_seasonal_encoder=use_seasonal_encoder,
     )
-    if asymmetric_smap_distill and 'SMAP' not in {str(s).upper() for s in disabled_sources}:
-        enc_feats = windowing.append_privileged_encoder_features(enc_feats)
+    if asymmetric_smap_distill:
+        dis_u = {str(s).upper() for s in disabled_sources}
+        priv_to_add = []
+        for src_name, pair in (
+            ('SMAP', ('soil_moisture', 'sm_observed')),
+            ('SNODAS', ('snodas_swe', 'snodas_observed')),
+            ('GRACE', ('grace_tws_anom', 'grace_observed')),
+            ('MRMS', ('mrms_precip_max1h', 'mrms_observed')),
+        ):
+            if src_name not in dis_u and pair[0] in data.columns:
+                priv_to_add.extend(pair)
+        if priv_to_add:
+            enc_feats = windowing.append_privileged_encoder_features(enc_feats, privileged=priv_to_add)
     has_real_fc = bool(forecast_table is not None and not forecast_table.empty)
     pruned: List[str] = []
     if prune_dead_features:
@@ -1203,7 +1214,7 @@ def _predict_triple_clock_numpy(
 
 
 def train_triple_clock_pipeline(
-    data: pd.DataFrame,
+    data: Optional[pd.DataFrame],
     scalers: dict,
     station_index: dict,
     basin_index: dict,
@@ -1219,9 +1230,9 @@ def train_triple_clock_pipeline(
     prune_dead_features: bool = True,
     use_static_attributes: bool = True,
     use_seasonal_encoder: bool = True,
-    lstm_units: int = 384,
+    lstm_units: int = 256,
     seasonal_units: int = 64,
-    hourly_units: int = 128,
+    hourly_units: int = 96,
     student_lstm_units: int = 128,
     student_seasonal_units: int = 32,
     student_hourly_units: int = 64,
@@ -1231,26 +1242,32 @@ def train_triple_clock_pipeline(
     quantiles: Optional[Sequence[float]] = torch_model.DEFAULT_QUANTILES,
     ensemble_size: int = 3,
     epochs: int = DEFAULT_EPOCHS,
+    patience: int = DEFAULT_PATIENCE,
     student_epochs: Optional[int] = None,
     meta_epochs: int = 60,
     batch_size: Optional[int] = None,
     learning_rate: float = DEFAULT_LR,
     steady_stride: int = 1,
+    huber_delta: float = 0.12,
+    underpredict_weight: float = 1.05,
+    peak_loss_weight: float = 0.06,
+    event_weight: float = 1.5,
+    lead_weight_power: float = 1.5,
     seed: int = DEFAULT_SEED,
     force_cpu: bool = False,
     export_artifacts: bool = False,
     export_coreml: bool = True,
     caravan_dir: Optional[str] = None,
+    prepared: Optional[dict] = None,
 ) -> dict:
     """
-    End-to-end Phases C + D + E Triple-Clock pipeline (`rtx6000_global_triple_clock`):
-      1. Build daily + aligned native hourly windows (daily-only basins masked seamlessly)
-      2. Train Teacher `TripleClockEnsemble` (with Soft Hydro-MoE decoder)
-      3. Knowledge-distill Teacher -> ONE compact mobile `OpenFlowStudent` + calibrate bands
-      4. Train Level-1C `TabularGBDTSpecialist` and Level-2 `MetaStackerNet` on held-out val
-      5. Evaluate on chronological held-out test split and save `quality_report.json`/`.md`
-      6. Optionally package & verify Phase E mobile bundle (`OpenFlowStudent`, `OpenFlowMeta`,
-         `basins.sqlite`, `mobile_contract.json`, `golden_parity_vectors.json`, `manifest.json`).
+    End-to-end zero-copy `bf16` Triple-Clock + 4-Expert Soft Hydro-MoE pipeline:
+      1. Stream daily + aligned native hourly windows via `IndexedTripleClockDataset` (< 1 GB RAM at 250+ rivers)
+      2. Train Teacher `TripleClockEnsemble` (4-Expert Soft Hydro-MoE + rising-limb peak loss)
+      3. Asymmetric Knowledge-Distill Teacher (SMAP/SNODAS/GRACE/MRMS) -> ONE compact zero-auth `OpenFlowStudent`
+      4. Train Level-1C `TabularGBDTSpecialist` and Level-2 `MetaStackerNet` (subsampled safely at scale)
+      5. Evaluate on chronological held-out test split, write `quality_report.json`/`.md` + `./charts/*.png`
+      6. Export Phase E mobile bundle (`OpenFlowStudent`, `OpenFlowMeta`, `basins.sqlite`, `manifest.json`).
     """
     import distill
     import hourly_windowing
@@ -1260,7 +1277,8 @@ def train_triple_clock_pipeline(
 
     cinfo = configure_torch_compute(force_cpu=force_cpu)
     bs = int(batch_size or cinfo['batch_size'])
-    prep = _prepare_training_windows(
+    use_bf16 = bool(cinfo.get('bf16', False))
+    prep = prepared if prepared is not None else _prepare_training_windows(
         data, scalers,
         station_attrs=station_attrs, forecast_table=forecast_table,
         feature_set=feature_set, static_schema=static_schema or 'global',
@@ -1282,10 +1300,26 @@ def train_triple_clock_pipeline(
     dec_h = hourly_windowing.HOURLY_DECODER_HOURS
     tail_d = max(DECODER_DAYS - dec_h // 24, 1)
 
-    tr_in, tr_tgt = _build_triple_clock_split_dicts(
-        tr_ds, hourly_by_site, encoder_hours=enc_h, decoder_hours=dec_h, tail_days=tail_d)
-    va_in, va_tgt = _build_triple_clock_split_dicts(
-        va_ds, hourly_by_site, encoder_hours=enc_h, decoder_hours=dec_h, tail_days=tail_d)
+    tr_y_np, tr_p_np = tr_ds.targets_and_persistence()
+    va_y_np, va_p_np = va_ds.targets_and_persistence()
+    tr_w = compute_sample_weights(
+        tr_p_np, tr_ds.station_indices(), tr_y_np,
+        event_weight=event_weight, lead_power=lead_weight_power, loss_type='huber',
+    ) if len(tr_ds) > 0 else None
+    va_w = compute_sample_weights(
+        va_p_np, va_ds.station_indices(), va_y_np,
+        event_weight=event_weight, lead_power=lead_weight_power, loss_type='huber',
+    ) if len(va_ds) > 0 else None
+    del tr_y_np, tr_p_np, va_y_np, va_p_np
+
+    tr_tc_ds = distill.IndexedTripleClockDataset(
+        tr_ds, hourly_by_site, sample_weights=tr_w,
+        encoder_hours=enc_h, decoder_hours=dec_h, tail_days=tail_d,
+    )
+    va_tc_ds = distill.IndexedTripleClockDataset(
+        va_ds, hourly_by_site, sample_weights=va_w,
+        encoder_hours=enc_h, decoder_hours=dec_h, tail_days=tail_d,
+    )
 
     tc_kwargs = {
         'encoder_features': len(enc_feats),
@@ -1309,13 +1343,20 @@ def train_triple_clock_pipeline(
         'forget_gate_bias': float(_env_float('OPENFLOW_FORGET_GATE_BIAS', 3.0)),
     }
 
+    n_ens = max(int(ensemble_size), 1)
     members = []
-    for m_idx in range(max(int(ensemble_size), 1)):
-        m_net, _ = distill.fit_triple_clock_member(
-            tr_in, tr_tgt, tc_kwargs,
-            val_inputs=va_in, val_targets=va_tgt,
-            epochs=int(epochs), batch_size=bs, lr=learning_rate,
-            seed=int(seed) + m_idx * 97, device=cinfo['device'],
+    for m_idx in range(n_ens):
+        m_net, _ = distill.fit_triple_clock_member_indexed(
+            tr_tc_ds, tc_kwargs,
+            val_ds=va_tc_ds,
+            epochs=int(epochs), patience=int(patience),
+            batch_size=bs, lr=learning_rate,
+            seed=int(seed) + m_idx * 97,
+            device=cinfo['device'], bf16=use_bf16,
+            huber_delta=huber_delta,
+            underpredict_weight=underpredict_weight,
+            peak_loss_weight=peak_loss_weight,
+            member_label=f"{m_idx + 1}/{n_ens}",
         )
         members.append(m_net)
     teacher: torch.nn.Module = tcm.TripleClockEnsemble(members) if len(members) > 1 else members[0]
@@ -1330,44 +1371,71 @@ def train_triple_clock_pipeline(
 
     kd_stats: Dict[str, float] = {}
     if distill_student:
-        student, kd_stats = distill.distill_teacher_to_student(
-            teacher, tr_in, tr_tgt,
-            val_inputs=va_in, val_targets=va_tgt,
+        s_ep = int(student_epochs if student_epochs is not None else min(max(int(epochs), 1), 15))
+        student, kd_stats = distill.distill_triple_clock_indexed(
+            teacher, tr_tc_ds,
+            val_ds=va_tc_ds,
             student_encoder_indices=s_enc_idx,
             student_lstm_units=int(student_lstm_units),
             student_seasonal_units=int(student_seasonal_units),
             student_hourly_units=int(student_hourly_units),
-            epochs=int(student_epochs if student_epochs is not None else max(epochs, 1)),
-            batch_size=bs, lr=min(learning_rate * 2.0, 5e-3),
-            seed=int(seed) + 1001, device=cinfo['device'],
+            huber_delta=huber_delta,
+            underpredict_weight=underpredict_weight,
+            peak_loss_weight=peak_loss_weight,
+            epochs=s_ep,
+            batch_size=bs, lr=min(learning_rate * 1.5, 3e-3),
+            seed=int(seed) + 1001, device=cinfo['device'], bf16=use_bf16,
         )
     else:
         student = members[0]
         if quantiles:
-            kd_stats.update(distill.calibrate_student_bands(student, va_in, va_tgt, device=cinfo['device']))
+            kd_stats.update(distill.calibrate_student_bands_indexed(
+                student, va_tc_ds.with_encoder_indices(s_enc_idx),
+                batch_size=max(bs, 256), device=cinfo['device'], bf16=use_bf16,
+            ))
     student_path = os.path.join(base_path, 'OpenFlowStudent.pt')
     tcm.save_triple_clock_checkpoint(student, student_path, extra_meta={'kd_stats': kd_stats})
 
-    tr_student_in = distill.slice_encoder_inputs(tr_in, s_enc_idx)
-    va_student_in = distill.slice_encoder_inputs(va_in, s_enc_idx)
-
-    # Level-1C Tabular GBDT Specialist (uses zero-auth student daily windows)
+    # Level-1C Tabular GBDT Specialist (subsampled safely at 200+ river scale)
+    rng_sub = np.random.default_rng(int(seed) + 77)
+    max_gbdt = int(_env_int('OPENFLOW_GBDT_MAX_WINDOWS', 120000))
+    tr_sub_idx = (np.sort(rng_sub.choice(len(tr_ds), size=max_gbdt, replace=False))
+                  if len(tr_ds) > max_gbdt else np.arange(len(tr_ds), dtype=np.int64))
+    tr_s_in, tr_s_tgt = tr_ds.get_batch(tr_sub_idx)
+    if s_enc_idx is not None:
+        tr_s_in = dict(tr_s_in)
+        tr_s_in['encoder_input'] = tr_s_in['encoder_input'][..., s_enc_idx]
     gbdt = tabular_specialist.TabularGBDTSpecialist(random_state=int(seed))
     gbdt.fit(
-        tr_student_in['encoder_input'], tr_student_in['decoder_input'],
-        tr_student_in['persistence_input'], tr_tgt['daily_target'],
-        static_X=tr_student_in.get('static_input'),
+        tr_s_in['encoder_input'], tr_s_in['decoder_input'],
+        tr_s_in['persistence_input'], tr_s_tgt,
+        static_X=tr_s_in.get('static_input'),
         enc_features=s_enc_feats, dec_features=dec_feats,
     )
+    del tr_s_in, tr_s_tgt
     gbdt_path = os.path.join(base_path, 'tabular_gbdt.pkl')
     gbdt.save(gbdt_path)
 
     # Level-2 Meta-Stacker trained + split-conformal calibrated on held-out val split
-    va_neural_out = _predict_triple_clock_numpy(student, va_student_in, batch_size=max(bs, 128), device=cinfo['device'])
+    max_meta = int(_env_int('OPENFLOW_META_MAX_WINDOWS', 60000))
+    va_sub_idx = (np.linspace(0, len(va_ds) - 1, max_meta).round().astype(np.int64)
+                  if len(va_ds) > max_meta else np.arange(len(va_ds), dtype=np.int64))
+    va_sub_ds = va_ds.subset(va_sub_idx)
+    va_sub_tc = distill.IndexedTripleClockDataset(
+        va_sub_ds, hourly_by_site,
+        encoder_hours=enc_h, decoder_hours=dec_h, tail_days=tail_d,
+        encoder_indices=s_enc_idx,
+    )
+    va_neural_out = distill.predict_triple_clock_indexed(
+        student, va_sub_tc, batch_size=max(bs, 256), device=cinfo['device'], bf16=use_bf16,
+        keys=('daily_flow', 'daily_quantiles'),
+    )
     va_q_neural = va_neural_out['daily_flow'].mean(axis=-1)
+    va_d_in, va_d_tgt = va_sub_ds.get_batch(np.arange(len(va_sub_ds), dtype=np.int64))
+    va_enc_s = va_d_in['encoder_input'][..., s_enc_idx] if s_enc_idx is not None else va_d_in['encoder_input']
     va_q_gbdt = gbdt.predict(
-        va_student_in['encoder_input'], va_student_in['decoder_input'],
-        va_student_in['persistence_input'], static_X=va_student_in.get('static_input'),
+        va_enc_s, va_d_in['decoder_input'],
+        va_d_in['persistence_input'], static_X=va_d_in.get('static_input'),
     )
     n_va, n_dec = va_q_neural.shape
     l1_preds = np.zeros((n_va, n_dec, meta_stacker.NUM_SPECIALISTS), dtype='float32')
@@ -1379,8 +1447,8 @@ def train_triple_clock_pipeline(
     if 'prior_flow' in dec_feats and 'prior_known' in dec_feats:
         p_idx = dec_feats.index('prior_flow')
         pk_idx = dec_feats.index('prior_known')
-        l1_preds[:, :, 3] = va_in['decoder_input'][:, :, p_idx]
-        l1_mask[:, :, 3] = (va_in['decoder_input'][:, :, pk_idx] > 0.5).astype('float32')
+        l1_preds[:, :, 3] = va_d_in['decoder_input'][:, :, p_idx]
+        l1_mask[:, :, 3] = (va_d_in['decoder_input'][:, :, pk_idx] > 0.5).astype('float32')
 
     neural_width = None
     if 'daily_quantiles' in va_neural_out:
@@ -1388,20 +1456,26 @@ def train_triple_clock_pipeline(
         neural_width = np.maximum(dq[:, :, -1] - dq[:, :, 0], 0.0)
     va_ctx = meta_stacker.build_meta_context(l1_preds, l1_mask, neural_width=neural_width)
     meta_net, meta_stats = meta_stacker.fit_meta_stacker(
-        l1_preds, l1_mask, va_tgt['daily_target'], context=va_ctx,
+        l1_preds, l1_mask, va_d_tgt, context=va_ctx,
         epochs=int(meta_epochs), seed=int(seed),
     )
+    del va_d_in, va_d_tgt, va_enc_s, va_neural_out
     meta_path = os.path.join(base_path, 'OpenFlowMeta.pt')
     meta_stacker.save_meta_stacker(meta_net, meta_path)
 
-    # Evaluate distilled Student on chronological held-out test split
+    # Evaluate distilled Student on chronological held-out test split (batched, zero OOM)
     quality_report = None
     chart_paths: List[str] = []
     if len(te_ds) > 0:
-        te_in, _ = _build_triple_clock_split_dicts(
-            te_ds, hourly_by_site, encoder_hours=enc_h, decoder_hours=dec_h, tail_days=tail_d)
-        te_student_in = distill.slice_encoder_inputs(te_in, s_enc_idx)
-        te_out = _predict_triple_clock_numpy(student, te_student_in, batch_size=max(bs, 128), device=cinfo['device'])
+        te_tc_ds = distill.IndexedTripleClockDataset(
+            te_ds, hourly_by_site,
+            encoder_hours=enc_h, decoder_hours=dec_h, tail_days=tail_d,
+            encoder_indices=s_enc_idx,
+        )
+        te_out = distill.predict_triple_clock_indexed(
+            student, te_tc_ds, batch_size=max(bs, 256), device=cinfo['device'], bf16=use_bf16,
+            keys=('daily_flow', 'daily_quantiles'),
+        )
         te_samples = te_ds.to_samples()
         fc = evaluate.forecasts(
             te_samples,
@@ -1425,6 +1499,10 @@ def train_triple_clock_pipeline(
             encoder_features=enc_feats,
             model_version=(os.getenv('OPENFLOW_MODEL_VERSION') or 'OpenFlowStudent-TripleClock'),
         )
+        del te_samples, te_out, fc
+    gc.collect()
+    if cinfo['device'] == 'cuda':
+        torch.cuda.empty_cache()
 
     training_config = {
         'backend': 'torch',
@@ -1464,11 +1542,20 @@ def train_triple_clock_pipeline(
         'distill_student': bool(distill_student),
         'kd_stats': kd_stats,
         'meta_stats': meta_stats,
+        'huber_delta': float(huber_delta),
+        'underpredict_weight': float(underpredict_weight),
+        'peak_loss_weight': float(peak_loss_weight),
+        'event_weight': float(event_weight),
+        'lead_weight_power': float(lead_weight_power),
         'flow_units': 'mm_day' if station_areas_km2 else 'cfs',
         'station_areas_km2': station_areas_km2,
         'disabled_sources': list(disabled_sources),
         'pruned_features': pruned,
         'real_forecast_training': has_real_fc,
+        'seasonal_snow_density': _env_bool('OPENFLOW_SEASONAL_SNOW_DENSITY', True),
+        'hydro_multicoord': _env_bool('OPENFLOW_HYDRO_MULTICOORD', True),
+        'multimodel_forecast': _env_bool('OPENFLOW_MULTIMODEL_FORECAST', False),
+        'upstream_change_mode': 'mass_balance_hold',
         'upstream_registry': 'upstream_gauges.json',
         'basin_zones': 'basin_zones.json',
         'training_years': int(os.getenv('OPENFLOW_TRAINING_YEARS', '') or combine_data.TRAINING_YEARS),
@@ -1586,40 +1673,61 @@ def main(argv=None) -> int:
                 logger.warning("Reforecast table skipped: %s", e)
 
     disabled = sorted(
-        name for name in ('SMAP', 'DROUGHT', 'RESERVOIR', 'UPSTREAM', 'BASIN_PRECIP',
-                          'ENERGY', 'HYDRO_FORCING', 'GRIDDED_SWE', 'GROUNDWATER', 'PRIOR')
+        name for name in ('SMAP', 'SNODAS', 'GRACE', 'MRMS', 'DROUGHT', 'RESERVOIR', 'UPSTREAM',
+                          'BASIN_PRECIP', 'ENERGY', 'HYDRO_FORCING', 'GRIDDED_SWE', 'GROUNDWATER', 'PRIOR')
         if _env_bool(f'OPENFLOW_DISABLE_{name}', False)
     )
     quantiles = (torch_model.DEFAULT_QUANTILES if _env_bool('OPENFLOW_BAND', True) else ())
 
     if args.triple_clock:
+        asym_flag = _env_bool('OPENFLOW_ASYMMETRIC_SMAP_DISTILL', False)
+        prune_flag = _env_bool('OPENFLOW_PRUNE_DEAD_FEATURES', True)
+        static_flag = _env_bool('OPENFLOW_STATIC_ATTRIBUTES', True)
+        seas_flag = _env_bool('OPENFLOW_SEASONAL_ENCODER', True)
+        prep = _prepare_training_windows(
+            data, scalers,
+            station_attrs=station_attrs, forecast_table=forecast_table,
+            feature_set=args.feature_set, static_schema=args.static_schema or 'global',
+            disabled_sources=disabled, prune_dead_features=prune_flag,
+            use_static_attributes=static_flag, use_seasonal_encoder=seas_flag,
+            steady_stride=args.steady_stride, asymmetric_smap_distill=asym_flag,
+        )
+        del data, forecast_table
+        gc.collect()
         res = train_triple_clock_pipeline(
-            data, scalers, station_index, basin_index,
+            None, scalers, station_index, basin_index,
             base_path=base_path,
             station_attrs=station_attrs,
             station_areas_km2=station_areas_km2,
-            forecast_table=forecast_table,
+            forecast_table=None,
             feature_set=args.feature_set,
             static_schema=args.static_schema,
             disabled_sources=disabled,
-            prune_dead_features=_env_bool('OPENFLOW_PRUNE_DEAD_FEATURES', True),
-            use_static_attributes=_env_bool('OPENFLOW_STATIC_ATTRIBUTES', True),
-            use_seasonal_encoder=_env_bool('OPENFLOW_SEASONAL_ENCODER', True),
-            lstm_units=_env_int('OPENFLOW_LSTM_UNITS', 384),
+            prune_dead_features=prune_flag,
+            use_static_attributes=static_flag,
+            use_seasonal_encoder=seas_flag,
+            lstm_units=_env_int('OPENFLOW_LSTM_UNITS', 256),
             seasonal_units=_env_int('OPENFLOW_SEASONAL_UNITS', 64),
-            hourly_units=_env_int('OPENFLOW_HOURLY_UNITS', 128),
+            hourly_units=_env_int('OPENFLOW_HOURLY_UNITS', 96),
             student_lstm_units=_env_int('OPENFLOW_STUDENT_LSTM_UNITS', 128),
             student_hourly_units=_env_int('OPENFLOW_STUDENT_HOURLY_UNITS', 64),
             use_hydro_moe=_env_bool('OPENFLOW_HYDRO_MOE', True),
             distill_student=_env_bool('OPENFLOW_DISTILL_STUDENT', True),
-            asymmetric_smap_distill=_env_bool('OPENFLOW_ASYMMETRIC_SMAP_DISTILL', False),
+            asymmetric_smap_distill=asym_flag,
             quantiles=quantiles,
-            ensemble_size=_env_int('OPENFLOW_ENSEMBLE_SIZE', 5),
+            ensemble_size=_env_int('OPENFLOW_ENSEMBLE_SIZE', 3),
             epochs=args.epochs,
+            patience=_env_int('OPENFLOW_PATIENCE', DEFAULT_PATIENCE),
             learning_rate=_env_float('OPENFLOW_LEARNING_RATE', DEFAULT_LR),
             steady_stride=args.steady_stride,
+            huber_delta=_env_float('OPENFLOW_HUBER_DELTA', 0.12),
+            underpredict_weight=_env_float('OPENFLOW_UNDERPREDICT_WEIGHT', 1.05),
+            peak_loss_weight=_env_float('OPENFLOW_PEAK_LOSS_WEIGHT', 0.06),
+            event_weight=_env_float('OPENFLOW_EVENT_WEIGHT', 1.5),
+            lead_weight_power=_env_float('OPENFLOW_LEAD_WEIGHT_POWER', 1.5),
             force_cpu=args.cpu,
             export_artifacts=args.export,
+            prepared=prep,
         )
     else:
         asym_flag = _env_bool('OPENFLOW_ASYMMETRIC_SMAP_DISTILL', False)

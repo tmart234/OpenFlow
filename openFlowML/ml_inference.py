@@ -256,6 +256,20 @@ FALLBACK_COORDS = {
     'USGS:13022500': {'lat': 43.1961111, 'lon': -110.8894444},
     'USGS:06627000': {'lat': 41.4549496, 'lon': -106.8050863},
     'USGS:09379500': {'lat': 37.1506780, 'lon': -109.8666890},
+    # West Virginia / Appalachia
+    'USGS:03054500': {'lat': 39.1503754, 'lon': -80.0386910},
+    'USGS:03066000': {'lat': 39.1270524, 'lon': -79.4683852},
+    'USGS:03068800': {'lat': 38.9131633, 'lon': -79.7703420},
+    'USGS:03069500': {'lat': 39.1215556, 'lon': -79.6755278},
+    'USGS:03070260': {'lat': 39.4948104, 'lon': -79.6444969},
+    'USGS:03070500': {'lat': 39.6217500, 'lon': -79.7045556},
+    'USGS:03076500': {'lat': 39.6536111, 'lon': -79.4083056},
+    'USGS:03183500': {'lat': 37.7242874, 'lon': -80.6414680},
+    'USGS:03184000': {'lat': 37.6401202, 'lon': -80.8050830},
+    'USGS:03185400': {'lat': 37.9551128, 'lon': -81.0764884},
+    'USGS:03187500': {'lat': 38.2953903, 'lon': -80.5264749},
+    'USGS:03190400': {'lat': 38.1898321, 'lon': -80.9467658},
+    'USGS:03192000': {'lat': 38.2334395, 'lon': -81.1809415},
 }
 
 
@@ -504,6 +518,12 @@ def _mirror_disabled_sources(cfg_tc: dict, scalers: Optional[dict] = None) -> No
             disabled.add('DROUGHT')
         if _is_dead('soil_moisture'):
             disabled.add('SMAP')
+        if _is_dead('snodas_swe'):
+            disabled.add('SNODAS')
+        if _is_dead('grace_tws_anom'):
+            disabled.add('GRACE')
+        if _is_dead('mrms_precip_max1h'):
+            disabled.add('MRMS')
         if (_is_dead('reservoir_storage') and _is_dead('reservoir_release')
                 and all(_is_dead(c) for c in windowing.RESERVOIR_PHYSICS_FEATURES if c in scalers)):
             disabled.add('RESERVOIR')
@@ -533,6 +553,12 @@ def _mirror_disabled_sources(cfg_tc: dict, scalers: Optional[dict] = None) -> No
             disabled.add('PRIOR')
         if 'soil_moisture' not in all_cols:
             disabled.add('SMAP')
+        if 'snodas_swe' not in all_cols:
+            disabled.add('SNODAS')
+        if 'grace_tws_anom' not in all_cols:
+            disabled.add('GRACE')
+        if 'mrms_precip_max1h' not in all_cols:
+            disabled.add('MRMS')
         res_all = ({'reservoir_storage', 'reservoir_release', 'reservoir_observed'}
                    | set(windowing.RESERVOIR_PHYSICS_FEATURES)
                    | set(windowing.RESERVOIR_DECODER_FEATURES))
@@ -562,7 +588,7 @@ def prepare_inputs(site_id: str, art: dict, today=None, tz: Optional[str] = None
     # Save/restore env vars for optional sources and physics toggles so
     # alternating legacy and new models within one process never leaks flags.
     saved_env = {f'OPENFLOW_DISABLE_{k}': os.environ.get(f'OPENFLOW_DISABLE_{k}')
-                 for k in ('SMAP', 'DROUGHT', 'RESERVOIR', 'UPSTREAM', 'BASIN_PRECIP',
+                 for k in ('SMAP', 'SNODAS', 'GRACE', 'MRMS', 'DROUGHT', 'RESERVOIR', 'UPSTREAM', 'BASIN_PRECIP',
                            'ENERGY', 'HYDRO_FORCING', 'GRIDDED_SWE', 'GROUNDWATER', 'PRIOR')}
     saved_env['OPENFLOW_SEASONAL_SNOW_DENSITY'] = os.environ.get('OPENFLOW_SEASONAL_SNOW_DENSITY')
     saved_env['OPENFLOW_HYDRO_MULTICOORD'] = os.environ.get('OPENFLOW_HYDRO_MULTICOORD')
@@ -708,7 +734,10 @@ def prepare_inputs(site_id: str, art: dict, today=None, tz: Optional[str] = None
             hydro_data=fetched.get('hydro_data'),
             gridded_swe_data=fetched.get('gridded_swe_data'),
             prior_data=prior_live if not prior_live.empty else fetched.get('prior_data'),
-            gw_data=fetched.get('gw_data'))
+            gw_data=fetched.get('gw_data'),
+            snodas_data=fetched.get('snodas_data'),
+            grace_data=fetched.get('grace_data'),
+            mrms_data=fetched.get('mrms_data'))
         if merged.empty:
             raise InferenceError(f"no usable merged rows for {site_id}")
         merged['Date'] = pd.to_datetime(merged['Date'])

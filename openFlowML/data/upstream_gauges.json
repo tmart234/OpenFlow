@@ -699,5 +699,325 @@
     "timezone": "America/Denver",
     "forecast_days": 5,
     "upstream": []
+  },
+  "USGS:03185400": {
+    "name": "New River at Thurmond, WV",
+    "short_name": "New River Gorge",
+    "reach": "New River Gorge (Cunard / Thurmond through Fayette Station)",
+    "aliases": [
+      "new-river",
+      "new-river-gorge",
+      "thurmond",
+      "nrg",
+      "THMW2"
+    ],
+    "nws_lid": "THMW2",
+    "timezone": "America/New_York",
+    "forecast_days": 5,
+    "upstream": [
+      {
+        "name": "New River at Hinton, WV (below Bluestone Dam & Greenbrier confluence)",
+        "site_id": "USGS:03184500",
+        "usgs_id": "03184500",
+        "nws_lid": "HINW2",
+        "lag_days": 0,
+        "weight": 1.05,
+        "lag_hours": 5,
+        "k_hours": 3
+      }
+    ],
+    "context_gauges": [
+      {
+        "name": "Greenbrier River at Hilldale, WV",
+        "nws_lid": "HLLW2"
+      }
+    ],
+    "rain": {
+      "lag_hours": 6,
+      "k_hours": 18,
+      "runoff_ratio": 0.15
+    }
+  },
+  "USGS:03192000": {
+    "name": "Gauley River above Belva, WV",
+    "short_name": "Gauley River",
+    "reach": "Upper & Lower Gauley (Summersville Dam to Swiss / Belva)",
+    "aliases": [
+      "gauley",
+      "gauley-river",
+      "upper-gauley",
+      "lower-gauley",
+      "belva",
+      "BVAW2"
+    ],
+    "nws_lid": "BVAW2",
+    "timezone": "America/New_York",
+    "forecast_days": 5,
+    "upstream": [],
+    "context_gauges": [
+      {
+        "name": "Cranberry River near Richwood, WV",
+        "nws_lid": "RCWW2"
+      }
+    ]
+  },
+  "USGS:03070260": {
+    "name": "Cheat River at Albright, WV",
+    "short_name": "Cheat Canyon",
+    "reach": "Cheat Canyon (Albright to Jenkinsburg)",
+    "aliases": [
+      "cheat",
+      "cheat-canyon",
+      "albright",
+      "ABRW2"
+    ],
+    "nws_lid": "ABRW2",
+    "timezone": "America/New_York",
+    "forecast_days": 5,
+    "upstream": [
+      {
+        "name": "Cheat River near Parsons, WV (Cheat Narrows)",
+        "site_id": "USGS:03069500",
+        "usgs_id": "03069500",
+        "nws_lid": "PSNW2",
+        "lag_days": 0,
+        "weight": 1.25,
+        "lag_hours": 5,
+        "k_hours": 4
+      }
+    ],
+    "context_gauges": [
+      {
+        "name": "Shavers Fork below Bowden, WV",
+        "nws_lid": "BOWW2"
+      },
+      {
+        "name": "Blackwater River at Davis, WV",
+        "nws_lid": "BWRW2"
+      },
+      {
+        "name": "Big Sandy Creek at Rockville, WV",
+        "nws_lid": "ROCW2"
+      }
+    ],
+    "rain": {
+      "lag_hours": 5,
+      "k_hours": 16,
+      "runoff_ratio": 0.18
+    }
+  },
+  "USGS:03069500": {
+    "name": "Cheat River near Parsons, WV",
+    "short_name": "Cheat Narrows",
+    "reach": "Cheat Narrows (Parsons to Rowlesburg)",
+    "aliases": [
+      "cheat-narrows",
+      "parsons",
+      "PSNW2"
+    ],
+    "nws_lid": "PSNW2",
+    "timezone": "America/New_York",
+    "forecast_days": 5,
+    "upstream": [
+      {
+        "name": "Shavers Fork below Bowden, WV",
+        "site_id": "USGS:03068800",
+        "usgs_id": "03068800",
+        "nws_lid": "BOWW2",
+        "lag_days": 0,
+        "weight": 1.0,
+        "lag_hours": 4,
+        "k_hours": 4
+      },
+      {
+        "name": "Blackwater River at Davis, WV",
+        "site_id": "USGS:03066000",
+        "usgs_id": "03066000",
+        "nws_lid": "BWRW2",
+        "lag_days": 0,
+        "weight": 1.0,
+        "lag_hours": 5,
+        "k_hours": 4
+      }
+    ],
+    "rain": {
+      "lag_hours": 4,
+      "k_hours": 14,
+      "runoff_ratio": 0.2
+    }
+  },
+  "USGS:03183500": {
+    "name": "Greenbrier River at Alderson, WV",
+    "short_name": "Greenbrier (Alderson)",
+    "reach": "Greenbrier River (Marlinton through Alderson; Appalachian karst basin)",
+    "aliases": [
+      "greenbrier",
+      "greenbrier-alderson",
+      "alderson",
+      "ALDW2"
+    ],
+    "nws_lid": "ALDW2",
+    "timezone": "America/New_York",
+    "forecast_days": 5,
+    "upstream": [],
+    "context_gauges": [
+      {
+        "name": "Greenbrier River at Hilldale, WV",
+        "nws_lid": "HLLW2"
+      }
+    ]
+  },
+  "USGS:03184000": {
+    "name": "Greenbrier River at Hilldale, WV",
+    "short_name": "Greenbrier (Hilldale)",
+    "reach": "Lower Greenbrier River (Alderson to Hilldale / Hinton)",
+    "aliases": [
+      "greenbrier-hilldale",
+      "hilldale",
+      "HLLW2"
+    ],
+    "nws_lid": "HLLW2",
+    "timezone": "America/New_York",
+    "forecast_days": 5,
+    "upstream": [
+      {
+        "name": "Greenbrier River at Alderson, WV",
+        "site_id": "USGS:03183500",
+        "usgs_id": "03183500",
+        "nws_lid": "ALDW2",
+        "lag_days": 0,
+        "weight": 1.15,
+        "lag_hours": 4,
+        "k_hours": 4
+      }
+    ],
+    "rain": {
+      "lag_hours": 5,
+      "k_hours": 18,
+      "runoff_ratio": 0.14
+    }
+  },
+  "USGS:03054500": {
+    "name": "Tygart Valley River at Philippi, WV",
+    "short_name": "Tygart Valley (Arden)",
+    "reach": "Tygart Valley Gorge (Arden to Philippi)",
+    "aliases": [
+      "tygart",
+      "tygart-valley",
+      "arden",
+      "philippi",
+      "PHIW2"
+    ],
+    "nws_lid": "PHIW2",
+    "timezone": "America/New_York",
+    "forecast_days": 5,
+    "upstream": [
+      {
+        "name": "Tygart Valley River at Belington, WV",
+        "site_id": "USGS:03051000",
+        "usgs_id": "03051000",
+        "nws_lid": "BELW2",
+        "lag_days": 0,
+        "weight": 1.35,
+        "lag_hours": 4,
+        "k_hours": 4
+      }
+    ],
+    "rain": {
+      "lag_hours": 4,
+      "k_hours": 14,
+      "runoff_ratio": 0.18
+    }
+  },
+  "USGS:03076500": {
+    "name": "Youghiogheny River at Friendsville, MD",
+    "short_name": "Upper Yough",
+    "reach": "Upper Youghiogheny River (Sang Run to Friendsville, MD / WV border)",
+    "aliases": [
+      "upper-yough",
+      "yough",
+      "friendsville",
+      "FRDM2"
+    ],
+    "nws_lid": "FRDM2",
+    "timezone": "America/New_York",
+    "forecast_days": 5,
+    "upstream": [],
+    "context_gauges": [
+      {
+        "name": "Big Sandy Creek at Rockville, WV",
+        "nws_lid": "ROCW2"
+      }
+    ]
+  },
+  "USGS:03066000": {
+    "name": "Blackwater River at Davis, WV",
+    "short_name": "Blackwater Canyon",
+    "reach": "Blackwater Canyon (Davis through Hendricks)",
+    "aliases": [
+      "blackwater",
+      "blackwater-canyon",
+      "davis",
+      "BWRW2"
+    ],
+    "nws_lid": "BWRW2",
+    "timezone": "America/New_York",
+    "forecast_days": 5,
+    "upstream": []
+  },
+  "USGS:03070500": {
+    "name": "Big Sandy Creek at Rockville, WV",
+    "short_name": "Big Sandy Creek",
+    "reach": "Big Sandy Creek (Rockville to Cheat Canyon confluence)",
+    "aliases": [
+      "big-sandy",
+      "rockville",
+      "ROCW2"
+    ],
+    "nws_lid": "ROCW2",
+    "timezone": "America/New_York",
+    "forecast_days": 5,
+    "upstream": []
+  },
+  "USGS:03187500": {
+    "name": "Cranberry River near Richwood, WV",
+    "short_name": "Cranberry River",
+    "reach": "Cranberry River (Cranberry Wilderness to Richwood)",
+    "aliases": [
+      "cranberry",
+      "richwood",
+      "RCWW2"
+    ],
+    "nws_lid": "RCWW2",
+    "timezone": "America/New_York",
+    "forecast_days": 5,
+    "upstream": []
+  },
+  "USGS:03068800": {
+    "name": "Shavers Fork below Bowden, WV",
+    "short_name": "Shavers Fork",
+    "reach": "Shavers Fork of Cheat River (Bowden to Parsons)",
+    "aliases": [
+      "shavers-fork",
+      "bowden",
+      "BOWW2"
+    ],
+    "nws_lid": "BOWW2",
+    "timezone": "America/New_York",
+    "forecast_days": 5,
+    "upstream": []
+  },
+  "USGS:03190400": {
+    "name": "Meadow River near Mt. Lookout, WV",
+    "short_name": "Lower Meadow River",
+    "reach": "Lower Meadow River (Nallen / Mt. Lookout to Gauley confluence)",
+    "aliases": [
+      "meadow",
+      "lower-meadow",
+      "meadow-river"
+    ],
+    "timezone": "America/New_York",
+    "forecast_days": 0,
+    "upstream": []
   }
 }

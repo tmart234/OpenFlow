@@ -148,6 +148,14 @@ def station_fingerprint(site_id: str,
     res_specs = get_reservoir.load_reservoir_specs().get(site_id)
     if res_specs and 'OPENFLOW_DISABLE_RESERVOIR' not in disabled:
         payload['reservoir'] = res_specs
+    # Only invalidate a cached station for privileged Teacher caches when a pre-extracted file exists
+    from data import get_grace, get_mrms, get_snodas
+    if 'OPENFLOW_DISABLE_SNODAS' not in disabled and get_snodas.has_preextracted_snodas(site_id):
+        payload['snodas'] = True
+    if 'OPENFLOW_DISABLE_GRACE' not in disabled and get_grace.has_preextracted_grace(site_id):
+        payload['grace'] = True
+    if 'OPENFLOW_DISABLE_MRMS' not in disabled and get_mrms.has_preextracted_mrms(site_id):
+        payload['mrms'] = True
     blob = json.dumps(payload, sort_keys=True, default=str).encode('utf-8')
     return hashlib.sha256(blob).hexdigest()[:16]
 

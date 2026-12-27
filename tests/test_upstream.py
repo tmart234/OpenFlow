@@ -26,9 +26,13 @@ def test_registry_has_a_complete_taos_box_entry():
 
 def test_every_registry_station_is_in_the_training_site_list():
     # A registered station that isn't trained on would silently never get a
-    # station embedding; keep the two lists in step.
+    # station embedding; keep upstream_gauges.json in step with the training pools.
+    import os
     import combine_data
-    sites = set(combine_data.get_site_ids())
+    repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    sites = set(combine_data.get_site_ids()) | set(
+        combine_data.get_site_ids(os.path.join(repo_root, '.github', 'site_ids_regional.txt'))
+    )
     for site_id in get_upstream.load_registry():
         assert site_id in sites
 

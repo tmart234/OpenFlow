@@ -62,6 +62,11 @@ DEEP_SOIL_FEATURES = ['sm_deep', 'soil_temp_surf', 'soil_frozen_frac']
 GRIDDED_SWE_FEATURES = ['swe_low', 'swe_mid', 'swe_high',
                         'delta_swe_mid', 'delta_swe_high']
 GROUNDWATER_FEATURES = ['gw_storage_index']
+TEACHER_PRIVILEGED_EXTRA_FEATURES = [
+    'snodas_swe', 'snodas_observed',
+    'grace_tws_anom', 'grace_observed',
+    'mrms_precip_max1h', 'mrms_observed',
+]
 ENSEMBLE_SPREAD_FEATURES = ['precip_ens_std', 'precip_ens_p90', 'temp_ens_std']
 INTERMODEL_SPREAD_FEATURES = ['precip_spread_intermodel', 'temp_spread_intermodel']
 
@@ -84,22 +89,23 @@ DEFAULT_RESERVOIR_KNOWN_DAYS = 5
 
 # Phase B Distilled Global Core Feature Set (~50% fewer channels, zero US-only
 # SNOTEL / SMAP / USDM / MTBS / USGS-72019 / NWM-prior lock-ins, adding
-# explicit multiplicative melt_potential_idx & rain_on_snow_idx physics terms
+# explicit multiplicative melt_potential_idx & rain_on_snow_idx physics terms,
+# rain/flash-flood saturation deficit (`api_30`, `sm_sat_deficit_mm`, `precip_max1h`),
 # plus scale-invariant reservoir fill/spill/planned-release channels).
 DISTILLED_ENCODER_FEATURES = [
     'Min Flow', 'Max Flow', 'baseflow_q', 'quickflow_frac', 'recession_7d', 'recession_30d',
-    'rain_near', 'rain_far', 'snow_basin', 'precip_max3h', 'precip_wet_hours',
+    'rain_near', 'rain_far', 'snow_basin', 'precip_max1h', 'precip_max3h', 'precip_wet_hours', 'api_30',
     'temp_mean', 'temp_range', 'pet', 'srad',
     'swe_basin', 'swe_high', 'delta_swe_mid', 'delta_swe_high',
     'melt_potential_idx', 'rain_on_snow_idx',
-    'sm_effective_sat', 'sm_deep_anom', 'soil_frozen_frac', 'wb_90d', 'wb_365d',
+    'sm_effective_sat', 'sm_sat_deficit_mm', 'sm_deep_anom', 'soil_frozen_frac', 'wb_90d', 'wb_365d',
     *DISTILLED_RESERVOIR_FEATURES,
     'upstream_flow', 'upstream_observed',
     'doy_sin', 'doy_cos',
 ]
 DISTILLED_DECODER_FEATURES = [
     'temp_mean', 'temp_range', 'rain_near', 'rain_far', 'snow_basin',
-    'pet', 'srad', 'precip_max3h', 'precip_wet_hours',
+    'pet', 'srad', 'precip_max1h', 'precip_max3h', 'precip_wet_hours',
     'upstream_flow', 'upstream_known', 'upstream_change',
     *RESERVOIR_DECODER_FEATURES,
     'precip_spread_intermodel', 'temp_spread_intermodel',
@@ -125,6 +131,7 @@ ENCODER_FEATURES = ['Min Flow', 'Max Flow', 'TMIN', 'TMAX', 'precipitation',
                     *GRIDDED_SWE_FEATURES, 'gridded_swe_observed',
                     *HYDRO_STATE_FEATURES,
                     *GROUNDWATER_FEATURES, 'gw_observed',
+                    *TEACHER_PRIVILEGED_EXTRA_FEATURES,
                     'prior_flow', 'prior_observed',
                     'doy_sin', 'doy_cos']
 # Decoder window: ONLY features available at forecast time. No flow (that's
@@ -195,6 +202,7 @@ OPTIONAL_DATASET_FEATURES = [
     *HYDRO_STATE_FEATURES,
     *PHYSICS_DISTILLED_FEATURES,
     *GROUNDWATER_FEATURES, 'gw_observed',
+    *TEACHER_PRIVILEGED_EXTRA_FEATURES,
     'prior_flow', 'prior_observed',
 ]
 BASIN_PRECIP_KNOWN_DAYS = 7
@@ -604,8 +612,14 @@ _PRUNE_PROTECTED = {
 
 # Mapping from OPENFLOW_DISABLE_<SOURCE> tokens to the columns owned by that source.
 # Privileged (training-only) encoder features stripped from zero-auth Students
-# during Asymmetric SMAP Distillation (see docs/ASYMMETRIC_SMAP_DISTILLATION.md).
-PRIVILEGED_TEACHER_FEATURES: Tuple[str, ...] = ('soil_moisture', 'sm_observed')
+# during Asymmetric Knowledge Distillation (SMAP soil moisture, 1-km SNODAS SWE,
+# NASA GRACE-FO deep groundwater anomaly, and 1-km MRMS radar storm intensity).
+PRIVILEGED_TEACHER_FEATURES: Tuple[str, ...] = (
+    'soil_moisture', 'sm_observed',
+    'snodas_swe', 'snodas_observed',
+    'grace_tws_anom', 'grace_observed',
+    'mrms_precip_max1h', 'mrms_observed',
+)
 
 
 def append_privileged_encoder_features(
@@ -642,6 +656,9 @@ def split_privileged_encoder_features(
 
 _SOURCE_COLUMN_GROUPS = {
     'SMAP': ('soil_moisture', 'sm_observed'),
+    'SNODAS': ('snodas_swe', 'snodas_observed'),
+    'GRACE': ('grace_tws_anom', 'grace_observed'),
+    'MRMS': ('mrms_precip_max1h', 'mrms_observed'),
     'DROUGHT': ('drought_index',),
     'RESERVOIR': ('reservoir_storage', 'reservoir_release', 'reservoir_observed',
                   *RESERVOIR_PHYSICS_FEATURES, *RESERVOIR_DECODER_FEATURES),
@@ -659,6 +676,9 @@ _SOURCE_COLUMN_GROUPS = {
 # Paired indicators/window flags dropped whenever ALL numeric columns in a group are dead.
 _NUMERIC_GROUP_AUX = (
     (('soil_moisture',), ('sm_observed',)),
+    (('snodas_swe',), ('snodas_observed',)),
+    (('grace_tws_anom',), ('grace_observed',)),
+    (('mrms_precip_max1h',), ('mrms_observed',)),
     (('reservoir_storage', 'reservoir_release', *RESERVOIR_PHYSICS_FEATURES),
      ('reservoir_observed', *RESERVOIR_DECODER_FEATURES)),
     (('reservoir_release_mm', 'reservoir_release'), tuple(RESERVOIR_DECODER_FEATURES)),

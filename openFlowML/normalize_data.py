@@ -52,7 +52,8 @@ OPTIONAL_NUMERIC = ['SWE', 'soil_moisture', 'drought_index',
                     *ENERGY_COLUMNS, *INTENSITY_COLUMNS, *HYDRO_SM_COLUMNS,
                     *DEEP_SOIL_COLUMNS, *GRIDDED_SWE_COLUMNS,
                     *HYDRO_STATE_COLUMNS, *PHYSICS_DISTILLED_COLUMNS,
-                    *GROUNDWATER_COLUMNS, 'prior_flow']
+                    *GROUNDWATER_COLUMNS, 'prior_flow',
+                    'snodas_swe', 'grace_tws_anom', 'mrms_precip_max1h']
 # Binary indicator columns: included as model inputs but NOT z-scored. Scaling
 # a 0/1 indicator destroys the semantics (the model needs to see 0 vs 1 as
 # distinct cases, not as samples from a centered normal).
@@ -60,11 +61,15 @@ INDICATOR_COLUMNS = ['sm_observed', 'reservoir_observed', 'upstream_observed',
                      'basin_precip_observed', 'energy_observed',
                      'precip_intensity_observed', 'hydro_sm_observed',
                      'deep_soil_observed', 'gridded_swe_observed',
-                     'gw_observed', 'prior_observed']
+                     'gw_observed', 'prior_observed',
+                     'snodas_observed', 'grace_observed', 'mrms_observed']
 # Columns whose scaler is fit ONLY on rows where the paired indicator is 1,
 # and whose unobserved rows are set to 0.0 (the observed mean) after scaling.
 SCALER_FIT_MASKS = {
     'soil_moisture': 'sm_observed',
+    'snodas_swe': 'snodas_observed',
+    'grace_tws_anom': 'grace_observed',
+    'mrms_precip_max1h': 'mrms_observed',
     'reservoir_storage': 'reservoir_observed',
     'reservoir_release': 'reservoir_observed',
     **{c: 'reservoir_observed' for c in RESERVOIR_PHYSICS_COLUMNS},
@@ -86,6 +91,7 @@ NUMERIC_COLUMNS = CORE_REQUIRED + OPTIONAL_NUMERIC
 # recession slopes, water balances, and GW anomalies stay linear.
 LOG_TRANSFORM_COLUMNS = {'Min Flow', 'Max Flow', 'precipitation', 'upstream_flow',
                          *BASIN_PRECIP_COLUMNS, 'precip_max1h', 'precip_max3h',
+                         'mrms_precip_max1h',
                          'baseflow_q', 'api_30', 'prior_flow',
                          'rain_near', 'rain_far', 'snow_basin',
                          'melt_potential_idx', 'rain_on_snow_idx',

@@ -145,6 +145,15 @@ jobs:
       disable_groundwater: ${{ steps.cfg.outputs.disable_groundwater }}
       disable_prior: ${{ steps.cfg.outputs.disable_prior }}
       disable_smap: ${{ steps.cfg.outputs.disable_smap }}
+      disable_snodas: ${{ steps.cfg.outputs.disable_snodas }}
+      disable_grace: ${{ steps.cfg.outputs.disable_grace }}
+      disable_mrms: ${{ steps.cfg.outputs.disable_mrms }}
+      triple_clock: ${{ steps.cfg.outputs.triple_clock }}
+      hydro_moe: ${{ steps.cfg.outputs.hydro_moe }}
+      distill_student: ${{ steps.cfg.outputs.distill_student }}
+      hourly_units: ${{ steps.cfg.outputs.hourly_units }}
+      student_lstm_units: ${{ steps.cfg.outputs.student_lstm_units }}
+      student_hourly_units: ${{ steps.cfg.outputs.student_hourly_units }}
     steps:
     - name: Checkout repository
       uses: actions/checkout@v4
@@ -273,6 +282,15 @@ jobs:
         OPENFLOW_DISABLE_GRIDDED_SWE: ${{ inputs.disable_gridded_swe && '1' || '' }}
         OPENFLOW_DISABLE_GROUNDWATER: ${{ (inputs.disable_groundwater || needs.resolve-config.outputs.disable_groundwater == 'true') && '1' || '' }}
         OPENFLOW_DISABLE_PRIOR: ${{ (inputs.disable_prior || needs.resolve-config.outputs.disable_prior == 'true') && '1' || '' }}
+        OPENFLOW_DISABLE_SNODAS: ${{ needs.resolve-config.outputs.disable_snodas == 'true' && '1' || '' }}
+        OPENFLOW_DISABLE_GRACE: ${{ needs.resolve-config.outputs.disable_grace == 'true' && '1' || '' }}
+        OPENFLOW_DISABLE_MRMS: ${{ needs.resolve-config.outputs.disable_mrms == 'true' && '1' || '' }}
+        OPENFLOW_TRIPLE_CLOCK: ${{ needs.resolve-config.outputs.triple_clock == 'true' && '1' || '0' }}
+        OPENFLOW_HYDRO_MOE: ${{ needs.resolve-config.outputs.hydro_moe == 'true' && '1' || '0' }}
+        OPENFLOW_DISTILL_STUDENT: ${{ needs.resolve-config.outputs.distill_student == 'true' && '1' || '0' }}
+        OPENFLOW_HOURLY_UNITS: ${{ needs.resolve-config.outputs.hourly_units || '96' }}
+        OPENFLOW_STUDENT_LSTM_UNITS: ${{ needs.resolve-config.outputs.student_lstm_units || '128' }}
+        OPENFLOW_STUDENT_HOURLY_UNITS: ${{ needs.resolve-config.outputs.student_hourly_units || '64' }}
         OPENFLOW_HYDRO_SOURCE: ${{ needs.resolve-config.outputs.hydro_source }}
         OPENFLOW_HYDRO_MULTICOORD: ${{ needs.resolve-config.outputs.hydro_multicoord == 'true' && '1' || '0' }}
         OPENFLOW_SEASONAL_SNOW_DENSITY: ${{ needs.resolve-config.outputs.seasonal_snow_density == 'true' && '1' || '0' }}
@@ -303,9 +321,13 @@ jobs:
         OPENFLOW_CACHE_DIR: ${{ runner.temp }}/openflow_dataset_cache
         OPENFLOW_MODEL_VERSION: model-${{ github.run_number }}
       run: |
+        TC_FLAG=""
+        if [ "$OPENFLOW_TRIPLE_CLOCK" = "1" ]; then
+          TC_FLAG="--triple-clock"
+        fi
         python openFlowML/torch_train.py --base-path "$GITHUB_WORKSPACE" \
           --feature-set "$OPENFLOW_FEATURE_SET" --static-schema "$OPENFLOW_STATIC_SCHEMA" \
-          --steady-stride "$OPENFLOW_STEADY_STRIDE" --export
+          --steady-stride "$OPENFLOW_STEADY_STRIDE" $TC_FLAG --export
         df -h / "$RUNNER_TEMP"
 
     - name: Save feature store Actions cache

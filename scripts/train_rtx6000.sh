@@ -141,7 +141,7 @@ mkdir -p "$OPENFLOW_SMAP_CACHE_DIR"
 export OPENFLOW_TF32="${OPENFLOW_TF32:-1}"
 
 cd "$REPO_ROOT"
-echo "==> Starting RTX 6000 Ada PyTorch run: profile=$OPENFLOW_RESOLVED_PROFILE features=$OPENFLOW_FEATURE_SET sites=$OPENFLOW_SITE_IDS_FILE years=$OPENFLOW_TRAINING_YEARS units=$OPENFLOW_LSTM_UNITS batch=$OPENFLOW_BATCH_SIZE seasonal=$OPENFLOW_SEASONAL_ENCODER loss=$OPENFLOW_LOSS"
+echo "==> Starting RTX 6000 Ada PyTorch run: profile=$OPENFLOW_RESOLVED_PROFILE features=$OPENFLOW_FEATURE_SET sites=$OPENFLOW_SITE_IDS_FILE years=$OPENFLOW_TRAINING_YEARS units=$OPENFLOW_LSTM_UNITS batch=$OPENFLOW_BATCH_SIZE seasonal=$OPENFLOW_SEASONAL_ENCODER triple_clock=${OPENFLOW_TRIPLE_CLOCK:-0} hydro_moe=${OPENFLOW_HYDRO_MOE:-0} loss=$OPENFLOW_LOSS"
 
 if [[ "$RUN_ABLATION" -eq 1 ]]; then
   "$VENV/bin/python" openFlowML/ablation.py --base-path "$REPO_ROOT" \
@@ -159,12 +159,19 @@ fi
 export OPENFLOW_SMAP_SERIES_DIR="${OPENFLOW_SMAP_SERIES_DIR:-$HOME/.cache/openflow_smap_series}"
 export OPENFLOW_ERA5_SERIES_DIR="${OPENFLOW_ERA5_SERIES_DIR:-$HOME/.cache/openflow_era5_series}"
 export OPENFLOW_NWM_PRIOR_DIR="${OPENFLOW_NWM_PRIOR_DIR:-$HOME/.cache/openflow_nwm_prior}"
+export OPENFLOW_GRACE_SERIES_DIR="${OPENFLOW_GRACE_SERIES_DIR:-$HOME/.cache/openflow_grace_series}"
+export OPENFLOW_SNODAS_SERIES_DIR="${OPENFLOW_SNODAS_SERIES_DIR:-$HOME/.cache/openflow_snodas_series}"
+export OPENFLOW_MRMS_SERIES_DIR="${OPENFLOW_MRMS_SERIES_DIR:-$HOME/.cache/openflow_mrms_series}"
 if [[ "${OPENFLOW_REUSE_COMBINED:-0}" == "1" && -f "$REPO_ROOT/openFlowML/combined_data_all_sites.csv" ]]; then
   echo "==> Reusing existing combined_data_all_sites.csv (skipping stages 1-5)"
 else
   if [[ "${OPENFLOW_DISABLE_SMAP:-}" != "1" ]]; then
-    echo "==> Pre-extracting NASA Earthdata SMAP L3 Enhanced (1-pass Western US HTTP-range)"
+    echo "==> Pre-extracting NASA Earthdata SMAP L3 Enhanced (1-pass HTTP-range)"
     "$VENV/bin/python" openFlowML/data/prefetch_smap.py --series-dir "$OPENFLOW_SMAP_SERIES_DIR" --workers "${OPENFLOW_SMAP_WORKERS:-12}"
+  fi
+  if [[ "${OPENFLOW_DISABLE_GRACE:-1}" != "1" && -n "${EARTHDATA_USERNAME:-}" ]]; then
+    echo "==> Pre-extracting NASA GRACE/GRACE-FO deep groundwater anomaly (Teacher-only, 1 global NetCDF)"
+    "$VENV/bin/python" openFlowML/data/get_grace.py --site-ids "$OPENFLOW_SITE_IDS_FILE" --series-dir "$OPENFLOW_GRACE_SERIES_DIR" || echo "Warning: GRACE-FO prefetch skipped (will use zero-auth fallback)"
   fi
   if [[ "${OPENFLOW_DISABLE_HYDRO_FORCING:-}" != "1" || "${OPENFLOW_DISABLE_GRIDDED_SWE:-}" != "1" ]]; then
     echo "==> Pre-extracting Open-Meteo S3 ERA5-Land + ERA5 daily series (zero API rate limits)"

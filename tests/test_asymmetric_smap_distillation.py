@@ -23,7 +23,10 @@ def test_privileged_feature_helpers_with_distilled_set():
     assert "sm_observed" not in base
 
     teacher_feats = windowing.append_privileged_encoder_features(base)
-    assert teacher_feats[-2:] == ["soil_moisture", "sm_observed"]
+    assert teacher_feats[-len(windowing.PRIVILEGED_TEACHER_FEATURES):] == list(
+        windowing.PRIVILEGED_TEACHER_FEATURES
+    )
+    assert "soil_moisture" in teacher_feats and "sm_observed" in teacher_feats
     # Idempotent
     assert windowing.append_privileged_encoder_features(teacher_feats) == teacher_feats
 
@@ -99,7 +102,10 @@ def test_triple_clock_asymmetric_smap_distillation():
     )
 
     assert student.config["encoder_features"] == len(student_feats)
-    assert student.config["encoder_features"] == teacher.config["encoder_features"] - 2
+    assert (
+        student.config["encoder_features"]
+        == teacher.config["encoder_features"] - len(windowing.PRIVILEGED_TEACHER_FEATURES)
+    )
     assert "best_val_loss" in stats
     assert np.isfinite(stats["teacher_student_daily_mae"])
 

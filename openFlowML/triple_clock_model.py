@@ -527,8 +527,8 @@ def synthesize_tail_hourly(
 
 class TripleClockLoss(nn.Module):
     """
-    Masked Multi-Task + Daily Mass-Consistency + MoE Load-Balance Loss:
-      - Daily point (Huber) + daily quantile pinball on **100%** of basins
+    Masked Multi-Task + Daily Mass-Consistency + Peak-Preserving + MoE Load-Balance Loss:
+      - Daily point (Huber + optional rising-limb peak loss & lead weights) + daily quantile pinball on **100%** of basins
       - Hourly point (Huber) + hourly quantile pinball strictly masked by `hourly_mask`
       - Daily mass-consistency penalty aligning 24-hour means of Clock 3 (`hours 0..95`)
         with Clock 2 (`days 0..3`) on hourly-supervised samples
@@ -541,6 +541,8 @@ class TripleClockLoss(nn.Module):
         quantiles: Optional[Sequence[float]] = (0.05, 0.25, 0.50, 0.75, 0.95),
         *,
         huber_delta: float = 0.5,
+        underpredict_weight: float = 1.0,
+        peak_loss_weight: float = 0.0,
         hourly_weight: float = 1.0,
         mass_consistency_weight: float = 0.25,
         tail_weight: float = 0.10,
@@ -549,6 +551,8 @@ class TripleClockLoss(nn.Module):
     ):
         super().__init__()
         self.huber_delta = float(huber_delta)
+        self.underpredict_weight = float(underpredict_weight)
+        self.peak_loss_weight = float(peak_loss_weight)
         self.quantiles = (
             torch.tensor([float(q) for q in quantiles], dtype=torch.float32)
             if quantiles else None
@@ -563,6 +567,8 @@ class TripleClockLoss(nn.Module):
         if sample_weight is None:
             return per_sample.mean()
         sw = sample_weight.to(per_sample.dtype)
+        if sw.ndim == 2:
+            sw = sw.mean(dim=-1)
         return (per_sample * sw).sum() / (sw.sum() + 1e-8)
 
     def forward(
@@ -570,17 +576,47 @@ class TripleClockLoss(nn.Module):
         out: Dict[str, torch.Tensor],
         targets: Dict[str, torch.Tensor],
         sample_weight: Optional[torch.Tensor] = None,
+        persistence: Optional[torch.Tensor] = None,
     ) -> Tuple[torch.Tensor, Dict[str, float]]:
-        y_daily = targets['daily_target']
-        pred_daily = out['daily_flow']
-        per_d = F.huber_loss(pred_daily, y_daily, reduction='none', delta=self.huber_delta).mean(dim=(1, 2))
-        loss_d = self._weighted_mean(per_d, sample_weight)
+        y_daily = targets['daily_target'].float()
+        pred_daily = out['daily_flow'].float()
+        if sample_weight is not None and sample_weight.ndim == 2:
+            loss_d = torch_model.compute_point_loss(
+                y_daily, pred_daily,
+                sample_weights=sample_weight.float(),
+                loss_type='huber',
+                huber_delta=self.huber_delta,
+                underpredict_weight=self.underpredict_weight,
+            )
+        elif self.underpredict_weight != 1.0:
+            sw_2d = (sample_weight.float().unsqueeze(1).expand(-1, pred_daily.size(1))
+                     if sample_weight is not None else None)
+            loss_d = torch_model.compute_point_loss(
+                y_daily, pred_daily,
+                sample_weights=sw_2d,
+                loss_type='huber',
+                huber_delta=self.huber_delta,
+                underpredict_weight=self.underpredict_weight,
+            )
+        else:
+            per_d = F.huber_loss(pred_daily, y_daily, reduction='none', delta=self.huber_delta).mean(dim=(1, 2))
+            loss_d = self._weighted_mean(per_d, sample_weight)
         total = loss_d
         metrics = {'daily_loss': float(loss_d.detach().cpu())}
 
+        if self.peak_loss_weight > 0.0:
+            loss_pk = torch_model.compute_peak_loss(
+                y_daily, pred_daily,
+                persistence=(persistence.float() if persistence is not None else None),
+                huber_delta=self.huber_delta,
+                underpredict_weight=self.underpredict_weight,
+            )
+            total = total + self.peak_loss_weight * loss_pk
+            metrics['peak_loss'] = float(loss_pk.detach().cpu())
+
         if self.quantiles is not None and 'daily_quantiles' in out:
             q_t = self.quantiles.to(pred_daily.device, pred_daily.dtype)
-            err_d = y_daily.unsqueeze(-1) - out['daily_quantiles']
+            err_d = y_daily.unsqueeze(-1) - out['daily_quantiles'].float()
             per_qd = torch.maximum(q_t * err_d, (q_t - 1.0) * err_d).mean(dim=(1, 2, 3))
             lq_d = self._weighted_mean(per_qd, sample_weight)
             total = total + self.quantile_weight * lq_d
@@ -591,11 +627,12 @@ class TripleClockLoss(nn.Module):
         if h_mask is not None and 'hourly_target' in targets:
             h_w = h_mask.to(pred_daily.dtype)
             if sample_weight is not None:
-                h_w = h_w * sample_weight.to(pred_daily.dtype)
+                sw1 = sample_weight.mean(dim=-1) if sample_weight.ndim == 2 else sample_weight
+                h_w = h_w * sw1.to(pred_daily.dtype)
             denom = h_w.sum()
             if float(denom.detach().cpu()) > 0.0:
-                y_h = targets['hourly_target']
-                p_h = out['hourly_flow']
+                y_h = targets['hourly_target'].float()
+                p_h = out['hourly_flow'].float()
                 per_h = F.huber_loss(p_h, y_h, reduction='none', delta=self.huber_delta).mean(dim=(1, 2))
                 loss_h = (per_h * h_w).sum() / (denom + 1e-8)
                 total = total + self.hourly_weight * loss_h
@@ -603,7 +640,7 @@ class TripleClockLoss(nn.Module):
 
                 if self.quantiles is not None and 'hourly_quantiles' in out:
                     q_t = self.quantiles.to(p_h.device, p_h.dtype)
-                    err = y_h.unsqueeze(-1) - out['hourly_quantiles']
+                    err = y_h.unsqueeze(-1) - out['hourly_quantiles'].float()
                     pin = torch.maximum(q_t * err, (q_t - 1.0) * err).mean(dim=(1, 2, 3))
                     lq_h = (pin * h_w).sum() / (denom + 1e-8)
                     total = total + self.hourly_weight * self.quantile_weight * lq_h
@@ -626,7 +663,7 @@ class TripleClockLoss(nn.Module):
             t_den = tm.sum()
             if float(t_den.detach().cpu()) > 0.0:
                 per_t = F.huber_loss(
-                    out['tail_diurnal'], targets['tail_diurnal_target'],
+                    out['tail_diurnal'].float(), targets['tail_diurnal_target'].float(),
                     reduction='none', delta=0.25,
                 ).mean(dim=-1)  # (B, tail_days)
                 loss_t = (per_t * tm).sum() / (t_den + 1e-8)
@@ -635,7 +672,7 @@ class TripleClockLoss(nn.Module):
 
         # Soft Hydro-MoE load-balance penalty (KL from uniform expert usage across batch)
         if 'moe_weights' in out and self.moe_balance_weight > 0.0:
-            avg_w = out['moe_weights'].mean(dim=0).clamp_min(1e-6)
+            avg_w = out['moe_weights'].float().mean(dim=0).clamp_min(1e-6)
             uniform = 1.0 / float(avg_w.numel())
             lb_loss = (avg_w * torch.log(avg_w / uniform)).sum()
             total = total + self.moe_balance_weight * lb_loss

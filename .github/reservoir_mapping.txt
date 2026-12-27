@@ -57,3 +57,10 @@ DWR:CONMOGCO,  Platoro Reservoir,      6120,  6121,   59570
 # Arkansas River / Royal Gorge (Twin Lakes + Turquoise; causal held set-point)
 DWR:ARKCANCO,  Twin Lakes Reservoir,    818,   823,  141000
 DWR:ARKCANCO,  Turquoise Lake,          814,   817,  129432
+
+# --- West Virginia / Appalachia (USACE CWMS zero-auth storage + live release schedules) ---
+# Gauley River (Summersville Dam: 413,800 AF total capacity; live USACE LRH release schedule)
+USGS:03192000, Summersville Lake, USACE:LRH:Summersville-Lake.Stor.Inst.15Minutes.0.OBS, USACE:LRH:Summersville-Outflow.Flow.Inst.15Minutes.0.OBS, 413800, USACE:LRH:Summersville-Outflow.Flow.Inst.1Hour.0.CELRH-FCST-DAILY
+
+# New River Gorge (Bluestone Dam: 631,000 AF flood capacity; live USACE LRH release schedule)
+USGS:03185400, Bluestone Lake,    USACE:LRH:Bluestone-Lake.Stor.Inst.15Minutes.0.OBS,    USACE:LRH:Bluestone-Outflow.Flow.Inst.15Minutes.0.OBS,    631000, USACE:LRH:Bluestone-Outflow.Flow.Inst.1Hour.0.CELRH-FCST-DAILY

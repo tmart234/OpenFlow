@@ -108,7 +108,8 @@ def merge_dataframes(noaa_data, flow_data, site_id, start_date, end_date,
                      basin_precip_data=None,
                      energy_data=None, hydro_data=None,
                      gridded_swe_data=None, prior_data=None,
-                     gw_data=None):
+                     gw_data=None,
+                     snodas_data=None, grace_data=None, mrms_data=None):
     """
     Merge a site's flow, weather, SWE, soil moisture, USDM drought, USBR
     reservoir, upstream gauges, basin zone precip, radiation/PET/VPD energy,
@@ -289,6 +290,33 @@ def merge_dataframes(noaa_data, flow_data, site_id, start_date, end_date,
         else:
             combined['gw_storage_index'] = float('nan')
 
+        # Privileged Teacher-only channels (distilled into zero-auth Student):
+        #   1) 1-km NOAA SNODAS daily SWE (short interior interpolation)
+        #   2) NASA GRACE/GRACE-FO monthly deep groundwater anomaly (strictly causal ffill)
+        #   3) 1-km NOAA MRMS peak 1-h radar QPE (no interpolation across dry/missing days)
+        if snodas_data is not None and not snodas_data.empty:
+            sn_daily = _to_daily_series(snodas_data, ['snodas_swe'], daily_index)
+            s = pd.to_numeric(sn_daily['snodas_swe'], errors='coerce')
+            combined['snodas_swe'] = s.interpolate(method='time', limit=MAX_SWE_GAP_DAYS, limit_area='inside')
+        else:
+            combined['snodas_swe'] = float('nan')
+
+        if grace_data is not None and not grace_data.empty:
+            g_df = grace_data.copy()
+            g_df['Date'] = pd.to_datetime(g_df['Date']).dt.normalize()
+            g_s = pd.to_numeric(g_df.groupby('Date')['grace_tws_anom'].mean(), errors='coerce')
+            union_idx = daily_index.union(g_s.index).sort_values()
+            # Strictly causal forward-fill up to 45 days between monthly GRACE snapshots
+            combined['grace_tws_anom'] = g_s.reindex(union_idx).ffill(limit=45).reindex(daily_index)
+        else:
+            combined['grace_tws_anom'] = float('nan')
+
+        if mrms_data is not None and not mrms_data.empty:
+            mr_daily = _to_daily_series(mrms_data, ['mrms_precip_max1h'], daily_index)
+            combined['mrms_precip_max1h'] = pd.to_numeric(mr_daily['mrms_precip_max1h'], errors='coerce')
+        else:
+            combined['mrms_precip_max1h'] = float('nan')
+
         # Drop rows still missing any core flow/temp value. Auxiliary columns
         # are NOT in CORE_COLUMNS, so a missing one never drops a row.
         before = len(combined)
@@ -358,6 +386,18 @@ def merge_dataframes(noaa_data, flow_data, site_id, start_date, end_date,
         gw_series = combined['gw_storage_index']
         combined['gw_observed'] = gw_series.notna().astype('int64')
         combined['gw_storage_index'] = gw_series.ffill().fillna(0.0)
+
+        sn_series = combined['snodas_swe']
+        combined['snodas_observed'] = sn_series.notna().astype('int64')
+        combined['snodas_swe'] = sn_series.fillna(0.0)
+
+        gr_series = combined['grace_tws_anom']
+        combined['grace_observed'] = gr_series.notna().astype('int64')
+        combined['grace_tws_anom'] = gr_series.ffill().fillna(0.0)
+
+        mr_series = combined['mrms_precip_max1h']
+        combined['mrms_observed'] = mr_series.notna().astype('int64')
+        combined['mrms_precip_max1h'] = mr_series.fillna(0.0)
 
         logger.info(
             "Site %s: %d/%d daily rows usable after gap handling",
@@ -763,6 +803,31 @@ def fetch_and_process_data(prefix, site_id, start_date, end_date, flow_data, noa
         except Exception as e:
             logger.warning("USGS groundwater fetch failed for %s: %s", site_id, e)
 
+    # Privileged Teacher-only pre-extracted channels (distilled into zero-auth Student)
+    snodas_data = pd.DataFrame(columns=['Date', 'snodas_swe'])
+    if us_site and latitude is not None and longitude is not None and not _disabled('OPENFLOW_DISABLE_SNODAS'):
+        try:
+            from data import get_snodas
+            snodas_data = get_snodas.get_snodas_swe(full_id, latitude, longitude, start_date, end_date)
+        except Exception as e:
+            logger.warning("SNODAS fetch failed for %s: %s", site_id, e)
+
+    grace_data = pd.DataFrame(columns=['Date', 'grace_tws_anom'])
+    if latitude is not None and longitude is not None and not _disabled('OPENFLOW_DISABLE_GRACE'):
+        try:
+            from data import get_grace
+            grace_data = get_grace.get_grace_tws(full_id, latitude, longitude, start_date, end_date)
+        except Exception as e:
+            logger.warning("GRACE-FO fetch failed for %s: %s", site_id, e)
+
+    mrms_data = pd.DataFrame(columns=['Date', 'mrms_precip_max1h'])
+    if us_site and latitude is not None and longitude is not None and not _disabled('OPENFLOW_DISABLE_MRMS'):
+        try:
+            from data import get_mrms
+            mrms_data = get_mrms.get_mrms_precip(full_id, latitude, longitude, start_date, end_date)
+        except Exception as e:
+            logger.warning("MRMS fetch failed for %s: %s", site_id, e)
+
     return {
         'noaa_data': noaa_data,
         'swe_data': swe_data,
@@ -779,6 +844,9 @@ def fetch_and_process_data(prefix, site_id, start_date, end_date, flow_data, noa
         'gridded_swe_data': gridded_swe_data,
         'prior_data': prior_data,
         'gw_data': gw_data,
+        'snodas_data': snodas_data,
+        'grace_data': grace_data,
+        'mrms_data': mrms_data,
         'huc8': huc8,
         'latitude': latitude,
         'longitude': longitude,
@@ -886,7 +954,10 @@ def fetch_station_merged(site_id, start_date, end_date):
         hydro_data=fetched.get('hydro_data'),
         gridded_swe_data=fetched.get('gridded_swe_data'),
         prior_data=fetched.get('prior_data'),
-        gw_data=fetched.get('gw_data'))
+        gw_data=fetched.get('gw_data'),
+        snodas_data=fetched.get('snodas_data'),
+        grace_data=fetched.get('grace_data'),
+        mrms_data=fetched.get('mrms_data'))
     if not merged.empty and not gauge_providers.is_us_site(
         site_id, lat=fetched.get('latitude'), lon=fetched.get('longitude')
     ):

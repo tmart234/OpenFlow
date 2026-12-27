@@ -36,6 +36,7 @@ basins.sqlite
 # Generated forecast / hindcast outputs
 charts/
 forecast_out/
+models/
 *_forecast.png
 *_forecast.csv
 *_forecast.json

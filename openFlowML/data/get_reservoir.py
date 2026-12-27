@@ -32,7 +32,9 @@ if not logging.getLogger().hasHandlers():
     logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
 
 RISE_RESULT_URL = "https://data.usbr.gov/rise/api/result"
+CWMS_TS_URL = "https://cwms-data.usace.army.mil/cwms-data/timeseries"
 RESERVOIR_RFC_KNOWN_DAYS = 5
+CWMS_CHUNK_DAYS = 365
 
 # Reservoir mapping config lives alongside site_ids.txt in .github/.
 _DEFAULT_MAPPING = os.path.join(
@@ -88,7 +90,10 @@ def load_reservoir_specs(path: Optional[str] = None) -> Dict[str, List[dict]]:
                             cap_af = v
                     except ValueError:
                         logger.warning("Ignoring invalid capacity_af on line: %s", raw.rstrip())
-                outflow_lid = parts[5].upper() if len(parts) >= 6 and parts[5] else None
+                outflow_lid = None
+                if len(parts) >= 6 and parts[5]:
+                    raw_lid = parts[5]
+                    outflow_lid = raw_lid if raw_lid.upper().startswith('USACE:') else raw_lid.upper()
                 specs.setdefault(site_id, []).append({
                     'name': reservoir,
                     'storage_id': storage,
@@ -138,6 +143,80 @@ def site_known_days(site_id: str, max_days: int = 14, mapping_path: Optional[str
     return min(RESERVOIR_RFC_KNOWN_DAYS, int(max_days)) if site_outflow_lids(site_id, mapping_path) else 0
 
 
+def _parse_cwms_spec(spec: Optional[str]) -> Optional[Tuple[str, str]]:
+    """Parse `USACE:<OFFICE>:<TS_NAME>` into `(office, ts_name)`; None for non-USACE specs."""
+    if not spec or not str(spec).upper().startswith('USACE:'):
+        return None
+    parts = str(spec).split(':', 2)
+    if len(parts) != 3 or not parts[1].strip() or not parts[2].strip():
+        return None
+    return parts[1].strip().upper(), parts[2].strip()
+
+
+def fetch_cwms_series(office: str, ts_name: str, start_date, end_date) -> pd.DataFrame:
+    """
+    Zero-auth US Army Corps of Engineers (USACE) CWMS Data API timeseries
+    fetcher (`cwms-data.usace.army.mil`), covering Eastern/Appalachian dams
+    (e.g. Summersville/Gauley, Bluestone/New River, Sutton/Elk).
+
+    Queries in 365-day chunks and collapses sub-daily observations (15-min/1-hr)
+    to daily means `[Date, value]`. Returns empty DataFrame on any failure.
+    """
+    if not office or not ts_name:
+        return pd.DataFrame(columns=['Date', 'value'])
+
+    start = _to_date(start_date)
+    end = _to_date(end_date)
+    headers = {'Accept': 'application/json;version=2', 'User-Agent': 'OpenFlow/1.0'}
+    rows: List[Tuple[str, float]] = []
+
+    for cs, ce in data_utils.date_chunks(start, end, CWMS_CHUNK_DAYS):
+        params = {
+            'name': ts_name,
+            'office': office,
+            'begin': cs.strftime('%Y-%m-%dT00:00:00Z'),
+            'end': ce.strftime('%Y-%m-%dT23:59:59Z'),
+            'page-size': '50000',
+        }
+        resp = data_utils.request_with_retry(CWMS_TS_URL, params=params, headers=headers)
+        if resp is None:
+            continue
+        try:
+            payload = resp.json()
+        except ValueError:
+            continue
+        for entry in (payload.get('values') or []):
+            if not isinstance(entry, (list, tuple)) or len(entry) < 2:
+                continue
+            ts_ms, val = entry[0], entry[1]
+            if ts_ms is None or val is None:
+                continue
+            try:
+                fval = float(val)
+                if not np.isfinite(fval) or fval < 0.0:
+                    continue
+                day_str = pd.Timestamp(int(ts_ms), unit='ms', tz='UTC').strftime('%Y-%m-%d')
+                rows.append((day_str, fval))
+            except (TypeError, ValueError):
+                continue
+
+    if not rows:
+        return pd.DataFrame(columns=['Date', 'value'])
+    df = pd.DataFrame(rows, columns=['Date', 'value'])
+    df = df.groupby('Date', as_index=False)['value'].mean()
+    return df.sort_values('Date').reset_index(drop=True)
+
+
+def fetch_reservoir_series(item_id, start_date, end_date) -> pd.DataFrame:
+    """Dispatch `USACE:<office>:<ts>` to USACE CWMS, or numeric itemId to USBR RISE."""
+    if not item_id:
+        return pd.DataFrame(columns=['Date', 'value'])
+    cwms = _parse_cwms_spec(item_id)
+    if cwms is not None:
+        return fetch_cwms_series(cwms[0], cwms[1], start_date, end_date)
+    return fetch_rise_series(item_id, start_date, end_date)
+
+
 def fetch_live_planned_release(
     site_id: str,
     dates: pd.DatetimeIndex,
@@ -146,15 +225,17 @@ def fetch_live_planned_release(
     mapping_path: Optional[str] = None,
 ) -> pd.Series:
     """
-    Zero-auth operational reservoir release forecast (daily cfs) from public
-    NWS NWPS / CBRFC dam-outflow gauges (`outflow_nws_lid` in
-    `.github/reservoir_mapping.txt`).
+    Zero-auth operational reservoir release forecast (daily cfs) from:
+      - Public NWS NWPS / RFC dam-outflow LIDs (e.g. `GRZU1`, `RUDC2`, `ALTC2`, `ARCN5`), OR
+      - Public USACE CWMS operational forecast series (e.g.
+        `USACE:LRH:Summersville-Outflow.Flow.Inst.1Hour.0.CELRH-FCST-DAILY`).
 
     Returns a daily `pd.Series` indexed by `dates` (NaN on days or unregulated
-    stations without an active RFC outflow forecast so the decoder cleanly
-    holds the anchor day's current release).
+    stations without an active release schedule so the decoder cleanly holds
+    the anchor day's current release).
     """
-    idx = pd.DatetimeIndex(pd.to_datetime(dates)).normalize()
+    raw_idx = pd.DatetimeIndex(pd.to_datetime(dates))
+    idx = (raw_idx.tz_localize(None) if raw_idx.tz is not None else raw_idx).normalize()
     lids = site_outflow_lids(site_id, mapping_path)
     if not lids or len(idx) == 0:
         return pd.Series(np.nan, index=idx, dtype='float64')
@@ -162,6 +243,19 @@ def fetch_live_planned_release(
     from data import nwps
     parts: List[pd.Series] = []
     for lid in lids:
+        cwms = _parse_cwms_spec(lid)
+        if cwms is not None:
+            try:
+                cdf = fetch_cwms_series(cwms[0], cwms[1], idx.min(), idx.max())
+                if not cdf.empty:
+                    s = pd.Series(
+                        pd.to_numeric(cdf['value'], errors='coerce').to_numpy(dtype=float),
+                        index=pd.DatetimeIndex(pd.to_datetime(cdf['Date'])),
+                    )
+                    parts.append(s.reindex(idx))
+            except Exception as e:
+                logger.debug("USACE CWMS planned outflow unavailable for %s (%s): %s", site_id, lid, e)
+            continue
         try:
             payload = nwps.get_stageflow(lid)
             fc = nwps.parse_series(payload, 'forecast') if payload else pd.DataFrame()
@@ -272,12 +366,12 @@ def get_reservoir(site_id, start_date, end_date,
     release_frames = []
     for reservoir_name, storage_id, release_id in entries:
         if storage_id:
-            ts = fetch_rise_series(storage_id, start_date, end_date)
+            ts = fetch_reservoir_series(storage_id, start_date, end_date)
             if not ts.empty:
                 ts = ts.rename(columns={'value': 'reservoir_storage'})
                 storage_frames.append(ts)
         if release_id:
-            tr = fetch_rise_series(release_id, start_date, end_date)
+            tr = fetch_reservoir_series(release_id, start_date, end_date)
             if not tr.empty:
                 tr = tr.rename(columns={'value': 'reservoir_release'})
                 release_frames.append(tr)
